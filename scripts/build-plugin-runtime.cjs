@@ -8,8 +8,14 @@ const workspace = path.join(root, "plugin-runtime");
 
 async function prunePackagedRuntime(buildPath, platform, arch) {
     const runtimePlatform = platform === "mas" ? "darwin" : platform;
-    const resources = path.join(buildPath,
-        runtimePlatform === "darwin" ? "Contents/Resources" : "resources");
+    let resources = path.join(buildPath, "resources");
+    if (runtimePlatform === "darwin") {
+        // Packager passes its staging directory, containing the renamed .app.
+        const bundles = (await fs.promises.readdir(buildPath, { withFileTypes: true }))
+            .filter((entry) => entry.isDirectory() && entry.name.endsWith(".app"));
+        if (bundles.length !== 1) throw new Error("Expected one staged macOS application bundle");
+        resources = path.join(buildPath, bundles[0].name, "Contents", "Resources");
+    }
     const runtimeRoot = path.join(resources, "res", ".service", "plugin-v2");
     const target = `${runtimePlatform}-${arch}`;
     const binary = `baka-plugin-runtime${runtimePlatform === "win32" ? ".exe" : ""}`;

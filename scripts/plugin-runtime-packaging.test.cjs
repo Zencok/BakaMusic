@@ -25,17 +25,27 @@ async function main() {
     assert.match(forge, /afterCopyExtraResources/, "Target filtering must run before code signing");
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "baka-runtime-package-"));
     try {
-        for (const platform of ["win32", "darwin", "linux"]) {
-            const staged = path.join(fixture, platform);
-            const stagedRoot = path.join(staged, platform === "darwin" ? "Contents/Resources" : "resources", "res/.service/plugin-v2");
-            fs.mkdirSync(path.join(stagedRoot, `${platform}-x64`), { recursive: true });
+        for (const [platform, arch] of [["win32", "x64"], ["darwin", "x64"], ["darwin", "arm64"], ["mas", "arm64"], ["linux", "x64"]]) {
+            const runtimePlatform = platform === "mas" ? "darwin" : platform;
+            const staged = path.join(fixture, `${platform}-${arch}`);
+            const stagedRoot = path.join(staged, runtimePlatform === "darwin" ? "BakaMusic.app/Contents/Resources" : "resources", "res/.service/plugin-v2");
+            const target = `${runtimePlatform}-${arch}`;
+            fs.mkdirSync(path.join(stagedRoot, target), { recursive: true });
             fs.mkdirSync(path.join(stagedRoot, "other-platform"), { recursive: true });
-            fs.writeFileSync(path.join(stagedRoot, `${platform}-x64`, "runtime.json"), JSON.stringify({ platform, arch: "x64", runtime: "rust-quickjs-v2" }));
-            fs.writeFileSync(path.join(stagedRoot, `${platform}-x64`, `baka-plugin-runtime${platform === "win32" ? ".exe" : ""}`), "fixture");
-            await prunePackagedRuntime(staged, platform, "x64");
-            assert.deepEqual(fs.readdirSync(stagedRoot), [`${platform}-x64`]);
-            await assert.rejects(prunePackagedRuntime(staged, platform, "arm64"));
+            fs.writeFileSync(path.join(stagedRoot, target, "runtime.json"), JSON.stringify({ platform: runtimePlatform, arch, runtime: "rust-quickjs-v2" }));
+            fs.writeFileSync(path.join(stagedRoot, target, `baka-plugin-runtime${platform === "win32" ? ".exe" : ""}`), "fixture");
+            await prunePackagedRuntime(staged, platform, arch);
+            assert.deepEqual(fs.readdirSync(stagedRoot), [target]);
+            await assert.rejects(prunePackagedRuntime(staged, platform, arch === "x64" ? "arm64" : "x64"));
+            if (runtimePlatform === "darwin") {
+                fs.mkdirSync(path.join(staged, "Other.app"));
+                await assert.rejects(prunePackagedRuntime(staged, platform, arch), /Expected one staged/);
+                assert.ok(fs.existsSync(path.join(stagedRoot, target)), "Ambiguous bundles must not be pruned");
+            }
         }
+        const emptyStaging = path.join(fixture, "empty");
+        fs.mkdirSync(emptyStaging);
+        await assert.rejects(prunePackagedRuntime(emptyStaging, "darwin", "x64"), /Expected one staged/);
     } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
     for (const name of ["start", "dev", "package", "make", "publish"]) {
