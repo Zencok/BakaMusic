@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# The upstream oracle is pinned by its original byte hash, including CRLF.
+scripts/fixtures/lx-mobile/user-api-preload.js -text
+
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
