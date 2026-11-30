@@ -71,7 +71,7 @@ const { default: Methods } = load(shared + "main/plugin-methods.ts", {
     "@shared/service-manager/main": { registerMflacStream: async () => null, registerLunaStream: async () => null },
     "@shared/ipc-security/main": security, "./internal-plugins/local-file-access": sourceAccess,
 });
-const { Plugin } = load(shared + "main/plugin.ts", { "./plugin-methods": Methods });
+const { Plugin } = load(shared + "main/plugin.ts", { "./plugin-methods": Methods, "../hints": load(shared + "hints.ts") });
 const { default: localPlugin } = load(shared + "main/internal-plugins/local-plugin.ts", {
     "@/common/constant": { localPluginHash: "本地", localPluginName: "本地" }, "../plugin": { Plugin },
     "@/common/file-util": fileUtil, "@shared/ipc-security/main": security,
@@ -84,6 +84,8 @@ const { default: LogStore } = load(shared + "main/playback-log-store.ts", {
 });
 const downloads = new Map();
 const lxImportStore = load(shared + "main/lx-import-store.ts");
+const retiredMetadata = load(shared + "main/retired-metadata.ts");
+const retiredStore = load(shared + "main/retired-store.ts");
 const { PluginManager } = load(shared + "main/index.ts", {
     electron: { app, ipcMain: { handle: (name, callback) => handlers.set(name, callback) } },
     axios: { get: async (url) => { const parsed = new URL(url); parsed.searchParams.delete("_bakamusic_cache");
@@ -93,12 +95,15 @@ const { PluginManager } = load(shared + "main/index.ts", {
     "@shared/ipc-security/main": security, "@shared/logger/main": logger, "../rpc": rpc,
     "./internal-plugins/local-plugin": localPlugin, "./plugin": { Plugin },
     "./lx-import-store": lxImportStore,
+    "./retired-metadata": retiredMetadata, "./retired-store": retiredStore,
+    "./installed-migration-store": load(shared + "main/installed-migration-store.ts"),
+    "../binding-policy": load(shared + "binding-policy.ts"),
     "./plugin-host-client": { default: Host, ...load(shared + "main/plugin-host-client.ts", {
         "@/common/get-resource-path": (relative) => path.join(root, "res", relative), "@shared/logger/main": logger,
         "@/common/error-util": { toError: (error) => error },
     }), __esModule: true }, "./playback-log-store": LogStore,
 });
-const providerId = "test.registry.provider";
+const providerId = "cc.baka.registry";
 const authCapabilities = ["auth.login", "auth.callback", "auth.logout", "auth.status"];
 const authHandlers = `auth:{login:authResult,callback:authResult,logout:authResult,status:()=>({authenticated:true})}`;
 const authResult = `const authResult=r=>{if(r.payload?.fail){const e=new Error("fixture authentication failed");e.code="authentication_required";throw e}return r.payload?.result!==undefined?r.payload.result:{ok:true}};`;
@@ -126,7 +131,7 @@ async function main() {
             for (const kind of ["v2", "lx"]) {
                 const id = `test.ipc.${location}.${kind}`;
                 const code = kind === "v2" ? provider("1.0.0", id)
-                    : `/** @name IPC LX ${location} */\nlx.on('request',()=> 'https://ipc.example/song');lx.send('inited',{sources:{tx:{actions:['musicUrl'],qualitys:['128k']}}});`;
+                    : `/** @name IPC LX ${location} */\nlx.on('request',()=> 'https://ipc.example/song');lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});`;
                 const source = location === "local" ? await write(`ipc-${kind}.js`, code) : `https://plugins.example/ipc-${kind}`;
                 if (location === "remote") downloads.set(source, code);
                 const result = await handlers.get(`@shared/plugin-manager/install-plugin-${location}`)({ role: "main" }, source, { kind });
@@ -262,5 +267,5 @@ async function main() {
     }
 }
 module.exports = { main, load, Methods, Plugin, Host, PluginManager, LogStore, app, config, configuration,
-    handlers, downloads, taskRoot, provider, providerId, resolver, resolverId, logTypes, security, sourceAccess };
+    handlers, downloads, taskRoot, provider, providerId, resolver, resolverId, logTypes, security, sourceAccess, retiredMetadata, retiredStore };
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

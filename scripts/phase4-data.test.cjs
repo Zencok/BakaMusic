@@ -45,17 +45,23 @@ function fixtureSheet() {
     };
 }
 
+function restoredSheet(sheet) {
+    return { ...sheet, ownerId: sheet.platform,
+        musicList: (sheet.musicList ?? []).map((track) => ({ ...track, providerId: track.platform, kind: "music" })),
+    };
+}
+
 function testBackupFormat() {
     const serialized = createBackupPayload([fixtureSheet()], 1234);
     const envelope = JSON.parse(serialized);
     assert.equal(envelope.schema, BACKUP_SCHEMA);
     assert.equal(envelope.version, BACKUP_VERSION);
     assert.equal(envelope.createdAt, 1234);
-    assert.deepEqual(parseBackupPayload(serialized), [fixtureSheet()]);
+    assert.deepEqual(parseBackupPayload(serialized), [restoredSheet(fixtureSheet())]);
     const untitledSheet = { ...fixtureSheet(), title: "" };
     assert.deepEqual(
         parseBackupPayload(createBackupPayload([untitledSheet], 1234)),
-        [untitledSheet],
+        [restoredSheet(untitledSheet)],
     );
     // Legacy DBs / module-load race: favorite sheet may have missing title.
     const missingTitleSheet = {
@@ -64,10 +70,10 @@ function testBackupFormat() {
         musicList: [fixtureMusic("fav-1")],
     };
     const missingTitlePayload = createBackupPayload([missingTitleSheet], 1234);
-    assert.deepEqual(parseBackupPayload(missingTitlePayload), [{
+    assert.deepEqual(parseBackupPayload(missingTitlePayload), [restoredSheet({
         ...missingTitleSheet,
         title: "",
-    }]);
+    })]);
     assert.equal(
         JSON.parse(missingTitlePayload).data.musicSheets[0].title,
         "",
@@ -110,15 +116,14 @@ function testBackupFormat() {
         JSON.parse(numericPayload).data.musicSheets[0].musicList[0].id,
         1234567890,
     );
-    assert.deepEqual(parseBackupPayload(numericPayload), [numericIdSheet]);
+    assert.deepEqual(parseBackupPayload(numericPayload), [restoredSheet(numericIdSheet)]);
 
-    // Restore accepts the v3 contract only. Earlier root-level and v2 payloads
-    // are rejected instead of guessing plugin-owned identifier types.
-    assert.throws(
-        () => parseBackupPayload(JSON.stringify({
+    // Flutter's explicit V1/V2 readers migrate only known legacy shapes.
+    assert.deepEqual(
+        parseBackupPayload(JSON.stringify({
             musicSheets: [fixtureSheet()],
         })),
-        /schema or version/,
+        [restoredSheet(fixtureSheet())],
     );
     const version2Payload = JSON.stringify({
         schema: BACKUP_SCHEMA,
@@ -135,9 +140,9 @@ function testBackupFormat() {
             }],
         },
     });
-    assert.throws(
-        () => parseBackupPayload(version2Payload),
-        /schema or version/,
+    assert.deepEqual(
+        parseBackupPayload(version2Payload)[0].musicList.map((track) => track.id),
+        [1234567890, "001234567890", "track-id"],
     );
 
     // Version 3 preserves an intentionally string-valued numeric identifier.
@@ -147,7 +152,7 @@ function testBackupFormat() {
     };
     assert.deepEqual(
         parseBackupPayload(createBackupPayload([stringNumericIdSheet], 1234)),
-        [stringNumericIdSheet],
+        [restoredSheet(stringNumericIdSheet)],
     );
 
     // Unusable tracks are dropped so one bad row cannot block the whole backup.
@@ -165,7 +170,7 @@ function testBackupFormat() {
     const mixedPayload = createBackupPayload([mixedSheet], 1234);
     assert.deepEqual(
         JSON.parse(mixedPayload).data.musicSheets[0].musicList,
-        [{ id: "ok", platform: "local", title: "Keep" }],
+        [{ id: "ok", providerId: "local", kind: "music", title: "Keep" }],
     );
 }
 

@@ -1,5 +1,6 @@
 import type { PluginCapability, PluginHostDescriptor } from "../rpc";
 import PluginMethods from "./plugin-methods";
+import { normalizePluginHints } from "../hints";
 
 export type PluginInvoker = (capability: PluginCapability, request: unknown) => Promise<unknown>;
 
@@ -14,6 +15,7 @@ export class Plugin {
     constructor(descriptor: PluginHostDescriptor, public readonly path: string, private readonly invoker: PluginInvoker,
         public readonly sourceUrl?: string) {
         this.manifest = JSON.parse(JSON.stringify(descriptor.manifest)) as IPlugin.Manifest;
+        if (this.manifest.hints !== undefined) this.manifest.hints = normalizePluginHints(this.manifest.hints);
         Object.freeze(this.manifest.capabilities);
         Object.freeze(this.manifest);
         this.id = descriptor.id;

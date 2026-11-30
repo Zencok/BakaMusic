@@ -315,13 +315,27 @@ export default class PluginMethods {
         const source = value as IPlugin.IMediaSourceResult;
         if (typeof source.url !== "string" || !source.url || source.url.length > 8192) return null;
         const headers = normalizeVideoSourceHeaders(source.headers);
-        if (source.ekey) {
-            const localUrl = await ServiceManager.registerMflacStream(source.url, source.ekey, headers);
-            if (localUrl) return { ...source, url: `${localUrl}${getSourceAudioExt(source.url) ?? ""}`, headers: undefined, ekey: undefined };
-        }
-        if (source.cek) {
-            const localUrl = await ServiceManager.registerLunaStream(source.url, source.cek, headers);
-            if (localUrl) return { ...source, url: `${localUrl}.m4a`, headers: undefined, cek: undefined };
+        if (source.ekey !== undefined || source.cek !== undefined) {
+            let localUrl: string | null;
+            let extension: string;
+            if (source.ekey !== undefined) {
+                const ekey = typeof source.ekey === "string" ? source.ekey.trim() : "";
+                if (!ekey || ekey.length > 16384 || Buffer.byteLength(ekey, "utf8") !== ekey.length) {
+                    throw new Error("Invalid QMC ekey");
+                }
+                localUrl = await ServiceManager.registerMflacStream(source.url, ekey, headers);
+                extension = getSourceAudioExt(source.url) ?? "";
+            } else {
+                const cek = typeof source.cek === "string" ? source.cek.trim() : "";
+                if (!/^[0-9a-f]{32}$/i.test(cek)) throw new Error("Invalid CENC key");
+                localUrl = await ServiceManager.registerLunaStream(source.url, cek, headers);
+                extension = ".m4a";
+            }
+            if (!localUrl) throw new Error("Failed to register encrypted media stream");
+            const adapted = { ...source, url: `${localUrl}${extension}`, headers: undefined };
+            delete adapted.ekey;
+            delete adapted.cek;
+            return adapted;
         }
         return { ...source, headers,
             quality: typeof source.quality === "string" && source.quality.trim() ? source.quality.trim() as IMusic.IQualityKey : undefined,

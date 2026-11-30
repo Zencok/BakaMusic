@@ -1,5 +1,6 @@
 //! Bounded stdio transport around the shared, strict native V2 package host.
 mod lx_v2_migration;
+mod lx_adapter_refresh;
 
 use baka_core::BakaError;
 use baka_plugin_host::{PluginHost, plugin_network::PluginNetwork};
@@ -18,10 +19,16 @@ use tokio::{
     task::JoinSet,
 };
 
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+const MAX_FRAME: usize = 256 * 1024 * 1024;
 const MAX_PENDING: usize = 128;
 const WORKERS: usize = 4;
 const RUNTIME: &str = "rust-quickjs-v2";
+
+fn converted_lx(manifest: &Value) -> bool {
+    manifest["kind"] == "resolver"
+        && manifest["conversion"]["format"] == "lx-to-v2"
+        && manifest["conversion"]["version"] == 1
+}
 
 #[derive(Debug)]
 struct Error {
@@ -332,7 +339,11 @@ impl Engine {
             "inspect" => {
                 let input: Inspect = parse(request.params.clone())?;
                 settings(&input.settings)?;
-                let manifest = PluginHost::inspect_source(&input.code, input.settings).await?;
+                if input.code.len() > baka_plugin_host::limits::PLUGIN_SOURCE_BYTES {
+                    return Err(Error::invalid("Plugin exceeds 32 MB"));
+                }
+                let source = lx_adapter_refresh::refresh(&input.code);
+                let manifest = PluginHost::inspect_source(&source, input.settings).await?;
                 let id = manifest["id"]
                     .as_str()
                     .expect("validated manifest id")
@@ -342,6 +353,9 @@ impl Engine {
             "load" => {
                 let input: Load = parse(request.params.clone())?;
                 settings(&input.settings)?;
+                if input.code.len() > baka_plugin_host::limits::PLUGIN_SOURCE_BYTES {
+                    return Err(Error::invalid("Plugin exceeds 32 MB"));
+                }
                 if !Path::new(&input.storage_root).is_absolute() {
                     return Err(Error::invalid("Storage root must be absolute"));
                 }
@@ -360,7 +374,8 @@ impl Engine {
                     .await?;
                 host.eval(&format!("globalThis.env={};", input.settings))
                     .await?;
-                host.load_v2_script(&input.code).await?;
+                let source = lx_adapter_refresh::refresh(&input.code);
+                host.load_v2_script(&source).await?;
                 host.eval("delete globalThis.env").await?;
                 let manifest = host.manifest().await?;
                 self.publish(&input.plugin_id, generation, host.clone())?;
@@ -377,7 +392,9 @@ impl Engine {
                     .invoke_host
                     .as_ref()
                     .expect("admitted invocation host");
-                let result = host.call_entry(&input.capability, &[input.request]).await?;
+                let manifest = host.manifest().await?;
+                let budget = if converted_lx(&manifest) { 130 } else { 30 };
+                let result = host.call_entry_with_budget(&input.capability, &[input.request], Duration::from_secs(budget)).await?;
                 // Do not publish a result from a replaced context.
                 if !Arc::ptr_eq(&self.host(&input.plugin_id)?, host) {
                     return Err(Error::new(
@@ -454,7 +471,7 @@ async fn frame(
         if line.len() + count > MAX_FRAME {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "RPC frame exceeds 16 MiB",
+                "RPC frame exceeds 256 MiB",
             ));
         }
         line.extend_from_slice(&available[..count]);
@@ -480,7 +497,7 @@ async fn main() -> std::io::Result<()> {
                     &Error::new(
                         -32010,
                         "response_too_large",
-                        "Plugin response exceeds 16 MiB",
+                        "Plugin response exceeds 256 MiB",
                     )
                     .response(value["id"].clone()),
                 )?;
@@ -622,8 +639,11 @@ async fn main() -> std::io::Result<()> {
         jobs.spawn(async move {
             let work = async {
                 let seconds = match request.method.as_str() {
-                    "invoke" => 30,
-                    "prepareImport" => 15,
+                    "invoke" => {
+                        let manifest = request.invoke_host.as_ref().expect("admitted invocation host").manifest().await?;
+                        if converted_lx(&manifest) { 130 } else { 30 }
+                    },
+                    "prepareImport" => 75,
                     _ => 10,
                 };
                 tokio::time::timeout(Duration::from_secs(seconds), async {

@@ -32,6 +32,7 @@ import {
     setupDownloadedMusicList,
     useDownloaded,
     useDownloadedMusicList,
+    blockDownloadedIdentityWrites,
 } from "./downloaded-sheet";
 import { ee, getDownloadStatusEvent } from "./ee";
 import { buildDownloadPostprocessPayload } from "./postprocess";
@@ -111,6 +112,24 @@ let downloaderWorker: IDownloaderWorker | undefined;
 let downloaderWorkerRecovering = false;
 let lastDownloadCompletedAt = 0;
 let taskStoreSyncQueued = false;
+let migrationBlocked = false;
+
+/** Includes paused/error tasks: their queued closures and retry actions retain the old item. */
+export function beginDownloadIdentityMigration() {
+    // Even an unrelated completion serializes the entire downloaded list from its live cache.
+    if (migrationBlocked || taskControls.size
+        || downloadingQueue.pending || downloadingQueue.size
+        || downloadFinalizeQueue.pending || downloadFinalizeQueue.size
+        || downloadMetadataQueue.pending || downloadMetadataQueue.size) {
+        throw new Error("plugin_migration_busy");
+    }
+    blockDownloadedIdentityWrites(true);
+    migrationBlocked = true;
+    return () => {
+        migrationBlocked = false;
+        blockDownloadedIdentityWrites(false);
+    };
+}
 
 function getNextDownloadCompletedAt() {
     const now = Date.now();
@@ -338,6 +357,9 @@ async function startDownload(
     musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
     preferredQuality?: IMusic.IQualityKey,
 ) {
+    if (migrationBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
     if (!downloaderWorker) {
         setupDownloaderWorker();
     }
@@ -401,6 +423,9 @@ async function setTaskPaused(musicItem: IMusic.IMusicItem) {
 }
 
 function resumeTask(musicItem: IMusic.IMusicItem) {
+    if (migrationBlocked) {
+        return;
+    }
     const taskId = getMediaPrimaryKey(musicItem);
     const taskControl = taskControls.get(taskId);
     const status = downloadingProgress.get(taskId);

@@ -1,6 +1,8 @@
 import Store from "@/common/store";
 import {
     getUserPreferenceIDB,
+    getUserPreferenceIDBChecked,
+    removeLegacyStatisticsPreferencesChecked,
     removeUserPreferenceIDB,
 } from "@/renderer/utils/user-perference";
 import { useMemo } from "react";
@@ -33,6 +35,9 @@ let persistenceGeneration = 0;
 let persistenceQueue: Promise<void> = Promise.resolve();
 let metaDirty = false;
 let lifecycleListenersInstalled = false;
+let initialized = false;
+let identityMigrationActive = false;
+let deferredListeningSeconds = 0;
 const dirtyEntryKeys = new Set<string>();
 const deletedEntryKeys = new Set<string>();
 
@@ -108,6 +113,9 @@ function installLifecycleFlush() {
 }
 
 export async function setupListeningStatistics() {
+    if (identityMigrationActive) {
+        throw new Error("plugin_migration_busy");
+    }
     const generation = ++persistenceGeneration;
     cancelScheduledSave();
     pendingListeningSeconds = 0;
@@ -136,6 +144,7 @@ export async function setupListeningStatistics() {
         ?? migrateLegacyListeningStatistics(recentlyPlayed ?? [], playCountMap ?? {});
 
     listeningStatisticsStore.setValue(statistics);
+    initialized = true;
 
     const persistedVersion = (databaseState as { version?: unknown } | null)?.version;
     if (!normalizedDatabaseState || persistedVersion !== statistics.version) {
@@ -170,6 +179,10 @@ export function recordListeningDuration(elapsedSeconds: number) {
     if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) {
         return;
     }
+    if (identityMigrationActive) {
+        deferredListeningSeconds += elapsedSeconds;
+        return;
+    }
 
     pendingListeningSeconds += elapsedSeconds;
     const completedSeconds = Math.floor(pendingListeningSeconds);
@@ -193,6 +206,9 @@ export function getPlayCount(musicItem: IMusic.IMusicItem) {
 }
 
 export async function flushListeningStatistics() {
+    if (identityMigrationActive) {
+        return;
+    }
     cancelScheduledSave();
     if (!metaDirty && !dirtyEntryKeys.size && !deletedEntryKeys.size) {
         return;
@@ -220,6 +236,9 @@ export async function flushListeningStatistics() {
 }
 
 export async function clearListeningStatistics() {
+    if (identityMigrationActive) {
+        throw new Error("plugin_migration_busy");
+    }
     const generation = ++persistenceGeneration;
     cancelScheduledSave();
     pendingListeningSeconds = 0;
@@ -231,6 +250,67 @@ export async function clearListeningStatistics() {
     listeningStatisticsStore.setValue(emptyStatistics);
     await enqueuePersistence(generation, () =>
         replaceListeningStatisticsState(emptyStatistics));
+}
+
+async function migrationStatisticsState() {
+    await persistenceQueue;
+    if (initialized) {
+        return listeningStatisticsStore.getValue();
+    }
+    const [persisted, legacy, recent, counts] = await Promise.all([
+        readListeningStatisticsState(),
+        getUserPreferenceIDBChecked("listeningStatistics"),
+        getUserPreferenceIDBChecked("recentlyPlayList"),
+        getUserPreferenceIDBChecked("playCountMap"),
+    ]);
+    return normalizeListeningStatistics(persisted)
+        ?? normalizeListeningStatistics(legacy)
+        ?? migrateLegacyListeningStatistics(recent ?? [], counts ?? {});
+}
+
+export async function preflightListeningStatisticsMigration(transform: (state: IListeningStatisticsState) => unknown) {
+    transform(await migrationStatisticsState());
+}
+
+/** Serializes with pending saves and atomically replaces entries and summary metadata. */
+export async function migrateListeningStatisticsChecked(
+    transform: (state: IListeningStatisticsState) => IListeningStatisticsState,
+    beforeWrite: (state: IListeningStatisticsState) => Promise<unknown>,
+) {
+    if (identityMigrationActive) {
+        throw new Error("plugin_migration_busy");
+    }
+    identityMigrationActive = true;
+    cancelScheduledSave();
+    const generation = ++persistenceGeneration;
+    try {
+        const state = await migrationStatisticsState();
+        await beforeWrite(state);
+        const migrated = transform(state);
+        listeningStatisticsStore.setValue(migrated);
+        initialized = true;
+        metaDirty = false;
+        dirtyEntryKeys.clear();
+        deletedEntryKeys.clear();
+        try {
+            await enqueuePersistence(generation, () => replaceListeningStatisticsState(migrated));
+        } catch (error) {
+            // Keep the merged live state for retries; never add old counts a second time.
+            metaDirty = true;
+            Object.keys(migrated.entries).forEach((key) => dirtyEntryKeys.add(key));
+            Object.keys(state.entries).filter((key) => !migrated.entries[key])
+                .forEach((key) => deletedEntryKeys.add(key));
+            throw error;
+        }
+        await removeLegacyStatisticsPreferencesChecked();
+    } finally {
+        identityMigrationActive = false;
+        const deferred = deferredListeningSeconds;
+        deferredListeningSeconds = 0;
+        if (deferred) {
+            recordListeningDuration(deferred);
+        }
+    }
 }
 
 export function useListeningStatistics() {

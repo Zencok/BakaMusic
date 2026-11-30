@@ -103,7 +103,10 @@ export function resetMediaItem<T extends IMedia.IMediaBase>(
 
 /** V2 package IDs use typed keys; established local/legacy identities stay readable. */
 export function isV2Media(item: unknown) {
-    const platform = item && typeof item === "object" ? (item as { platform?: unknown }).platform : undefined;
+    const identity = item && typeof item === "object" ? item as Record<string, unknown> : undefined;
+    const platform = identity?.platform;
+    // Restored canonical entities retain typed IDs even in retired namespaces.
+    if (typeof platform === "string" && (identity?.providerId === platform || identity?.ownerId === platform)) return true;
     return typeof platform === "string" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(platform);
 }
 

@@ -4,14 +4,18 @@ import { Tab } from "@headlessui/react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import Body from "./components/Body";
-import PluginManager from "@shared/plugin-manager/renderer";
+import { useSortedSupportedPlugins } from "@shared/plugin-manager/renderer";
 import DiscoverySourceSwitcher from "../DiscoverySourceSwitcher";
 import usePageScrollPosition from "../../hooks/usePageScrollPosition";
 
 import "./index.scss";
 
 export default function RecommendSheetsView() {
-    const availablePlugins = PluginManager.getSortedSupportedPlugin("discovery.playlists");
+    const availablePlugins = useSortedSupportedPlugins(
+        ["discovery.playlists", "collections.members"],
+        "all",
+        "provider",
+    );
     const navigate = useNavigate();
     const { t } = useTranslation();
     const pageScrollRef = usePageScrollPosition<HTMLDivElement>();

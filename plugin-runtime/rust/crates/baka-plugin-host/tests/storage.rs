@@ -2,7 +2,7 @@ mod common;
 use baka_plugin_host::PluginHost;
 use serde_json::json;
 #[tokio::test]
-async fn storage_survives_recreation_isolates_identity_and_rejects_oversize() {
+async fn storage_survives_recreation_isolates_identity_and_supports_desktop_capacity() {
     let root = std::env::temp_dir().join(format!(
         "baka-v2-storage-{}-{}",
         std::process::id(),
@@ -47,10 +47,23 @@ async fn storage_survives_recreation_isolates_identity_and_rejects_oversize() {
             .unwrap(),
         json!(null)
     );
+    let large_value = "x".repeat(10 * 1024 * 1024 + 1);
+    h.call_entry(
+        "media.resolve",
+        &[json!({"op":"set","key":"large","value":large_value})],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        h.call_entry("media.resolve", &[json!({"key":"large"})])
+            .await
+            .unwrap(),
+        large_value
+    );
     assert!(
         h.call_entry(
             "media.resolve",
-            &[json!({"op":"set","key":"user-1","value":"x".repeat(10*1024*1024+1)})]
+            &[json!({"op":"set","key":"","value":"invalid"})],
         )
         .await
         .is_err()

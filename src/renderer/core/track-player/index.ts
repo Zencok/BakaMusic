@@ -16,6 +16,7 @@ import {
     removeUserPreference,
     setUserPreference,
     setUserPreferenceIDB,
+    setUserPreferenceChecked,
 } from "@/renderer/utils/user-perference";
 import AppConfig from "@shared/app-config/renderer";
 import { createIndexMap, IIndexMap } from "@/common/index-map";
@@ -192,6 +193,8 @@ class TrackPlayer {
     private indexMap: IIndexMap;
 
     private currentIndex = -1;
+    private pluginMigrationActive = false;
+    private pluginMigrationRevision = 0;
 
     private audioController: IAudioController;
     private switchingOutput = false;
@@ -239,6 +242,9 @@ class TrackPlayer {
     private beginMediaLoad() {
         this.mediaLoadAbortController?.abort();
         const controller = new AbortController();
+        if (this.pluginMigrationActive) {
+            controller.abort();
+        }
         this.mediaLoadAbortController = controller;
         return {
             generation: ++this.mediaLoadGeneration,
@@ -259,6 +265,9 @@ class TrackPlayer {
     private beginLyricLoad() {
         this.lyricLoadAbortController?.abort();
         const controller = new AbortController();
+        if (this.pluginMigrationActive) {
+            controller.abort();
+        }
         this.lyricLoadAbortController = controller;
         return {
             generation: ++this.lyricLoadGeneration,
@@ -622,6 +631,9 @@ class TrackPlayer {
     }
 
     public async playIndex(index: number, options: IPlayOptions = {}) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         const { refreshSource, restartOnSameMedia = true, seekTo, quality: intendedQuality } = options;
         if (index === -1 && this.musicQueue.length === 0) {
             // 播放列表为空
@@ -722,6 +734,9 @@ class TrackPlayer {
     }
 
     public async playMusic(musicItem: IMusic.IMusicItem, options: IPlayOptions = {}) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         if (!musicItem) {
             return;
         }
@@ -752,6 +767,10 @@ class TrackPlayer {
         id: string,
         quality?: IMusic.IQualityKey,
     ) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
+        const migrationRevision = this.pluginMigrationRevision;
         const { platform } = pluginDelegate;
         const identifierBase = createMusicIdentifierBase(platform, id);
         const normalizedId = String(identifierBase.id);
@@ -778,6 +797,9 @@ class TrackPlayer {
             );
         }
 
+        if (migrationRevision !== this.pluginMigrationRevision || this.pluginMigrationActive) {
+            return;
+        }
         try {
             const musicItem = bindMediaToPlugin(
                 buildPlayByIdMusicItem(platform, normalizedId, musicInfo),
@@ -791,6 +813,9 @@ class TrackPlayer {
     }
 
     public async playMusicWithReplaceQueue(musicList: IMusic.IMusicItem[], musicItem?: IMusic.IMusicItem) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         if (!musicList.length && !musicItem) {
             return;
         }
@@ -804,6 +829,9 @@ class TrackPlayer {
     }
 
     public skipToPrev() {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         if (this.isEmpty) {
             this.setCurrentMusic(null);
             this.currentIndex = -1;
@@ -813,6 +841,9 @@ class TrackPlayer {
     }
 
     public skipToNext() {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         if (this.isEmpty) {
             this.setCurrentMusic(null);
             this.currentIndex = -1;
@@ -824,6 +855,9 @@ class TrackPlayer {
 
     // 重置播放状态
     public reset() {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         this.cancelMediaLoad();
         this.cancelLyricLoad();
         this.audioController.reset();
@@ -851,6 +885,9 @@ class TrackPlayer {
 
     /** 设置当前歌曲的歌词偏移，并保存到该媒体的偏好中。正数表示歌词提前。 */
     public setLyricOffset(offsetSeconds: number) {
+        if (this.pluginMigrationActive) {
+            return false;
+        }
         const musicItem = this.currentMusic;
         const parser = this.lyric?.parser;
         if (!musicItem || !parser) {
@@ -919,6 +956,9 @@ class TrackPlayer {
     }
 
     public resume() {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         this.audioController.play();
 
         if (this.playerState !== this.audioController.playerState) {
@@ -973,6 +1013,9 @@ class TrackPlayer {
     }
 
     public addNext(musicItems: IMusic.IMusicItem | IMusic.IMusicItem[]) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         let _musicItems: IMusic.IMusicItem[];
         if (Array.isArray(musicItems)) {
             _musicItems = musicItems;
@@ -1033,6 +1076,9 @@ class TrackPlayer {
 
 
     public removeMusic(musicItems: IMusic.IMusicItem | IMusic.IMusicItem[] | number) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         if (Array.isArray(musicItems)) {
             const uniqueMap = createUniqueMap(musicItems);
 
@@ -1312,14 +1358,61 @@ class TrackPlayer {
     }
 
     public setMusicQueue(musicQueue: IMusic.IMusicItem[]) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         musicQueueStore.setValue(musicQueue);
         setUserPreferenceIDB("playList", musicQueue);
         this.indexMap.update(musicQueue);
         this.currentIndex = this.findMusicIndex(this.currentMusic);
     }
 
+    /** Pause playback and invalidate all requests holding pre-migration identities. */
+    public beginPluginIdentityMigration() {
+        if (this.pluginMigrationActive) {
+            throw new Error("plugin_migration_busy");
+        }
+        this.pluginMigrationActive = true;
+        this.pluginMigrationRevision++;
+        this.pause();
+        this.cancelMediaLoad();
+        this.cancelLyricLoad();
+        invalidatePrefetchedMediaSources();
+        return () => {
+            this.pluginMigrationActive = false;
+            void this.fetchCurrentLyric(true);
+        };
+    }
+
+    public async applyPluginIdentityMigration(
+        transform: (item: IMusic.IMusicItem) => IMusic.IMusicItem,
+        transformQueue: (items: IMusic.IMusicItem[]) => IMusic.IMusicItem[],
+    ) {
+        const current = this.currentMusic ? transform(this.currentMusic) : null;
+        const queue = transformQueue(this.musicQueue);
+        if (!await setUserPreferenceIDB("playList", queue)) {
+            throw new Error("plugin_migration_persistence_failed");
+        }
+        if (current) {
+            setUserPreferenceChecked("currentMusic", current);
+        }
+        currentMusicStore.setValue(current);
+        this.audioController.musicItem = current;
+        musicQueueStore.setValue(queue);
+        this.indexMap.update(queue);
+        this.currentIndex = this.findMusicIndex(current);
+        if (this.videoSuspension?.musicItem) {
+            this.videoSuspension.musicItem = transform(this.videoSuspension.musicItem);
+        }
+        this.setCurrentLyric(null);
+        this.ee.emit(PlayerEvents.MusicChanged, current);
+    }
+
 
     public async fetchCurrentLyric(forceLoad = false) {
+        if (this.pluginMigrationActive) {
+            return;
+        }
         const currentMusic = this.currentMusic;
 
         if (!currentMusic) {

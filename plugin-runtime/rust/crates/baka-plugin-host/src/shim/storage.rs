@@ -6,12 +6,21 @@ use rquickjs::{
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-const LIMIT: usize = 10 * 1024 * 1024;
+use crate::limits::STORAGE_BYTES as LIMIT;
 
 fn access(
     path: &std::path::Path,
     key: &str,
     change: Option<Option<&str>>,
+) -> Result<Option<String>, String> {
+    access_with_limit(path, key, change, LIMIT)
+}
+
+fn access_with_limit(
+    path: &std::path::Path,
+    key: &str,
+    change: Option<Option<&str>>,
+    limit: usize,
 ) -> Result<Option<String>, String> {
     if key.is_empty() || key.len() > 1024 {
         return Err("storage key must contain 1..1024 bytes".into());
@@ -31,12 +40,12 @@ fn access(
             .map_err(|e| e.to_string())?;
         match value {
             Some(value) => {
-                if value.len() > LIMIT {
+                if value.len() > limit {
                     return Err("plugin storage quota exceeded".into());
                 }
                 tx.execute("INSERT INTO items(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key,value]).map_err(|e| e.to_string())?;
                 let size: i64 = tx.query_row("SELECT COALESCE(SUM(length(CAST(key AS BLOB))+length(CAST(value AS BLOB))),0) FROM items", [], |r|r.get(0)).map_err(|e|e.to_string())?;
-                if size > LIMIT as i64 {
+                if size > limit as i64 {
                     return Err("plugin storage quota exceeded".into());
                 }
             }
@@ -95,4 +104,45 @@ pub(crate) fn install(ctx: &Ctx<'_>, root: PathBuf, id: &str) -> rquickjs::Resul
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_utf8_quota_is_atomic_at_exact_boundary() {
+        let root = std::env::temp_dir().join(format!(
+            "baka-storage-quota-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = root.join("plugin.sqlite3");
+        // Exercise exact UTF-8 accounting and transaction rollback with the
+        // production implementation without allocating the full desktop quota.
+        const LIMIT: usize = 257;
+        let access = |path: &std::path::Path, key: &str, change: Option<Option<&str>>| {
+            access_with_limit(path, key, change, LIMIT)
+        };
+        let value = "音".repeat((LIMIT - 8) / 3);
+        access(&path, "a", Some(Some(&value))).unwrap();
+        let remaining = LIMIT - 1 - value.len() - "二".len();
+        access(&path, "二", Some(Some(&"x".repeat(remaining)))).unwrap();
+        assert!(access(&path, "a", Some(Some(&(value.clone() + "x")))).is_err());
+        assert!(access(&path, "a", Some(Some(&"x".repeat(LIMIT + 1)))).is_err());
+        assert_eq!(
+            access(&path, "a", None).unwrap().as_deref(),
+            Some(value.as_str())
+        );
+        assert!(access(&path, "z", Some(Some(""))).is_err());
+        assert_eq!(access(&path, "z", None).unwrap(), None);
+        // Separate connections verify committed persistence after rejected writes.
+        assert_eq!(access(&path, "二", None).unwrap().unwrap().len(), remaining);
+        access(&path, "a", Some(None)).unwrap();
+        access(&path, "z", Some(Some("replacement"))).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

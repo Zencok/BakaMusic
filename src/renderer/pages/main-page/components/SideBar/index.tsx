@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import ListItem from "./widgets/ListItem";
 import "./index.scss";
 import MySheets from "./widgets/MySheets";
@@ -10,7 +9,7 @@ import { Disclosure } from "@headlessui/react";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import type { SvgAssetIconNames } from "@/renderer/components/SvgAsset";
 import { showModal } from "@/renderer/components/Modal";
-import { useSortedPlugins } from "@shared/plugin-manager/renderer";
+import { useSortedSupportedPlugins } from "@shared/plugin-manager/renderer";
 
 interface INavigationItem {
     iconName: "fire" | "trophy" | "folder-open" | "array-download-tray" | "clock";
@@ -91,16 +90,10 @@ export default function SideBar() {
     const navigate = useNavigate();
     const routePathMatch = useMatch("/main/:routePath");
     const { t } = useTranslation();
-    // getMusicInfo is preferred; getMediaSource-only plugins can still play by bare id.
-    const sortedPlugins = useSortedPlugins();
-    const playByIdPlugins = useMemo(
-        () =>
-            sortedPlugins.filter(
-                (plugin) =>
-                    plugin.capabilities.includes("entities.get")
-                    || plugin.capabilities.includes("media.resolve"),
-            ),
-        [sortedPlugins],
+    const playByIdPlugins = useSortedSupportedPlugins(
+        ["entities.get", "media.resolve"],
+        "any",
+        "provider",
     );
 
     const navigationGroups = [

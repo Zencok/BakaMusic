@@ -13,15 +13,34 @@ const linkLyricCache = new LRUCache({
 });
 
 const linkLyricKey = "associatedLrc";
+let migrationBlocked = false;
+let cacheRevision = 0;
+
+export function clearLinkedLyricCache() {
+    cacheRevision++;
+    linkLyricCache.clear();
+}
+
+export function beginLinkedLyricIdentityMigration() {
+    migrationBlocked = true;
+    clearLinkedLyricCache();
+    return () => {
+        migrationBlocked = false;
+    };
+}
 
 export async function linkLyric(
     from: IMusic.IMusicItem,
     to: IMusic.IMusicItem,
 ) {
+    if (migrationBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
     // 如果歌曲已经入库，更新数据库中的meta信息
     const filteredMusicItem: IMedia.IUnique = {
         platform: to.platform,
         id: to.id,
+        ...(to.providerId === to.platform ? { providerId: to.providerId, kind: "music" } : {}),
     };
     for (const toPk of PluginManager.getPluginPrimaryKey(to)) {
         filteredMusicItem[toPk] = to[toPk];
@@ -47,6 +66,9 @@ export async function linkLyric(
 }
 
 export async function unlinkLyric(musicItem: IMusic.IMusicItem) {
+    if (migrationBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
     const pk = getMediaPrimaryKey(musicItem);
     const cachedItem = linkLyricCache.get(pk);
     if (cachedItem) {
@@ -71,6 +93,7 @@ export async function unlinkLyric(musicItem: IMusic.IMusicItem) {
 }
 
 export async function getLinkedLyric(musicItem: IMusic.IMusicItem) {
+    const revision = cacheRevision;
     const pk = getMediaPrimaryKey(musicItem);
 
     const cachedItem = linkLyricCache.get(pk);
@@ -93,7 +116,7 @@ export async function getLinkedLyric(musicItem: IMusic.IMusicItem) {
                 }
             },
         );
-        if (result) {
+        if (result && revision === cacheRevision) {
             linkLyricCache.set(pk, result);
             return result;
         }

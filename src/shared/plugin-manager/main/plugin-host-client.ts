@@ -10,11 +10,13 @@ import type {
 import type { PluginPlaybackLogEvent } from "../playback-log";
 
 const LOAD_TIMEOUT_MS = 10_000;
-const IMPORT_TIMEOUT_MS = 20_000;
+const IMPORT_TIMEOUT_MS = 80_000;
 const INVOKE_TIMEOUT_MS = 30_000;
+// Mobile LX may finish startup HTTP before issuing its media HTTP request.
+const LX_INVOKE_TIMEOUT_MS = 135_000;
 const CANCEL_GRACE_MS = 250;
 const MAX_PENDING_REQUESTS = 128;
-const MAX_RPC_BYTES = 16 * 1024 * 1024;
+const MAX_RPC_BYTES = 256 * 1024 * 1024;
 const RUNTIME_NAME = "rust-quickjs-v2";
 
 interface PendingRequest {
@@ -66,6 +68,7 @@ export function assertV2Descriptor(value: unknown): asserts value is PluginHostD
 }
 function nativeEnvironment() {
     const environment: NodeJS.ProcessEnv = {};
+    environment.BAKA_LX_USER_AGENT = `Needle/3.2.0 (Node.js ${process.version}; ${process.platform} ${process.arch})`;
     for (const key of ["SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ",
         "NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"]) {
         const value = process.env[key];
@@ -80,6 +83,7 @@ export default class PluginHostClient {
     private spawnPromise: Promise<void> | null = null;
     private pending = new Map<string, PendingRequest>();
     private registrations = new Map<string, PluginRegistration>();
+    private lxPlugins = new Set<string>();
     private shuttingDown = false;
     private sequence = 0;
 
@@ -146,6 +150,7 @@ export default class PluginHostClient {
                 const descriptor = await this.requestRaw(child, "load", registration, LOAD_TIMEOUT_MS);
                 assertV2Descriptor(descriptor);
                 if (descriptor.id !== registration.pluginId) throw new Error("Restored plugin identity changed");
+                this.updateLxIdentity(descriptor);
             }
         } catch (error) {
             this.failChild(child, toError(error)); throw error;
@@ -210,10 +215,15 @@ export default class PluginHostClient {
         assertV2Descriptor(descriptor);
         return descriptor;
     }
+    private updateLxIdentity(descriptor: PluginHostDescriptor) {
+        const conversion = descriptor.manifest.conversion as Record<string, unknown> | undefined;
+        if (descriptor.manifest.kind === "resolver" && conversion?.format === "lx-to-v2" && conversion.version === 1) this.lxPlugins.add(descriptor.id);
+        else this.lxPlugins.delete(descriptor.id);
+    }
     async prepareImport(request: PluginImportRequest) {
         await this.ensureStarted();
         const prepared = await this.requestRaw<PreparedPluginImport>(this.getChild(), "prepareImport", request, IMPORT_TIMEOUT_MS);
-        if (!prepared || typeof prepared.source !== "string" || Buffer.byteLength(prepared.source) > 5 * 1024 * 1024
+        if (!prepared || typeof prepared.source !== "string" || Buffer.byteLength(prepared.source) > 32 * 1024 * 1024
             || prepared.originalId !== undefined && (typeof prepared.originalId !== "string" || prepared.originalId.length > 16_384)) {
             throw new PluginRuntimeError("Plugin import returned invalid source metadata", "invalid_v2");
         }
@@ -227,6 +237,7 @@ export default class PluginHostClient {
         const descriptor = await this.requestRaw(this.getChild(), "load", registration, LOAD_TIMEOUT_MS);
         assertV2Descriptor(descriptor);
         if (descriptor.id !== pluginId) throw new Error("Plugin package identity changed during loading");
+        this.updateLxIdentity(descriptor);
         this.registrations.set(pluginId, registration);
         return descriptor;
     }
@@ -240,7 +251,8 @@ export default class PluginHostClient {
         const started = performance.now();
         this.onPlaybackLog?.({ type: "playback-log", ...context, timestamp: Date.now(), level: "info", phase: "request" });
         try {
-            const result = await this.requestRaw(this.getChild(), "invoke", { pluginId, capability, request }, INVOKE_TIMEOUT_MS);
+            const result = await this.requestRaw(this.getChild(), "invoke", { pluginId, capability, request },
+                this.lxPlugins.has(pluginId) ? LX_INVOKE_TIMEOUT_MS : INVOKE_TIMEOUT_MS);
             this.onPlaybackLog?.({ type: "playback-log", ...context, timestamp: Date.now(), level: "info", phase: "success", durationMs: performance.now() - started });
             return result;
         } catch (error) {
@@ -251,17 +263,20 @@ export default class PluginHostClient {
     }
     async unloadPlugin(pluginId: string) {
         this.registrations.delete(pluginId);
+        this.lxPlugins.delete(pluginId);
         if (this.spawnPromise) await this.spawnPromise.catch(() => undefined);
         if (this.child) await this.requestRaw(this.child, "unload", { pluginId }, LOAD_TIMEOUT_MS);
     }
     async clearPlugins() {
         this.registrations.clear();
+        this.lxPlugins.clear();
         if (this.spawnPromise) await this.spawnPromise.catch(() => undefined);
         if (this.child) await this.requestRaw(this.child, "clear", {}, LOAD_TIMEOUT_MS);
     }
     dispose() {
         this.shuttingDown = true;
         this.registrations.clear();
+        this.lxPlugins.clear();
         if (this.child) this.failChild(this.child, new Error("Plugin runtime disposed"));
         else this.rejectAll(new Error("Plugin runtime disposed"));
     }

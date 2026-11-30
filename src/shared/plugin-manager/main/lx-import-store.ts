@@ -2,9 +2,24 @@ import fs from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
 
-const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 const MAX_METADATA_BYTES = 1024 * 1024;
-const MAX_TOTAL_SOURCE_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_SOURCE_BYTES = 512 * 1024 * 1024;
+interface LxMetadata { name?: string; version?: string; author?: string }
+
+/** Read display metadata without executing a source that failed initialization. */
+export function readLxMetadata(source: string): LxMetadata {
+    const header = source.slice(0, 16 * 1024).match(/\/\*([\s\S]*?)\*\//)?.[1];
+    const metadata: LxMetadata = {};
+    if (!header) return metadata;
+    for (const match of header.matchAll(/(?:^|\n)\s*\*?\s*@(name|version|author)\s+([^\r\n]*)/g)) {
+        const value = match[2].trim();
+        if (value && value.length <= 512 && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+            metadata[match[1] as keyof LxMetadata] = value;
+        }
+    }
+    return metadata;
+}
 export interface LxImportOrigin {
     originalId: string;
     locator: string;
@@ -83,7 +98,7 @@ export class LxImportStore {
         this.writeQueue = operation.catch(() => undefined);
         return operation;
     }
-    async discover(onFailure: (filePath: string, error: unknown) => void) {
+    async discover(onFailure: (filePath: string, error: unknown, metadata: LxMetadata) => void) {
         const directory = path.join(this.userDataPath, "bakamusic-lx-plugins");
         const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
         let selection: string | null | undefined;
@@ -98,8 +113,10 @@ export class LxImportStore {
         for (const entry of entries.slice(0, 300)) {
             if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".js") continue;
             const filePath = path.join(directory, entry.name);
+            let metadata: LxMetadata = {};
             try {
                 const code = await boundedText(filePath, MAX_SOURCE_BYTES);
+                metadata = readLxMetadata(code);
                 const integrity = JSON.parse(await boundedText(`${filePath}.integrity.json`, MAX_METADATA_BYTES));
                 const hash = digest(code);
                 if (integrity.sha256 !== hash) throw new Error("Installed LX plugin integrity verification failed");
@@ -110,7 +127,7 @@ export class LxImportStore {
                 const sourceUrl = typeof integrity.sourceUrl === "string" && integrity.sourceUrl.length <= 8192 ? integrity.sourceUrl : undefined;
                 result.push({ code, hash, path: filePath, sourceUrl });
             } catch (error) {
-                onFailure(filePath, error);
+                onFailure(filePath, error, metadata);
             }
         }
         if (this.state.selectedHash === undefined && selection !== undefined) {

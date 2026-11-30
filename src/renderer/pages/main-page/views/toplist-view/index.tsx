@@ -21,10 +21,14 @@ import DiscoverySourceSwitcher from "../DiscoverySourceSwitcher";
 import usePageScrollPosition from "../../hooks/usePageScrollPosition";
 
 import "./index.scss";
-import PluginManager from "@shared/plugin-manager/renderer";
+import { useSortedSupportedPlugins } from "@shared/plugin-manager/renderer";
 
 export default function ToplistView() {
-    const availablePlugins = PluginManager.getSortedSupportedPlugin("discovery.charts");
+    const availablePlugins = useSortedSupportedPlugins(
+        ["discovery.charts", "collections.members"],
+        "all",
+        "provider",
+    );
     const navigate = useNavigate();
     const { t } = useTranslation();
     const pageScrollRef = usePageScrollPosition<HTMLDivElement>();

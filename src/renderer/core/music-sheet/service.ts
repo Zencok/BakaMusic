@@ -1,4 +1,5 @@
 import Store from "@/common/store";
+import { isSameMedia } from "@/common/media-util";
 import * as backend from "./repository";
 import defaultSheet from "./default-sheet";
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +18,43 @@ export const useAllStarredSheets = starredSheetsStore.useValue;
 export const getAllSheets = musicSheetsStore.getValue;
 
 const syncingSheets = new Set<string>();
+let migrationBlocked = false;
+let detailRevision = 0;
+const pendingMutations = new Set<Promise<unknown>>();
+
+async function writeLibrary<T>(operation: () => Promise<T>): Promise<T> {
+    if (migrationBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
+    const promise = operation();
+    pendingMutations.add(promise);
+    try {
+        return await promise;
+    } finally {
+        pendingMutations.delete(promise);
+    }
+}
+
+export function beginLibraryIdentityMigration() {
+    if (migrationBlocked || syncingSheets.size || pendingMutations.size) {
+        throw new Error("plugin_migration_busy");
+    }
+    migrationBlocked = true;
+    detailRevision++;
+    backend.invalidateLibraryReadOperations();
+    syncFetcher.invalidate();
+    return () => {
+        migrationBlocked = false;
+    };
+}
+
+export async function reloadMusicSheetsAfterMigration() {
+    await backend.reloadLibraryAfterMigration();
+    musicSheetsStore.setValue(backend.getAllSheets());
+    starredSheetsStore.setValue(backend.getAllStarredSheets());
+    refreshFavoriteState();
+    await Promise.all([...updateSheetDetailCallbacks.keys()].map(refetchSheetDetail));
+}
 const syncFetcher = new ImportSyncFetcher((plugin, input, options) =>
     PluginManager.importCollection(plugin, input, options),
 );
@@ -35,20 +73,24 @@ export function getLastImportSyncMetrics() {
 /** Fetch all sources before touching persistence; one failed source aborts the sync. */
 export async function syncImportedSheet(sheet: IMedia.IMediaBase, starred = false) {
     const key = JSON.stringify([starred, sheet.platform, sheet.id]);
-    if (syncingSheets.has(key)) {
+    if (migrationBlocked || syncingSheets.has(key)) {
         throw new Error("sync_sheet_busy");
     }
     syncingSheets.add(key);
     const started = performance.now();
     try {
         const current = starred
-            ? starredSheetsStore.getValue().find((item) => item.platform === sheet.platform && item.id === sheet.id) as IMusic.IMusicSheetItem | undefined
+            ? starredSheetsStore.getValue().find((item) => isSameMedia(item, sheet)) as IMusic.IMusicSheetItem | undefined
             : musicSheetsStore.getValue().find((item) => item.id === sheet.id);
         const sources = validateImportSources(current?.importSources);
         if (!current || !sources.length) {
             throw new Error("sync_sheet_missing_source");
         }
-        const plugins = PluginManager.getSortedSupportedPlugin("links.resolve");
+        const plugins = PluginManager.getSortedSupportedPlugins(
+            ["links.resolve", "collections.members"],
+            "all",
+            "provider",
+        );
         // Resolve every plugin before scheduling any network work.
         const jobs = sources.map((source) => {
             const plugin = plugins.find((item) => item.id === source.pluginHash && item.platform === source.platform);
@@ -128,7 +170,7 @@ export async function addSheet(
     },
 ) {
     try {
-        const newSheetDetail = await backend.addSheet(sheetName, options);
+        const newSheetDetail = await writeLibrary(() => backend.addSheet(sheetName, options));
         musicSheetsStore.setValue(backend.getAllSheets());
         return newSheetDetail;
     } catch {
@@ -147,7 +189,7 @@ export async function updateSheet(
     newData: Partial<IMusic.IMusicSheetItem>,
 ) {
     try {
-        await backend.updateSheet(sheetId, newData);
+        await writeLibrary(() => backend.updateSheet(sheetId, newData));
         musicSheetsStore.setValue(backend.getAllSheets());
     } catch {
         return;
@@ -163,6 +205,9 @@ export async function updateSheetMusicOrder(
     sheetId: string | number,
     musicList: IMusic.IMusicItem[],
 ) {
+    if (migrationBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
     try {
         const targetSheet = musicSheetsStore
             .getValue()
@@ -175,7 +220,7 @@ export async function updateSheetMusicOrder(
             sortType: "None",
             musicList,
         });
-        await backend.updateSheetMusicOrder(sheetId, musicList);
+        await writeLibrary(() => backend.updateSheetMusicOrder(sheetId, musicList));
         musicSheetsStore.setValue(backend.getAllSheets());
     } catch {
         return;
@@ -189,7 +234,7 @@ export async function updateSheetMusicOrder(
  */
 export async function removeSheet(sheetId: string | number) {
     try {
-        await backend.removeSheet(sheetId);
+        await writeLibrary(() => backend.removeSheet(sheetId));
         musicSheetsStore.setValue(backend.getAllSheets());
     } catch {
         return;
@@ -203,7 +248,7 @@ export async function removeSheet(sheetId: string | number) {
  */
 export async function clearSheet(sheetId: string | number) {
     try {
-        await backend.clearSheet(sheetId);
+        await writeLibrary(() => backend.clearSheet(sheetId));
         musicSheetsStore.setValue(backend.getAllSheets());
         refetchSheetDetail(sheetId);
     } catch {
@@ -216,7 +261,7 @@ export async function clearSheet(sheetId: string | number) {
  * @param sheet
  */
 export async function starMusicSheet(sheet: IMedia.IMediaBase) {
-    await backend.starMusicSheet(sheet);
+    await writeLibrary(() => backend.starMusicSheet(sheet));
     starredSheetsStore.setValue(backend.getAllStarredSheets());
 }
 
@@ -225,7 +270,7 @@ export async function starMusicSheet(sheet: IMedia.IMediaBase) {
  * @param sheet
  */
 export async function unstarMusicSheet(sheet: IMedia.IMediaBase) {
-    await backend.unstarMusicSheet(sheet);
+    await writeLibrary(() => backend.unstarMusicSheet(sheet));
     starredSheetsStore.setValue(backend.getAllStarredSheets());
 }
 
@@ -233,7 +278,7 @@ export async function unstarMusicSheet(sheet: IMedia.IMediaBase) {
  * 收藏歌单排序
  */
 export async function setStarredMusicSheets(sheets: IMedia.IMediaBase[]) {
-    await backend.setStarredMusicSheets(sheets);
+    await writeLibrary(() => backend.setStarredMusicSheets(sheets));
     starredSheetsStore.setValue(backend.getAllStarredSheets());
 }
 
@@ -251,7 +296,7 @@ export async function addMusicToSheet(
     importSources?: IMusic.IImportedSheetSource[],
     importOwnership?: IMusic.ISheetTrackOwnership[],
 ) {
-    await backend.addMusicToSheet(musicItems, sheetId, importSources, importOwnership);
+    await writeLibrary(() => backend.addMusicToSheet(musicItems, sheetId, importSources, importOwnership));
 
     musicSheetsStore.setValue(backend.getAllSheets());
     if (sheetId === defaultSheet.id) {
@@ -278,7 +323,7 @@ export async function removeMusicFromSheet(
     musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
     sheetId: string | number,
 ) {
-    await backend.removeMusicFromSheet(musicItems, sheetId);
+    await writeLibrary(() => backend.removeMusicFromSheet(musicItems, sheetId));
 
     musicSheetsStore.setValue(backend.getAllSheets());
     if (sheetId === defaultSheet.id) {
@@ -332,10 +377,14 @@ function updateSheetDetail(newSheet: IMusic.IMusicSheetItem) {
  * @param sheetId
  */
 async function refetchSheetDetail(sheetId: string | number) {
+    const revision = detailRevision;
     if (!updateSheetDetailCallbacks.get(sheetId)?.size) {
         return;
     }
     let sheetDetail = await backend.getSheetItemDetail(sheetId);
+    if (revision !== detailRevision) {
+        return;
+    }
     if (!sheetDetail) {
     // 可能已经被删除了
         sheetDetail = {
@@ -412,7 +461,7 @@ export async function restoreSheetDetails(
     sheets: IMusic.IMusicSheetItem[],
     overwrite: boolean,
 ) {
-    await backend.restoreSheetDetails(sheets, overwrite);
+    await writeLibrary(() => backend.restoreSheetDetails(sheets, overwrite));
     musicSheetsStore.setValue(backend.getAllSheets());
     refreshFavoriteState();
 }

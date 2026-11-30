@@ -18,13 +18,17 @@ import { Plugin } from "./plugin";
 import PluginHostClient, { PluginRuntimeError } from "./plugin-host-client";
 import PlaybackLogStore from "./playback-log-store";
 import type { PluginPlaybackLogEntry } from "../playback-log";
-import { LxImportStore, type LxImportOrigin } from "./lx-import-store";
+import { LxImportStore, readLxMetadata, type LxImportOrigin } from "./lx-import-store";
+import { readRetiredMetadata } from "./retired-metadata";
+import { RetiredMigrationStore, RETIRED_DIRECTORIES, type RetiredMigrationRecord } from "./retired-store";
+import { InstalledMigrationStore, type InstalledMigrationRecord } from "./installed-migration-store";
+import { supportsPublicResolverBinding } from "../binding-policy";
 
-const MAX_PLUGIN_CODE_BYTES = 5 * 1024 * 1024;
+const MAX_PLUGIN_CODE_BYTES = 32 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_MANIFEST_PLUGINS = 100;
 const MAX_INSTALLED_PLUGINS = 100;
-const MAX_TOTAL_PLUGIN_CODE_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_PLUGIN_CODE_BYTES = 512 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 20_000;
 interface PluginIntegrityRecord {
     packageId: string;
@@ -110,6 +114,8 @@ export class PluginManager {
     private readonly playbackLogs = new PlaybackLogStore((entry) => this.syncPlaybackLog(entry));
     private readonly host = new PluginHostClient((event) => this.playbackLogs.append(event));
     private readonly lxImports = new LxImportStore(app.getPath("userData"));
+    private readonly retiredMigrations = new RetiredMigrationStore(app.getPath("userData"));
+    private readonly installedMigrations = new InstalledMigrationStore(app.getPath("userData"));
     private resolveReady!: () => void;
     private readonly readyPromise = new Promise<void>((resolve) => {
         this.resolveReady = resolve;
@@ -163,6 +169,8 @@ export class PluginManager {
         await fs.mkdir(this.pluginBasePath, { recursive: true });
         await this.playbackLogs.setup();
         await this.lxImports.setup();
+        await this.retiredMigrations.setup();
+        await this.installedMigrations.setup();
         await this.loadAllPlugins();
         AppConfig.onConfigUpdated(this.onConfigUpdated);
         this.inited = true;
@@ -222,6 +230,26 @@ export class PluginManager {
         });
         ipcMain.handle("@shared/plugin-manager/uninstall-plugin", async (event, id) => {
             assertIpcSender(event, ["main"]); assertString(id, "plugin ID", 128); return this.uninstallPlugin(id);
+        });
+        ipcMain.handle("@shared/plugin-manager/begin-retired-migration", async (event, id, targetId) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
+            await this.whenReady(); return this.beginRetiredMigration(id, targetId);
+        });
+        ipcMain.handle("@shared/plugin-manager/complete-retired-migration", async (event, id, targetId) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
+            await this.whenReady(); await this.completeRetiredMigration(id, targetId);
+        });
+        ipcMain.handle("@shared/plugin-manager/remove-retired-plugin", async (event, id) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload(id, 256);
+            await this.whenReady(); await this.removeRetiredPlugin(id);
+        });
+        ipcMain.handle("@shared/plugin-manager/begin-installed-migration", async (event, id, targetId) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
+            await this.whenReady(); return this.beginInstalledMigration(id, targetId);
+        });
+        ipcMain.handle("@shared/plugin-manager/complete-installed-migration", async (event, id, targetId) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
+            await this.whenReady(); await this.completeInstalledMigration(id, targetId);
         });
         ipcMain.handle("@shared/plugin-manager/uninstall-all-plugins", async (event) => {
             assertIpcSender(event, ["main"]); return this.uninstallAllPlugins();
@@ -309,6 +337,7 @@ export class PluginManager {
     }
     private get registryState(): IPlugin.RegistryState {
         return { retiredPlugins: this.retiredPlugins.map((entry) => ({ ...entry })),
+            ...(this.installedMigrations.size ? { installedMigrations: this.installedMigrations.pendingTargets } : {}),
             resolverBindings: Object.entries(this.bindings).map(([providerId, resolverId]) => ({ providerId, resolverId })) };
     }
     private validateBinding(providerId: string, resolverId: string) {
@@ -324,9 +353,54 @@ export class PluginManager {
         }
         return resolver;
     }
+    private installedMigrationIdentity(id: string, targetId: string): InstalledMigrationRecord {
+        for (const value of [id, targetId]) {
+            assertString(value, "plugin ID", 128);
+            if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value) || this.isReservedRetiredIdentity(value)) throw new Error("Invalid migration plugin ID");
+        }
+        const source = this.installed.get(id);
+        const target = this.installed.get(targetId);
+        const sourceId = source?.plugin.manifest.sourceId;
+        if (id === targetId || source?.plugin.manifest.kind !== "provider" || target?.plugin.manifest.kind !== "provider"
+            || !this.isEnabled(targetId) || !sourceId || sourceId !== target.plugin.manifest.sourceId) {
+            throw new Error("migration_identity_unavailable: Select an enabled provider with the same source identity");
+        }
+        if (this.retiredMigrations.pending().some((record) =>
+            [record.platform, record.sourceHash, record.targetId].some((alias) => alias === id || alias === targetId))) {
+            throw new Error("plugin_migration_busy: A pending legacy migration uses this provider");
+        }
+        return { id, targetId, sourceId, sourceHash: source.integrity.sha256, targetHash: target.integrity.sha256 };
+    }
+    beginInstalledMigration(id: string, targetId: string) {
+        return this.serialize(async () => {
+            const record = this.installedMigrationIdentity(id, targetId);
+            const pinned = this.installedMigrations.get(id);
+            if (pinned && JSON.stringify(pinned) !== JSON.stringify(record)) throw new Error("Migration is pinned to its original packages and target");
+            if (!pinned && (this.installedMigrations.touches(id) || this.installedMigrations.touches(targetId))) throw new Error("plugin_migration_busy");
+            await this.installedMigrations.save(record);
+            this.syncState();
+            return { id, targetId, aliases: { [id]: targetId } };
+        });
+    }
+    completeInstalledMigration(id: string, targetId: string) {
+        return this.serialize(async () => {
+            const record = this.installedMigrationIdentity(id, targetId);
+            const pinned = this.installedMigrations.get(id);
+            if (!pinned || JSON.stringify(pinned) !== JSON.stringify(record)) throw new Error("Migration does not match its pinned packages and target");
+            await this.installedMigrations.complete(id);
+            this.syncState();
+        });
+    }
+    private assertInstalledMutationAllowed(id: string) {
+        if (this.installedMigrations.touches(id)) throw new Error("plugin_migration_busy: Finish the pending data migration before changing this package");
+    }
     async setResolverBinding(providerId: string, resolverId: string | null) {
         assertString(providerId, "provider ID", 128);
         if (resolverId !== null) {
+            const manifest = this.installed.get(providerId)?.plugin.manifest;
+            if (!manifest || !supportsPublicResolverBinding(manifest)) {
+                throw new PluginRuntimeError("Only public cc.baka providers support resolver binding", "permission_denied");
+            }
             assertString(resolverId, "resolver ID", 128); this.validateBinding(providerId, resolverId);
         }
         const next = { ...this.bindings };
@@ -377,16 +451,183 @@ export class PluginManager {
     }
     private async readRetiredDirectories() {
         const retired: IPlugin.RetiredPlugin[] = [];
-        for (const name of ["bakamusic-plugins", "musicfree-plugins"]) {
+        for (const name of RETIRED_DIRECTORIES) {
             const directory = path.resolve(app.getPath("userData"), name);
             const files = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
             for (const file of files.slice(0, 1000)) {
                 if (!file.isFile() || ![".js", ".mjs"].includes(path.extname(file.name).toLowerCase())) continue;
                 const filePath = path.join(directory, file.name);
-                retired.push({ id: sha256(filePath), path: filePath, name: path.basename(file.name, path.extname(file.name)), reason: "legacy_format" });
+                const stem = path.basename(file.name, path.extname(file.name));
+                const entry: IPlugin.RetiredPlugin = { id: sha256(filePath), path: filePath,
+                    name: /^[a-f0-9]{64}$/i.test(stem) ? "" : stem, reason: "legacy_format" };
+                try {
+                    const source = await this.retiredMigrations.readSource(filePath);
+                    if (source === undefined) throw new Error("Retired plugin source is missing");
+                    const metadata = readRetiredMetadata(source);
+                    entry.name = metadata.name ?? metadata.platform ?? entry.name;
+                    entry.version = metadata.version; entry.author = metadata.author;
+                    entry.sourceHash = sha256(source);
+                    if (/^[a-f0-9]{64}$/i.test(stem) && stem.toLowerCase() !== entry.sourceHash) throw new Error("Retired plugin filename does not match its original source hash");
+                    const sidecar = await this.retiredMigrations.readSource(getIntegrityPath(filePath), true, MAX_MANIFEST_BYTES);
+                    if (sidecar !== undefined && JSON.parse(sidecar).sha256 !== entry.sourceHash) throw new Error("Retired plugin integrity verification failed");
+                    if (metadata.platform && !this.isReservedRetiredIdentity(metadata.platform)) entry.platform = metadata.platform;
+                } catch (error) {
+                    entry.message = toError(error).message;
+                }
+                const previous = this.retiredMigrations.get(entry.id);
+                if (previous) {
+                    entry.migrationTargetId = previous.targetId; entry.migrationTargetName = previous.targetName;
+                    entry.migrationPending = previous.phase !== "complete";
+                }
+                retired.push(entry);
             }
         }
+        for (const record of this.retiredMigrations.pending()) {
+            let entry = retired.find((candidate) => candidate.id === record.id);
+            if (!entry) {
+                entry = { id: record.id, path: record.path, name: record.name, reason: "legacy_format",
+                    platform: record.platform, sourceHash: record.sourceHash, version: record.version, author: record.author };
+                retired.push(entry);
+            }
+            entry.migrationTargetId = record.targetId; entry.migrationTargetName = record.targetName;
+            entry.migrationPending = true;
+        }
         return retired;
+    }
+    private isReservedRetiredIdentity(id: string) {
+        return !id || id.length > 128 || [...id].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+            || id === localPluginHash || id === localPluginName || isReservedObjectKey(id);
+    }
+    private validateRetiredIds(id: string, targetId?: string) {
+        assertString(id, "retired plugin ID", 64);
+        if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Retired plugin ID is invalid");
+        if (targetId !== undefined) {
+            assertString(targetId, "migration target ID", 128);
+            if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(targetId) || this.isReservedRetiredIdentity(targetId)) throw new Error("Migration target identity is reserved or invalid");
+        }
+    }
+    private migrationTarget(targetId: string, pinned?: RetiredMigrationRecord) {
+        const target = this.installed.get(targetId)?.plugin;
+        if (!target || target.manifest.kind !== "provider" || !this.isEnabled(targetId)
+            || this.isReservedRetiredIdentity(targetId)) throw new Error("Select an installed enabled V2 provider as the migration target");
+        if (pinned && pinned.targetSourceId !== target.manifest.sourceId) throw new Error("Pinned migration target source identity changed");
+        return target;
+    }
+    private migrationResult(record: RetiredMigrationRecord): IPlugin.RetiredMigration {
+        const aliases = Object.fromEntries([[record.platform, record.targetId], [record.sourceHash, record.targetId]]
+            .filter(([from, to]) => from !== to));
+        if (!Object.keys(aliases).length) throw new Error("migration_identity_unavailable: The retired plugin has no identity requiring migration");
+        return { id: record.id, targetId: record.targetId, aliases };
+    }
+    private assertRetiredAliases(record: Pick<RetiredMigrationRecord, "id" | "platform" | "sourceHash" | "targetId">, entries: IPlugin.RetiredPlugin[]) {
+        if ([record.platform, record.sourceHash, record.targetId].some((id) => this.installedMigrations.touches(id))) {
+            throw new Error("plugin_migration_busy: A pending installed migration uses this provider");
+        }
+        if (entries.some((candidate) => candidate.id !== record.id && candidate.platform === record.platform)
+            || this.retiredMigrations.pending().some((candidate) => candidate.id !== record.id && candidate.platform === record.platform)) {
+            const message = "migration_ambiguous_owner: Multiple retired installations share this platform; remove the extra installations before migrating";
+            throw Object.assign(new Error(message), { code: "migration_ambiguous_owner" });
+        }
+        for (const alias of [record.platform, record.sourceHash]) {
+            if (alias !== record.targetId && this.installed.has(alias)) throw new Error("A legacy migration alias belongs to another installed plugin");
+        }
+    }
+    beginRetiredMigration(id: string, targetId: string) {
+        this.validateRetiredIds(id, targetId);
+        return this.serialize(async () => {
+            const pinned = this.retiredMigrations.get(id);
+            if (pinned && pinned.targetId !== targetId) throw new Error("Migration is pinned to the originally selected target; retry that target");
+            if (this.installedMigrations.touches(targetId)) throw new Error("plugin_migration_busy");
+            if (pinned?.phase === "complete") {
+                // A retry without a body is complete. A recreated installation must be
+                // verified and pinned again before the renderer may acknowledge cleanup.
+                if (await this.retiredMigrations.readSource(pinned.path, true) === undefined) return this.migrationResult(pinned);
+                const entries = await this.readRetiredDirectories();
+                const entry = entries.find((candidate) => candidate.id === id);
+                if (!entry || entry.message || entry.platform !== pinned.platform || entry.sourceHash !== pinned.sourceHash) {
+                    throw new Error("migration_identity_unavailable: Recreated retired source does not match the completed migration");
+                }
+                this.migrationTarget(targetId, pinned);
+                this.assertRetiredAliases(pinned, entries);
+                pinned.phase = "pinned";
+                pinned.sidecarHash = await this.retiredMigrations.sidecarHash(pinned.path);
+                await this.retiredMigrations.verify(pinned);
+                await this.retiredMigrations.save(pinned);
+                this.retiredPlugins = entries.map((candidate) => candidate.id === id ? { ...candidate, migrationPending: true } : candidate);
+                this.syncState();
+                return this.migrationResult(pinned);
+            }
+            const target = this.migrationTarget(targetId, pinned);
+            if (pinned) {
+                this.assertRetiredAliases(pinned, await this.readRetiredDirectories());
+                await this.retiredMigrations.verify(pinned);
+                return this.migrationResult(pinned);
+            }
+            // Refresh static ownership before granting aliases, without executing legacy code.
+            const entries = await this.readRetiredDirectories();
+            const entry = entries.find((candidate) => candidate.id === id);
+            if (!entry || entry.reason !== "legacy_format" || !entry.platform || !entry.sourceHash || entry.message
+                || this.isReservedRetiredIdentity(entry.platform)) {
+                const message = "migration_identity_unavailable: The retired plugin has no verified static platform identity";
+                throw Object.assign(new Error(message), { code: "migration_identity_unavailable" });
+            }
+            this.assertRetiredAliases({ id, platform: entry.platform, sourceHash: entry.sourceHash, targetId }, entries);
+            const record: RetiredMigrationRecord = { id, path: entry.path, platform: entry.platform, sourceHash: entry.sourceHash,
+                sidecarHash: await this.retiredMigrations.sidecarHash(entry.path), targetId, targetName: target.name,
+                targetSourceId: target.manifest.sourceId, name: entry.name, version: entry.version, author: entry.author, phase: "pinned" };
+            const result = this.migrationResult(record);
+            await this.retiredMigrations.verify(record);
+            await this.retiredMigrations.save(record);
+            this.retiredPlugins = this.retiredPlugins.map((candidate) => candidate.id === id
+                ? { ...entry, migrationTargetId: targetId, migrationTargetName: target.name, migrationPending: true } : candidate);
+            this.syncState();
+            return result;
+        });
+    }
+    completeRetiredMigration(id: string, targetId: string) {
+        this.validateRetiredIds(id, targetId);
+        return this.serialize(async () => {
+            const record = this.retiredMigrations.get(id);
+            if (!record || record.targetId !== targetId) throw new Error("Retired migration does not match its pinned target");
+            if (record.phase === "complete") {
+                if (await this.retiredMigrations.readSource(record.path, true) !== undefined) {
+                    throw new Error("migration_identity_unavailable: A retired source was recreated; begin its migration again before cleanup");
+                }
+                return;
+            }
+            this.migrationTarget(targetId, record);
+            this.assertRetiredAliases(record, await this.readRetiredDirectories());
+            await this.retiredMigrations.verify(record);
+            // The trusted renderer acknowledges all data writes before cleanup intent is durable.
+            if (record.phase !== "cleanup") {
+                record.phase = "cleanup"; await this.retiredMigrations.save(record);
+            }
+            await this.retiredMigrations.removeFiles(record.path);
+            record.phase = "complete";
+            await this.retiredMigrations.save(record);
+            this.retiredPlugins = this.retiredPlugins.filter((entry) => entry.id !== id);
+            this.syncState();
+        });
+    }
+    async removeRetiredPlugin(id: string) {
+        this.validateRetiredIds(id);
+        await this.serialize(async () => {
+            const pinned = this.retiredMigrations.get(id);
+            const entry = this.retiredPlugins.find((candidate) => candidate.id === id);
+            if (!entry) throw new Error("Retired plugin installation is unavailable");
+            if (this.plugins.some((plugin) => path.resolve(plugin.path) === entry.path)) throw new Error("An active V2 installation cannot be removed as a retired plugin");
+            const directories = [...RETIRED_DIRECTORIES, "bakamusic-plugins-v2"];
+            if (entry.kind === "resolver") directories.push("bakamusic-lx-plugins");
+            await this.retiredMigrations.removeFiles(entry.path, directories);
+            // Explicit uninstall only removes installation files. Keep the pin
+            // for provenance/retry identity; never rewrite or erase library data.
+            if (pinned && pinned.phase !== "complete") {
+                await this.retiredMigrations.save({ ...pinned, phase: "complete" });
+            }
+            this.retiredPlugins = this.retiredPlugins.filter((candidate) => candidate.id !== id);
+            this.syncState();
+        });
+        await this.loadAllPlugins();
     }
     async loadAllPlugins() {
         return this.serialize(async () => {
@@ -459,8 +700,9 @@ export class PluginManager {
         });
     }
     private async migrateLegacyLx() {
-        const originals = await this.lxImports.discover((filePath, error) => {
-            this.retiredPlugins.push({ id: sha256(filePath), path: filePath, name: path.basename(filePath), reason: "invalid_v2", message: toError(error).message });
+        const originals = await this.lxImports.discover((filePath, error, metadata) => {
+            this.retiredPlugins.push({ id: sha256(filePath), path: filePath, name: metadata.name ?? path.basename(filePath),
+                ...metadata, kind: "resolver", reason: "invalid_v2", message: toError(error).message });
         });
         for (const original of originals) {
             try {
@@ -470,7 +712,9 @@ export class PluginManager {
                 });
                 await this.lxImports.recordMigration(original.hash, plugin.id);
             } catch (error) {
-                this.retiredPlugins.push({ id: sha256(original.path), path: original.path, name: path.basename(original.path), reason: "invalid_v2", message: toError(error).message });
+                const metadata = readLxMetadata(original.code);
+                this.retiredPlugins.push({ id: sha256(original.path), path: original.path, name: metadata.name ?? path.basename(original.path),
+                    ...metadata, kind: "resolver", reason: "invalid_v2", message: toError(error).message });
             }
         }
     }
@@ -518,7 +762,12 @@ export class PluginManager {
         if (options === undefined) return {};
         assertPlainObject(options, "plugin import options");
         if (options.kind !== undefined && !["auto", "v2", "lx"].includes(options.kind as string)) throw new Error("Plugin import kind is not valid");
-        return options.kind === undefined ? {} : { kind: options.kind as IPlugin.ImportKind };
+        if (options.expectedId !== undefined) {
+            assertString(options.expectedId, "expected plugin ID", 128);
+            if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(options.expectedId)) throw new Error("Expected plugin ID is not valid");
+        }
+        return { ...(options.kind === undefined ? {} : { kind: options.kind as IPlugin.ImportKind }),
+            ...(options.expectedId === undefined ? {} : { expectedId: options.expectedId }) };
     }
     private installCode(code: string, source: RemotePluginSource | undefined, options: MainImportOptions = {}) {
         return this.serialize(() => this.prepareAndInstall(code, source, options));
@@ -528,6 +777,7 @@ export class PluginManager {
         const locator = source?.url ?? options.locator;
         const existing = [...this.installed.values()].find((record) =>
             source?.expectedPackageId === record.plugin.id || locator && record.integrity.lx?.locator === locator);
+        if (existing) this.assertInstalledMutationAllowed(existing.plugin.id);
         const settingsId = existing?.plugin.id ?? options.settingsId ?? source?.expectedPackageId ?? "";
         const environment = this.getEnvironment(settingsId);
         const enabled = this.isEnabled(settingsId);
@@ -546,6 +796,7 @@ export class PluginManager {
         if (prepared.id && prepared.id !== descriptor.id) throw new Error("Converted LX package identity changed");
         if (source?.expectedPackageId && descriptor.id !== source.expectedPackageId) throw new Error("Plugin update package ID changed");
         const previous = this.installed.get(descriptor.id);
+        this.assertInstalledMutationAllowed(descriptor.id);
         const totalBytes = [...this.installed.values()].reduce((bytes, record) => bytes + retainedBytes(record), 0)
                 - (previous ? retainedBytes(previous) : 0) + retainedBytes({ code, rawSource });
         if ((!previous && this.installed.size >= MAX_INSTALLED_PLUGINS) || totalBytes > MAX_TOTAL_PLUGIN_CODE_BYTES) {
@@ -623,17 +874,23 @@ export class PluginManager {
             return this.installCode(code, source, options);
         }
         if (Buffer.byteLength(code) > MAX_MANIFEST_BYTES) throw new Error("Plugin manifest exceeds the accepted size");
-        assertPlainObject(catalog, "V2 plugin catalog");
-        if (catalog.apiVersion !== 2 || !Array.isArray(catalog.plugins) || catalog.plugins.length > MAX_MANIFEST_PLUGINS) throw new Error("A V2 plugin catalog is required");
+        assertPlainObject(catalog, "plugin subscription");
+        // Subscriptions are URL lists; the downloaded package declares its own API version.
+        if (!Array.isArray(catalog.plugins) || catalog.plugins.length > MAX_MANIFEST_PLUGINS) throw new Error("A plugin subscription with a plugins list is required");
         const seenIds = new Set<string>();
         const sources: RemotePluginSource[] = [];
-        for (const entry of catalog.plugins) {
-            assertPlainObject(entry, "V2 catalog entry");
-            assertString(entry.id, "plugin ID", 128); assertString(entry.url, "plugin URL", 8192);
-            if (seenIds.has(entry.id)) throw new Error("V2 plugin catalog contains duplicate package IDs");
-            seenIds.add(entry.id);
-            const remote = getRemoteSourceFromUrl(source ? new URL(entry.url, source.url).toString() : entry.url);
-            remote.expectedPackageId = entry.id;
+        for (const value of catalog.plugins) {
+            const entry = typeof value === "string" ? { url: value } : value;
+            assertPlainObject(entry, "plugin subscription entry");
+            const url = entry.url ?? entry.srcUrl;
+            assertString(url, "plugin URL", 8192);
+            if (entry.id !== undefined) {
+                assertString(entry.id, "plugin ID", 128);
+                if (seenIds.has(entry.id)) throw new Error("V2 plugin catalog contains duplicate package IDs");
+                seenIds.add(entry.id);
+            }
+            const remote = getRemoteSourceFromUrl(source ? new URL(url, source.url).toString() : url);
+            remote.expectedPackageId = entry.id ?? this.plugins.find((plugin) => plugin.sourceUrl === remote.url)?.id;
             remote.sha256 = parseExpectedSha256(entry.sha256 ?? entry.integrity ?? remote.sha256);
             if (entry.signature !== undefined) {
                 assertString(entry.signature, "signature", 16384); remote.signature = entry.signature;
@@ -643,7 +900,9 @@ export class PluginManager {
             }
             sources.push(remote);
         }
-        const selected = source?.expectedPackageId ? sources.filter((remote) => remote.expectedPackageId === source.expectedPackageId) : sources;
+        const selected = source?.expectedPackageId
+            ? sources.filter((remote) => remote.expectedPackageId === source.expectedPackageId)
+            : sources;
         if (source?.expectedPackageId && selected.length !== 1) throw new Error("Plugin update package ID changed");
         for (const remote of selected) await this.installCode(await this.downloadPlugin(remote), remote, options);
     }
@@ -654,8 +913,9 @@ export class PluginManager {
     async installPluginFromRemoteUrl(value: string, options?: IPlugin.ImportOptions | string) {
         const remote = getRemoteSourceFromUrl(value.trim());
         const existing = this.plugins.find((plugin) => plugin.sourceUrl === remote.url);
-        const source = { ...remote, expectedPackageId: typeof options === "string" ? options : existing?.id };
-        return this.installContent(await this.downloadPlugin(source), source, typeof options === "string" ? {} : this.validateImportOptions(options));
+        const validatedOptions = this.validateImportOptions(typeof options === "string" ? { expectedId: options } : options);
+        const source = { ...remote, expectedPackageId: validatedOptions.expectedId ?? existing?.id };
+        return this.installContent(await this.downloadPlugin(source), source, validatedOptions);
     }
     updateAllPlugins() {
         return Promise.allSettled(this.plugins.map((plugin) => {
@@ -669,6 +929,7 @@ export class PluginManager {
     }
     uninstallPlugin(id: string) {
         return this.serialize(async () => {
+            this.assertInstalledMutationAllowed(id);
             const record = this.installed.get(id);
             if (!record) return;
             this.installed.delete(id);
@@ -680,6 +941,7 @@ export class PluginManager {
     }
     uninstallAllPlugins() {
         return this.serialize(async () => {
+            if (this.installedMigrations.size) throw new Error("plugin_migration_busy");
             const plugins = this.plugins;
             this.installed.clear(); this.activeEnvironments.clear();
             await this.host.clearPlugins();

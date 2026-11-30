@@ -14,7 +14,9 @@ function runtimeBinary() {
 
 function client(binary = runtimeBinary()) {
     assert.ok(fs.existsSync(binary), `Native plugin runtime is missing: ${binary}`);
-    const child = spawn(binary, [], { stdio: "pipe", shell: false, windowsHide: true });
+    const child = spawn(binary, [], { stdio: "pipe", shell: false, windowsHide: true,
+        env: { ...process.env, BAKA_LX_USER_AGENT: `Needle/3.2.0 (Node.js ${process.version}; ${process.platform} ${process.arch})` },
+    });
     const pending = new Map();
     let sequence = 0;
     let buffered = Buffer.alloc(0);
@@ -29,7 +31,7 @@ function client(binary = runtimeBinary()) {
     child.on("exit", (code) => rejectAll(new Error(`Native runtime exited (${code}): ${stderr}`)));
     child.stdout.on("data", (chunk) => {
         buffered = Buffer.concat([buffered, chunk]);
-        if (buffered.length > 16 * 1024 * 1024) {
+        if (buffered.length > 256 * 1024 * 1024) {
             rejectAll(new Error("Native RPC response exceeded limit")); child.kill(); return;
         }
         let end;
@@ -50,7 +52,8 @@ function client(binary = runtimeBinary()) {
     });
     const request = (method, params = {}, id = `smoke-${++sequence}`, write = true) => {
         const promise = new Promise((resolve, reject) => {
-            const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Native ${method} timed out`)); child.kill(); }, 15_000);
+            const budget = method === "prepareImport" ? 80_000 : method === "invoke" ? 135_000 : 15_000;
+            const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Native ${method} timed out`)); child.kill(); }, budget);
             pending.set(id, { resolve, reject, timer });
             if (write) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
         });

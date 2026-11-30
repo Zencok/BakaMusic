@@ -1,4 +1,24 @@
-.resolver-binding-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 20px; }
-.resolver-binding-row select { max-width: 60%; padding: 8px 12px; border-radius: 8px; color: inherit; background: var(--background-color); }
-.stopped-plugin-list { list-style: none; margin: 0; padding: 8px 20px; }
-.stopped-plugin-list li { display: flex; justify-content: space-between; gap: 20px; padding: 12px 0; }
+.plugin-card-resolver {
+  min-width: 0;
+  margin-top: 0.25rem;
+
+  .resolver-binding-select { position: relative; width: fit-content; max-width: 100%; }
+  .plugin-card-resolver-button, .plugin-card-resolver-placeholder {
+    max-width: 100%; min-height: 1.8rem; padding: 0.2rem 0;
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    border: 0; border-radius: var(--controlRadius, 5px);
+    color: var(--appTextSecondary); background: transparent; font: inherit; font-size: 0.78rem;
+    > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    > svg { flex-shrink: 0; }
+  }
+  .plugin-card-resolver-placeholder { cursor: default; }
+  .plugin-card-resolver-button {
+    cursor: pointer;
+    &:hover:not(:disabled) { color: var(--primaryColor); }
+    &:disabled { opacity: 0.5; cursor: default; }
+    &:focus-visible { outline: 2px solid var(--primaryColor); outline-offset: 2px; }
+  }
+  .plugin-manager-format-options { left: 0; right: auto; min-width: 12rem; max-width: min(25rem, 65cqw); }
+  .plugin-manager-format-option { white-space: normal; overflow-wrap: anywhere; }
+  .resolver-binding-result { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; color: var(--appTextSecondary); }
+}

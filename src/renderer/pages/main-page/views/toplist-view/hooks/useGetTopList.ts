@@ -8,6 +8,20 @@ const sessions = new Map<string, CursorSession<IMusic.IMusicSheetItem>>();
 PluginManager.onPluginsChanged(() => {
     sessions.forEach((session) => session.invalidate()); sessions.clear(); pluginsTopListStore.setValue({});
 });
+
+/**
+ * A chart is still a collection to the V2 API, but its entity kind controls
+ * which provider endpoint handles `collections.members`. Discovery providers
+ * are allowed to omit that transport detail, so make the chart identity
+ * explicit before the entity is passed to the detail view.
+ */
+export function normalizeTopListItem(item: IMusic.IMusicSheetItem) {
+    return {
+        ...item,
+        type: "chart",
+    };
+}
+
 export default function useGetTopList() {
     const revision = useSyncExternalStore(PluginManager.onPluginsChanged, PluginManager.getRegistryRevision);
     return useCallback(async (pluginId: string) => {
@@ -20,7 +34,13 @@ export default function useGetTopList() {
             active.subscribe(() => {
                 if (sessions.get(key) !== active) return;
                 const snapshot = active.getSnapshot();
-                pluginsTopListStore.setValue((previous) => ({ ...previous, [pluginId]: { state: snapshot.status, data: [{ data: snapshot.items }] } }));
+                pluginsTopListStore.setValue((previous) => ({
+                    ...previous,
+                    [pluginId]: {
+                        state: snapshot.status,
+                        data: [{ data: snapshot.items.map(normalizeTopListItem) }],
+                    },
+                }));
             });
         }
         do {

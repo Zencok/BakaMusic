@@ -2,7 +2,10 @@ import getSourceName from "@renderer/utils/get-source-name";
 import { useEffect, useId, useRef, useState } from "react";
 import "./index.scss";
 import classNames from "@/renderer/utils/classnames";
-import useRecommendListTags, { type RecommendTags } from "../../hooks/useRecommendListTags";
+import useRecommendListTags, {
+    getRecommendTagGroups,
+    type RecommendTags,
+} from "../../hooks/useRecommendListTags";
 import TagPanel from "./tag-panel";
 import useRecommendSheets from "../../hooks/useRecommendSheets";
 import Condition from "@/renderer/components/Condition";
@@ -190,8 +193,8 @@ export default function Body(props: IBodyProps) {
                 <TagPanel
                     id={tagPanelId}
                     show={showPanel}
-                    tagsGroups={tags?.data ?? []}
-                    selectedId={selectedTag?.id}
+                    tagsGroups={getRecommendTagGroups(tags)}
+                    selectedId={selectedTag?.id ?? getDefaultTag().id}
                     onTagClick={(tag) => {
                         setSelectedTag(tag);
                         setFirstTag(tag);
@@ -220,26 +223,6 @@ export default function Body(props: IBodyProps) {
                     {firstTag.title}
                     <SvgAsset iconName="chevron-down" size={14}></SvgAsset>
                 </button>
-                {tags?.pinned?.map?.((tag) => (
-                    <button
-                        type="button"
-                        key={tag.id}
-                        className={classNames({
-                            "pinned-tag": true,
-                            highlight: selectedTag?.id === tag.id,
-                        })}
-                        title={tag.title}
-                        onClick={() => {
-                            setSelectedTag(tag);
-                            cacheTags(plugin.hash, {
-                                firstTag,
-                                selectedTag: tag,
-                            });
-                        }}
-                    >
-                        {tag.title}
-                    </button>
-                ))}
             </div>
             <div className="list-container">
                 <Condition
@@ -253,7 +236,6 @@ export default function Body(props: IBodyProps) {
                                     key={`${sheet.platform}-${sheet.id}-${index}`}
                                     sheet={sheet}
                                     index={index}
-                                    featured={index === 0}
                                     onOpen={openSheet}
                                 ></RecommendSheetCard>
                             ))}
@@ -272,12 +254,11 @@ export default function Body(props: IBodyProps) {
 interface IRecommendSheetCardProps {
     sheet: IMusic.IMusicSheetItem;
     index: number;
-    featured: boolean;
     onOpen: (sheet: IMusic.IMusicSheetItem) => void;
 }
 
 function RecommendSheetCard(props: IRecommendSheetCardProps) {
-    const { sheet, index, featured, onOpen } = props;
+    const { sheet, index, onOpen } = props;
     const { t } = useTranslation();
     const metaText = getDiscoveryMetaText(sheet);
     const count = sheet.playCount ?? sheet.worksNum;
@@ -286,13 +267,12 @@ function RecommendSheetCard(props: IRecommendSheetCardProps) {
         <button
             type="button"
             className="recommend-editorial-card"
-            data-featured={featured}
             aria-label={t("discovery_pages.open_playlist", { title: sheet.title })}
             onClick={() => onOpen(sheet)}
         >
             <span className="recommend-card-artwork">
                 <LazyImage
-                    src={getCompactArtworkSrc(sheet, featured ? 720 : 420) ?? albumImg}
+                    src={getCompactArtworkSrc(sheet, 420) ?? albumImg}
                     fallbackSrc={albumImg}
                     releaseWhenHidden={false}
                     onError={setFallbackAlbum}
@@ -301,12 +281,6 @@ function RecommendSheetCard(props: IRecommendSheetCardProps) {
                 <span className="recommend-card-index">
                     {String(index + 1).padStart(2, "0")}
                 </span>
-                {featured && (
-                    <span className="recommend-featured-mark">
-                        <SvgAsset iconName="sparkles" size={14}></SvgAsset>
-                        {t("discovery_pages.featured")}
-                    </span>
-                )}
             </span>
             <span className="recommend-card-copy">
                 <span className="recommend-card-title">{sheet.title}</span>

@@ -17,7 +17,7 @@ export function getPluginDisplayVersion(plugin: IPlugin.Manifest): string {
 }
 
 export function getPluginUpdateOptions(plugin: IPlugin.Manifest): IPlugin.ImportOptions {
-    return { kind: isLxPlugin(plugin) ? "lx" : "auto" };
+    return { kind: isLxPlugin(plugin) ? "lx" : "auto", expectedId: plugin.id };
 }
 
 export function getSubscriptionUpdateOptions(

@@ -13,6 +13,7 @@ import {
 import { getMediaPrimaryKey, isV2Media, isSameMedia } from "@/common/media-util";
 import {
     getUserPreferenceIDB,
+    getUserPreferenceIDBChecked,
     setUserPreferenceIDB,
 } from "@/renderer/utils/user-perference";
 import optimizeArtworkDataUrl, {
@@ -27,7 +28,7 @@ import musicSheetDB, {
 } from "./database";
 import defaultSheet from "./default-sheet";
 import {
-    mergeImportSources, importSourceKey, importTrackKey, validateImportOwnership,
+    mergeImportSources, equalImportSources, importSourceKey, importTrackKey, validateImportOwnership,
     planImportedSheetSync, type IImportSourceSnapshot,
 } from "./import-sync";
 import { normalizeMusicSheetSortType, sortMusicSheetMusicList } from "./sort";
@@ -35,6 +36,11 @@ import { normalizeMusicSheetSortType, sortMusicSheetMusicList } from "./sort";
 const favoriteMusicListIds = new Set<string>();
 let musicSheets: IMusic.IDBMusicSheetItem[] = [];
 let starredMusicSheets: IMedia.IMediaBase[] = [];
+let identityRevision = 0;
+
+export function invalidateLibraryReadOperations() {
+    identityRevision++;
+}
 
 function stripEmbeddedMusicList(
     sheet: IMusic.IMusicSheetItem | IMusic.IDBMusicSheetItem,
@@ -61,6 +67,7 @@ function relationToMediaBase(relation: ISheetMusicRelation): IMedia.IMediaBase {
     return {
         platform: relation.platform,
         id: relation.musicId,
+        ...(relation.providerId ? { providerId: relation.providerId, kind: "music" } : {}),
         $$addedAt: relation.addedAt,
         $$batchIndex: relation.batchIndex,
     };
@@ -74,6 +81,7 @@ function relationOwnership(relations: ISheetMusicRelation[]): IMusic.ISheetTrack
         ownership.set(key, {
             platform: relation.platform,
             id: isV2Media(relation) ? relation.musicId : String(relation.musicId),
+            ...(relation.providerId ? { providerId: relation.providerId, kind: "music" } : {}),
             manual: (existing?.manual ?? false) || (relation.manual ?? true),
             sourceKeys: [...new Set([...(existing?.sourceKeys ?? []), ...(relation.sourceKeys ?? [])])],
         });
@@ -138,6 +146,10 @@ async function incrementMusicReferences(musicItems: IMusic.IMusicItem[]) {
         if (storedItem) {
             return {
                 ...storedItem,
+                ...(musicItem.providerId === musicItem.platform ? {
+                    providerId: musicItem.providerId,
+                    kind: "music",
+                } : {}),
                 [musicRefSymbol]: Math.max(
                     0,
                     Number(storedItem[musicRefSymbol]) || 0,
@@ -150,6 +162,19 @@ async function incrementMusicReferences(musicItems: IMusic.IMusicItem[]) {
         };
     });
     await musicSheetDB.musicStore.bulkPut(nextItems);
+    // Entities are shared across sheets. Upgrading one entity must also upgrade
+    // its other memberships, otherwise their ownership keys lose the ID type.
+    for (let index = 0; index < musicItems.length; index++) {
+        const item = musicItems[index];
+        if (item.providerId === item.platform && storedItems[index]
+            && storedItems[index]?.providerId !== item.platform) {
+            const relations = await musicSheetDB.sheetMusic.where("[platform+musicId]")
+                .equals([item.platform, item.id]).toArray();
+            if (relations.length) {
+                await musicSheetDB.sheetMusic.bulkPut(relations.map((relation) => ({ ...relation, providerId: item.platform })));
+            }
+        }
+    }
 }
 
 async function decrementMusicReferences(relations: ISheetMusicRelation[]) {
@@ -236,6 +261,7 @@ function attachSheetMusicMeta<T extends IMusic.IMusicItem>(
         ...musicItem,
         ...(id !== undefined ? { id } : {}),
         ...(platform !== undefined ? { platform } : {}),
+        ...(relation?.providerId === platform && platform !== undefined ? { providerId: platform, kind: "music" } : {}),
         [timeStampSymbol]: addedAt,
         [sortIndexSymbol]: batchIndex,
         $$addedAt: addedAt,
@@ -265,6 +291,22 @@ export function getAllSheets() {
 
 export function getAllStarredSheets() {
     return starredMusicSheets;
+}
+
+export async function reloadLibraryAfterMigration() {
+    const [sheets, starred, favorites] = await Promise.all([
+        musicSheetDB.sheets.toArray(),
+        getUserPreferenceIDBChecked("starredMusicSheets"),
+        getSheetRelations(defaultSheet.id),
+    ]);
+    musicSheets = sheets.map(stripEmbeddedMusicList);
+    const defaultIndex = musicSheets.findIndex((sheet) => sheet.id === defaultSheet.id);
+    if (defaultIndex > 0) {
+        musicSheets.unshift(...musicSheets.splice(defaultIndex, 1));
+    }
+    starredMusicSheets = starred ?? [];
+    favoriteMusicListIds.clear();
+    favorites.forEach((relation) => favoriteMusicListIds.add(getMediaPrimaryKey(relationToMediaBase(relation))));
 }
 
 export async function queryAllSheets() {
@@ -495,7 +537,7 @@ export async function replaceStarredImportedSheet(
     await mutateStarredSheets((sheets) => {
         const index = sheets.findIndex((item) => isSameMedia(item, sheet));
         const current = sheets[index] as IMusic.IMusicSheetItem | undefined;
-        if (!current || JSON.stringify(current.importSources) !== JSON.stringify(sources)) {
+        if (!current || !equalImportSources(current.importSources, sources)) {
             throw new Error("Sheet or import sources changed during sync");
         }
         const plan = planImportedSheetSync(current.musicList ?? [], current.importOwnership, sources, snapshots);
@@ -619,6 +661,7 @@ export async function addMusicToSheet(
                 sheetId,
                 platform: musicItem.platform,
                 musicId: musicItem.id,
+                ...(musicItem.providerId === musicItem.platform ? { providerId: musicItem.providerId } : {}),
                 position: startPosition + index,
                 addedAt,
                 batchIndex: index,
@@ -663,7 +706,7 @@ export async function replaceImportedSheetMusic(
         async () => {
             const readStarted = performance.now();
             const sheet = await musicSheetDB.sheets.get(sheetId);
-            if (!sheet || JSON.stringify(sheet.importSources) !== JSON.stringify(sources)) {
+            if (!sheet || !equalImportSources(sheet.importSources, sources)) {
                 throw new Error("Sheet or import sources changed during sync");
             }
             const previous = await getSheetRelations(sheetId);
@@ -774,6 +817,7 @@ export async function removeMusicFromSheet(
 export async function getSheetItemDetail(
     sheetId: string | number,
 ): Promise<IMusic.IMusicSheetItem | null> {
+    const revision = identityRevision;
     const targetSheet = musicSheets.find((item) => item.id === sheetId);
     if (!targetSheet) {
         return null;
@@ -814,12 +858,12 @@ export async function getSheetItemDetail(
         Boolean,
     ) as IMusic.IMusicItem[];
 
-    if (changedMusicItems.length) {
+    if (changedMusicItems.length && revision === identityRevision) {
         await musicSheetDB.musicStore.bulkPut(changedMusicItems);
     }
 
     const optimizedSheet = await optimizeLocalArtworkItem(targetSheet);
-    if (optimizedSheet.changed && optimizedSheet.item) {
+    if (optimizedSheet.changed && optimizedSheet.item && revision === identityRevision) {
         await musicSheetDB.sheets.update(sheetId, {
             artwork: optimizedSheet.item.artwork,
         });
@@ -877,6 +921,7 @@ async function writeImportedSheet(
             sheetId,
             platform: musicItem.platform,
             musicId: musicItem.id,
+            ...(musicItem.providerId === musicItem.platform ? { providerId: musicItem.providerId } : {}),
             position,
             addedAt: Number(musicItem.$$addedAt ?? fallbackAddedAt),
             batchIndex: Number(musicItem.$$batchIndex ?? position),

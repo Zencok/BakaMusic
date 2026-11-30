@@ -8,7 +8,7 @@ import {
 } from "./store/search-result";
 import { Trans, useTranslation } from "react-i18next";
 import { useMatch, useNavigate } from "react-router-dom";
-import PluginManager, { useSortedSupportedPlugin } from "@shared/plugin-manager/renderer";
+import PluginManager, { useSortedSupportedPlugins } from "@shared/plugin-manager/renderer";
 import SearchResult from "./components/SearchResult";
 import SvgAsset, { SvgAssetIconNames } from "@/renderer/components/SvgAsset";
 import useSearch from "./hooks/useSearch";
@@ -26,7 +26,7 @@ const mediaTypeIconMap = {
 export default function SearchView() {
     const match = useMatch("/main/search/:query");
     const query = decodeURIComponent(match?.params?.query ?? "");
-    const plugins = useSortedSupportedPlugin("search");
+    const plugins = useSortedSupportedPlugins(["search"], "all", "provider");
     const { t } = useTranslation();
     const navigate = useNavigate();
     const search = useSearch();
@@ -114,7 +114,7 @@ export default function SearchView() {
                     <p>{t("search_result_page.subtitle")}</p>
                 </div>
             </header>
-            {plugins.length ? (
+            {searchablePlugins.length ? (
                 <Tab.Group
                     selectedIndex={selectedIndex}
                     onChange={(index) => {

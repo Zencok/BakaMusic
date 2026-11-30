@@ -36,11 +36,12 @@ const facade = load("src/shared/plugin-manager/renderer.ts", {
     "@/common/media-util": { getDeclaredQualityKeys: entity => Object.keys(entity.qualities ?? {}), filterQualityOrderByDeclaredQualities: (_entity, order) => order },
     "@/hooks/useAppConfig": () => configuration["private.pluginMeta"],
     "@shared/logger/renderer": { logInfo() {} }, "./playback-log": logTypes,
+    "./hints": load("src/shared/plugin-manager/hints.ts"),
 }).default;
-const provider = { id: "test.facade.provider", platform: "test.facade.provider", hash: "test.facade.provider", name: "Provider", capabilities: ["search", "media.resolve", "links.resolve", "collections.members"] };
+const provider = { id: "test.facade.provider", platform: "test.facade.provider", hash: "test.facade.provider", kind: "provider", name: "Provider", capabilities: ["search", "media.resolve", "links.resolve", "collections.members"] };
 const entity = { id: 9, platform: provider.id, title: "Collection" };
 let pages;
-let requests;
+let requests = [];
 let mutate;
 function setup(nextPages) {
     pages = [...nextPages]; requests = [];
@@ -69,6 +70,32 @@ async function main() {
     ipc.emit("@/shared/plugin-manager/sync-plugins", {}, [provider,prepareOnly,resolver]);
     assert.equal(facade.getSourcePluginCandidates("playback").some(plugin=>plugin.id===prepareOnly.id),true);
     assert.equal(facade.getSourcePluginCandidates("playback").some(plugin=>plugin.id===resolver.id),false);
+    const entityProvider = {...provider,id:"test.entity.provider",platform:"test.entity.provider",capabilities:["entities.get"]};
+    const mediaProvider = {...provider,id:"test.media.provider",platform:"test.media.provider",capabilities:["media.resolve"]};
+    const lxResolver = {...resolver,id:"test.lx.resolver",capabilities:["media.resolve"],conversion:{format:"lx-to-v2"}};
+    ipc.emit("@/shared/plugin-manager/sync-plugins", {}, [entityProvider,mediaProvider,lxResolver]);
+    assert.equal(facade.pluginSupportsCapabilities(entityProvider,["entities.get","media.resolve"],"any","provider"),true);
+    assert.equal(facade.pluginSupportsCapabilities(mediaProvider,["entities.get","media.resolve"],"any","provider"),true);
+    assert.equal(facade.pluginSupportsCapabilities(lxResolver,["entities.get","media.resolve"],"any","provider"),false,
+        "LX media resolvers must never be treated as ID-playback providers");
+    assert.deepEqual(facade.getSortedSupportedPlugins(["entities.get","media.resolve"],"any","provider").map(plugin=>plugin.id),
+        [entityProvider.id,mediaProvider.id], "ID playback candidates include metadata or bare-ID providers and exclude resolvers");
+    const searchProvider = {...entityProvider,id:"test.search.provider",platform:"test.search.provider",capabilities:["search"],supportedSearchType:["music","album","artist","sheet"]};
+    const searchResolver = {...lxResolver,id:"test.search.resolver",capabilities:["search"]};
+    ipc.emit("@/shared/plugin-manager/sync-plugins", {}, [searchProvider,searchResolver]);
+    assert.deepEqual(facade.getSortedSearchablePlugins("music").map(plugin=>plugin.id),[searchProvider.id],
+        "resolvers cannot enter provider search selectors");
+    assert.deepEqual(facade.getSortedSearchablePlugins("sheet"),[],
+        "collection search types require collection member paging before their results can be opened");
+    const lyricProvider = {...searchProvider,id:"test.lyric.provider",platform:"test.lyric.provider",supportedSearchType:["lyric"]};
+    ipc.emit("@/shared/plugin-manager/sync-plugins", {}, [searchProvider,lyricProvider,searchResolver]);
+    assert.deepEqual(facade.getSortedSearchablePlugins("lyric").map(plugin=>plugin.id),[lyricProvider.id],
+        "lyric search providers do not require collection member paging");
+    assert.equal(facade.pluginSupportsCapabilities({...provider,capabilities:["links.resolve"]},["links.resolve","collections.members"],"all","provider"),false,
+        "collection import requires both link resolution and paginated members");
+    assert.equal(facade.pluginSupportsCapabilities(provider,["links.resolve","collections.members"],"all","provider"),true);
+    await assert.rejects(facade.importCollection(lxResolver,"https://example.test/collection"), /complete collection import/);
+    assert.equal(requests.length,0,"LX resolvers cannot be called as collection providers");
     configuration["private.pluginMeta"] = {[resolver.id]:{disabled:true}};
     assert.equal(facade.getSourcePluginCandidates("playback").some(plugin=>plugin.id===prepareOnly.id),false);
     configuration["private.pluginMeta"] = {};
@@ -82,6 +109,11 @@ async function main() {
     assert.deepEqual(requests.map(request => request.capability), ["links.resolve","collections.members","collections.members"]);
     assert.deepEqual(requests.slice(1).map(request => request.request.cursor), [null,"second"]);
     assert.ok(requests.every(request => request.providerId === provider.id && !Object.hasOwn(request,"args")));
+    const incompleteCollectionProvider = {...provider,id:"test.facade.incomplete",platform:"test.facade.incomplete",capabilities:["links.resolve"]};
+    ipc.emit("@/shared/plugin-manager/sync-plugins", {}, [provider,incompleteCollectionProvider]);
+    setup([]);
+    await assert.rejects(facade.importCollection(incompleteCollectionProvider,"https://example.test/collection"), /complete collection import/);
+    assert.equal(requests.length,0,"incomplete collection providers must be rejected before link resolution");
     setup([]);
     await facade.invoke({...member(7),hash:"opaque-media-content-hash"},"auth.status",{payload:{}});
     assert.equal(requests[0].providerId,provider.id);

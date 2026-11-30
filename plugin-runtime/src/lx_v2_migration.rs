@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 
-const MAX_SOURCE: usize = 5 * 1024 * 1024;
+const MAX_SOURCE: usize = baka_plugin_host::limits::PLUGIN_SOURCE_BYTES;
 const ADAPTER: &str = include_str!("lx_v2_adapter.js");
 
 fn header(source: &str, key: &str) -> Option<String> {
@@ -38,7 +38,7 @@ pub(crate) async fn prepare_import(
         .as_str()
         .ok_or("plugin_import_missing_source")?;
     if source.len() > MAX_SOURCE {
-        return Err("Plugin exceeds 5 MB".into());
+        return Err("Plugin exceeds 32 MB".into());
     }
     let kind = request["kind"].as_str().unwrap_or("auto");
     if !matches!(kind, "auto" | "v2" | "lx") {
@@ -137,7 +137,7 @@ fn generated(
         .as_str()
         .ok_or("lx_conversion_missing_source")?;
     if original.len() > MAX_SOURCE {
-        return Err("LX source exceeds 5 MB".into());
+        return Err("LX source exceeds 32 MB".into());
     }
     if marked_source(original).is_some() {
         return Err("lx_conversion_already_v2".into());
@@ -172,8 +172,7 @@ fn generated(
         "version":header(original,"version").unwrap_or_else(||"1.0.0".into()),"sources":sources,"capabilities":["media.resolve"],
         "description":info["description"],"homepage":info["homepage"],"supportedQualities":qualities,
         "conversion":{"format":"lx-to-v2","version":1,"initializationVerified":request["enabled"] != false,"originalId":identity,"originalVersion":info["version"],
-            "limitations":["per-request cancellation suppresses callbacks; native transport abort follows call/workspace cancellation",
-                "update alerts and configuration views have no V2 UI callback", "background intervals follow V2 call lifecycle; persistent background parity is not guaranteed"]}});
+            "limitations":["update alerts and configuration views have no V2 UI callback", "background intervals follow V2 call lifecycle; persistent background parity is not guaranteed"]}});
     if baka_core::plugin_contract::PackageManifest::from_value(manifest.clone()).is_err() {
         // LX headers permit display versions; retain them in provenance while
         // valid semantic versions continue to participate in V2 update checks.
@@ -186,7 +185,7 @@ fn generated(
         serde_json::to_string(original).map_err(|e| e.to_string())?
     );
     if source.len() > MAX_SOURCE {
-        return Err("Converted LX source exceeds 5 MB".into());
+        return Err("Converted LX source exceeds 32 MB".into());
     }
     Ok((source, manifest))
 }
@@ -198,7 +197,7 @@ pub(crate) async fn convert(
     network: PluginNetwork,
     lease: &ImportScope,
 ) -> Result<Value, String> {
-    let protocols = ["qq.v1", "wy.v1", "kg.v1", "kw.v1", "mg.v1"]
+    let protocols = ["qq.v1", "wy.v1", "kg.v1", "kw.v1", "mg.v1", "git.v1", "local.v1"]
         .map(str::to_owned)
         .to_vec();
     let (source, manifest) = generated(request, protocols, vec![])?;
@@ -228,14 +227,14 @@ pub(crate) async fn convert(
     if !variables.is_object() {
         return Err("LX variables must be an object".into());
     }
-    let result = tokio::time::timeout(Duration::from_secs(12), async {
+    let result = tokio::time::timeout(Duration::from_secs(70), async {
         host.eval(&format!("globalThis.env={variables};for(const k of ['debug','log','info','warn','error'])console[k]=()=>{{}};"))
             .await
             .map_err(|e| e.to_string())?;
         host.load_v2_script(&source)
             .await
             .map_err(|e| e.to_string())?;
-        host.call_entry("media.resolve", &[json!({"__bakaLxInitialize":true})])
+        host.call_entry_with_budget("media.resolve", &[json!({"__bakaLxInitialize":true})], Duration::from_secs(70))
             .await
             .map_err(|e| e.to_string())
     })

@@ -26,6 +26,32 @@ async function main() {
             await manager.installPluginFromRemoteUrl(url);
             assert.equal(manager.plugins[0].id, providerId);
         }
+        const flutterSubscription = "https://plugins.example/flutter-subscription?source=fixture&key=fixture";
+        const childUrl = "https://plugins.example/flutter-child?source=fixture&key=fixture";
+        await manager.uninstallPlugin(providerId);
+        for (const entry of [
+            { id: providerId, name: "Optional display metadata", url: childUrl },
+            { url: childUrl }, { srcUrl: childUrl }, childUrl,
+        ]) {
+            downloads.set(flutterSubscription, JSON.stringify({ plugins: [entry] }));
+            downloads.set(childUrl, script);
+            await manager.installPluginFromRemoteUrl(flutterSubscription);
+            assert.equal(manager.plugins[0].id, providerId, "subscription metadata is optional; the native package supplies the manifest");
+        }
+        downloads.set(childUrl, provider("1.0.1"));
+        await manager.installPluginFromRemoteUrl(flutterSubscription, providerId);
+        assert.equal(manager.plugins[0].manifest.version, "1.0.1", "a URL-only subscription update retains the installed package identity");
+        downloads.set(childUrl, provider("1.0.2", "test.changed.subscription-id"));
+        await assert.rejects(manager.installPluginFromRemoteUrl(flutterSubscription), /package ID changed/);
+        await assert.rejects(manager.installPluginFromRemoteUrl(flutterSubscription, providerId), /package ID changed/);
+        assert.equal(manager.plugins.length, 1);
+        downloads.set(childUrl, provider("1.0.1"));
+        const localSubscription = path.join(taskRoot, "flutter-subscription.json");
+        fs.writeFileSync(localSubscription, JSON.stringify({ plugins: [{ srcUrl: childUrl }] }));
+        await manager.installPluginFromLocalFile(localSubscription);
+        // The remaining fixtures intentionally reinstall the original version.
+        await manager.uninstallPlugin(providerId);
+        await manager.installPluginFromRemoteUrl("https://plugins.example/plugin");
         for (const body of ["null", "[]", "{}", '{"plugins":"invalid"}', JSON.stringify({ plugins: [{ url: "./child" }] }), '<html>Not a plugin</html>']) {
             downloads.set("https://plugins.example/invalid", body);
             await assert.rejects(manager.installPluginFromRemoteUrl("https://plugins.example/invalid"));
@@ -71,9 +97,11 @@ async function main() {
         await manager.installPluginFromRemoteUrl(catalogUrl);
         assert.ok(catalogIds.every((id) => manager.plugins.some((plugin) => plugin.id === id)), "a shared manifest srcUrl never pins a multi-package catalog to its first package");
         for (const [index, id] of catalogIds.entries()) downloads.set(`https://plugins.example/catalog-child-${index}`, catalogScript(id, "1.1.0"));
-        await manager.installPluginFromRemoteUrl(catalogUrl, catalogIds[1]);
+        await manager.installPluginFromRemoteUrl(catalogUrl, { kind: "v2", expectedId: catalogIds[1] });
         assert.equal(manager.plugins.find((plugin) => plugin.id === catalogIds[0]).manifest.version, "1.0.0", "an explicit catalog update only replaces the expected package");
         assert.equal(manager.plugins.find((plugin) => plugin.id === catalogIds[1]).manifest.version, "1.1.0");
+        await assert.rejects(manager.installPluginFromRemoteUrl(catalogUrl, { expectedId: "../escape" }), /Expected plugin ID is not valid/);
+        await assert.rejects(manager.installPluginFromRemoteUrl(catalogUrl, { expectedId: "test.catalog.absent" }), /package ID changed/);
         const tamperedNormalized = fs.readFileSync(normalizedPlugin.path, "utf8").replace("Registry provider", "Tampered provider");
         const normalizedIntegrity = JSON.parse(fs.readFileSync(`${normalizedPlugin.path}.integrity.json`, "utf8"));
         fs.writeFileSync(normalizedPlugin.path, tamperedNormalized);

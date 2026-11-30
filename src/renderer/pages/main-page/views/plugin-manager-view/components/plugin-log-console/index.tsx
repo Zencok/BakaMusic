@@ -160,6 +160,10 @@ export default function PluginLogConsole({ open, onClose }: IProps) {
                 return;
             }
             if (event.code === "Escape") {
+                // The filter menu owns the first Escape; close the console only after it dismisses.
+                if (dialogRef.current?.querySelector("[data-modal-layer-open='true']")) {
+                    return;
+                }
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 onClose();
@@ -384,7 +388,7 @@ export default function PluginLogConsole({ open, onClose }: IProps) {
                                 >
                                     {t(`plugin_management_page.log_level_${levelFilter}`)}
                                 </Listbox.Button>
-                                <Listbox.Options className="plugin-log-level-options">
+                                <Listbox.Options className="plugin-log-level-options" data-modal-layer-open="true">
                                     {LEVEL_FILTERS.map((level) => (
                                         <Listbox.Option
                                             key={level}

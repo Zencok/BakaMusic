@@ -1,5 +1,5 @@
 import getSourceName from "@renderer/utils/get-source-name";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Base from "../Base";
 import "./index.scss";
 import SvgAsset from "@/renderer/components/SvgAsset";
@@ -12,6 +12,7 @@ import {
     prepareRecognizeMatchForPlayback,
     recognizeSystemAudio,
     RECOGNIZE_MAX_SECONDS,
+    RECOGNIZE_CANCELLED,
     type RecognizeMatch,
 } from "@renderer/utils/song-recognition";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,7 @@ export default function SongRecognition() {
     const [error, setError] = useState("");
     const [preparingMatchKey, setPreparingMatchKey] = useState<string | null>(null);
     const [, setFavoriteTick] = useState(0);
+    const operation = useRef(0);
     const available = PluginManager.getSortedSupportedPlugin("recognition.identify");
 
     useEffect(() => {
@@ -40,7 +42,10 @@ export default function SongRecognition() {
         return () => window.clearInterval(timer);
     }, [status]);
 
-    useEffect(() => () => cancelRecognizeSystemAudio(), []);
+    useEffect(() => () => {
+        operation.current += 1;
+        cancelRecognizeSystemAudio();
+    }, []);
 
     async function startRecognition() {
         if (status === "recording" || status === "recognizing") return;
@@ -49,17 +54,21 @@ export default function SongRecognition() {
             setStatus("failed");
             return;
         }
+        const currentOperation = ++operation.current;
+        setPreparingMatchKey(null);
         setMatches([]);
         setError("");
         setSeconds(0);
         setStatus("recording");
         try {
             const result = await recognizeSystemAudio();
+            if (currentOperation !== operation.current) return;
             setMatches(result);
             setStatus(result.length ? "success" : "failed");
             if (!result.length) setError(t("song_recognition.no_result"));
         } catch (reason) {
-            if (reason instanceof Error && reason.message === "识别已取消") {
+            if (currentOperation !== operation.current) return;
+            if (reason instanceof Error && reason.message === RECOGNIZE_CANCELLED) {
                 setStatus("idle");
                 return;
             }
@@ -69,6 +78,7 @@ export default function SongRecognition() {
     }
 
     function stopRecognition() {
+        operation.current += 1;
         cancelRecognizeSystemAudio();
         setSeconds(0);
         setStatus("idle");
@@ -77,18 +87,24 @@ export default function SongRecognition() {
     async function playMatch(match: RecognizeMatch) {
         const matchKey = JSON.stringify([match.platform, match.musicItem.id]);
         if (preparingMatchKey) return;
+        const currentOperation = operation.current;
         setPreparingMatchKey(matchKey);
         try {
             const preparedMatch = await prepareRecognizeMatchForPlayback(match);
+            if (currentOperation !== operation.current) return;
             setMatches((currentMatches) => currentMatches.map((item) =>
                 JSON.stringify([item.platform, item.musicItem.id]) === matchKey
                     ? preparedMatch
                     : item,
             ));
             await trackPlayer.playMusic(preparedMatch.musicItem);
-            hideModal();
+            if (currentOperation === operation.current) hideModal();
+        } catch (reason) {
+            if (currentOperation !== operation.current) return;
+            setError(reason instanceof Error ? reason.message : t("song_recognition.failed"));
+            setStatus("failed");
         } finally {
-            setPreparingMatchKey(null);
+            if (currentOperation === operation.current) setPreparingMatchKey(null);
         }
     }
 

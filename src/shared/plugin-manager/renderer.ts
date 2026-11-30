@@ -5,6 +5,7 @@ import useAppConfig from "@/hooks/useAppConfig";
 import { useMemo } from "react";
 import logger from "@shared/logger/renderer";
 import type { PluginInvocationResult } from "./rpc";
+import { getPluginHints } from "./hints";
 import { isPluginPlaybackLogEntry, PLUGIN_PLAYBACK_LOG_LIMIT, type PluginPlaybackLogEntry } from "./playback-log";
 
 interface DelegateLike { id?: string | number; platform?: string; hash?: string }
@@ -14,6 +15,11 @@ interface IMod {
     onPlaybackLogAppended(callback: (entry: PluginPlaybackLogEntry) => void): () => void;
     invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capability: T, request: IPlugin.Requests[T]): Promise<PluginInvocationResult<IPlugin.Results[T]>>;
     reloadPlugins(): Promise<void>;
+    beginRetiredMigration(id: string, targetId: string): Promise<IPlugin.RetiredMigration>;
+    completeRetiredMigration(id: string, targetId: string): Promise<void>;
+    removeRetiredPlugin(id: string): Promise<void>;
+    beginInstalledMigration(id: string, targetId: string): Promise<IPlugin.RetiredMigration>;
+    completeInstalledMigration(id: string, targetId: string): Promise<void>;
     uninstallPlugin(id: string): Promise<void>;
     uninstallAllPlugins(): Promise<void>;
     updateAllPlugins(): Promise<void>;
@@ -34,6 +40,11 @@ const mod: IMod = bridge ?? {
     onPlaybackLogAppended: () => () => undefined,
     invoke: unavailable,
     reloadPlugins: async () => undefined,
+    beginRetiredMigration: unavailable,
+    completeRetiredMigration: unavailable,
+    removeRetiredPlugin: unavailable,
+    beginInstalledMigration: unavailable,
+    completeInstalledMigration: unavailable,
     uninstallPlugin: unavailable,
     uninstallAllPlugins: unavailable,
     updateAllPlugins: unavailable,
@@ -80,6 +91,38 @@ function getSupportedPlugin(capability: IPlugin.Capability) {
     const meta = AppConfig.getConfig("private.pluginMeta") ?? {};
     return delegatePluginsStore.getValue().filter((plugin) => supportsCapability(plugin, capability) && !meta[plugin.id]?.disabled);
 }
+export type PluginCapabilityMatch = "all" | "any";
+export function pluginSupportsCapabilities(
+    plugin: IPlugin.IPluginDelegate | undefined,
+    capabilities: readonly IPlugin.Capability[],
+    match: PluginCapabilityMatch = "all",
+    kind?: IPlugin.Manifest["kind"],
+) {
+    if (!plugin || (kind && plugin.kind !== kind)) {
+        return false;
+    }
+    const supports = (capability: IPlugin.Capability) => supportsCapability(plugin, capability);
+    return match === "all"
+        ? capabilities.every(supports)
+        : capabilities.some(supports);
+}
+function getSupportedPlugins(
+    capabilities: readonly IPlugin.Capability[],
+    match: PluginCapabilityMatch,
+    kind?: IPlugin.Manifest["kind"],
+) {
+    const meta = AppConfig.getConfig("private.pluginMeta") ?? {};
+    return delegatePluginsStore.getValue().filter((plugin) =>
+        pluginSupportsCapabilities(plugin, capabilities, match, kind) && !meta[plugin.id]?.disabled,
+    );
+}
+function getSortedSupportedPlugins(
+    capabilities: readonly IPlugin.Capability[],
+    match: PluginCapabilityMatch = "all",
+    kind?: IPlugin.Manifest["kind"],
+) {
+    return sortPluginsByMeta(getSupportedPlugins(capabilities, match, kind), AppConfig.getConfig("private.pluginMeta") ?? {});
+}
 function supportsCapability(plugin: IPlugin.IPluginDelegate, capability: IPlugin.Capability,
     state = registryStore.getValue(), plugins = delegatePluginsStore.getValue(),
     meta: Record<string, IPlugin.IPluginMeta | undefined> = AppConfig.getConfig("private.pluginMeta") ?? {}) {
@@ -100,7 +143,12 @@ function getSortedSupportedPlugin(capability: IPlugin.Capability) {
     return sortPluginsByMeta(getSupportedPlugin(capability), AppConfig.getConfig("private.pluginMeta") ?? {});
 }
 function getSearchablePlugins(kind?: IMedia.SupportMediaType) {
-    return getSupportedPlugin("search").filter((plugin) => !kind || !plugin.supportedSearchType || plugin.supportedSearchType.includes(kind));
+    return getSupportedPlugin("search").filter((plugin) =>
+        plugin.kind === "provider"
+        && (!kind || !plugin.supportedSearchType || plugin.supportedSearchType.includes(kind))
+        && (!kind || !["sheet", "album", "artist"].includes(kind)
+            || plugin.capabilities.includes("collections.members")),
+    );
 }
 function getSortedSearchablePlugins(kind?: IMedia.SupportMediaType) {
     return sortPluginsByMeta(getSearchablePlugins(kind), AppConfig.getConfig("private.pluginMeta") ?? {});
@@ -151,6 +199,13 @@ async function invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capa
 
 /** Fetch and validate a complete snapshot before the library applies one transaction. */
 async function importCollection(delegate: DelegateLike, url: string, _options?: IPlugin.IImportMusicSheetOptions): Promise<IPlugin.IImportMusicSheetResult> {
+    const plugin = delegatePluginsStore.getValue().find((item) =>
+        item.id === (delegate.id ?? delegate.platform ?? delegate.hash),
+    );
+    if (!plugin || !pluginSupportsCapabilities(plugin, ["links.resolve", "collections.members"], "all", "provider")
+        || AppConfig.getConfig("private.pluginMeta")?.[plugin.id]?.disabled) {
+        throw new Error("This provider does not support complete collection import");
+    }
     const generation = revisionStore.getValue();
     const assertCurrent = () => {
         if (generation !== revisionStore.getValue()) throw new Error("Music source changed during import; retry the import");
@@ -197,26 +252,44 @@ async function importCollection(delegate: DelegateLike, url: string, _options?: 
     }
     throw new Error("Collection page limit exceeded");
 }
-async function reloadPlaybackLogs() {
+let playbackLogRevision = 0;
+async function loadPlaybackLogs(replace = false) {
+    const revision = playbackLogRevision;
+    const previousIds = replace ? new Set(playbackLogsStore.getValue().map((entry) => entry.id)) : undefined;
     const entries = (await mod.loadPlaybackLogs()).filter(isPluginPlaybackLogEntry);
-    const byId = new Map([...entries, ...playbackLogsStore.getValue()].map((entry) => [entry.id, entry]));
+    if (revision !== playbackLogRevision) return playbackLogsStore.getValue();
+    const recent = playbackLogsStore.getValue().filter((entry) => !previousIds?.has(entry.id));
+    const byId = new Map([...entries, ...recent].map((entry) => [entry.id, entry]));
     const result = [...byId.values()].sort((a, b) => a.timestamp - b.timestamp).slice(-PLUGIN_PLAYBACK_LOG_LIMIT);
     playbackLogsStore.setValue(result);
     return result;
 }
+async function reloadPlaybackLogs() {
+    return loadPlaybackLogs();
+}
 async function clearPlaybackLogs() {
-    await mod.clearPlaybackLogs(); playbackLogsStore.setValue([]);
+    // Invalidate reads on either side of the clear acknowledgement. The main
+    // snapshot retains entries emitted while its clear operation persists.
+    playbackLogRevision++;
+    await mod.clearPlaybackLogs();
+    playbackLogRevision++;
+    await loadPlaybackLogs(true);
 }
 
 const PluginManager = {
+    getPlugins: () => delegatePluginsStore.getValue(),
     setup: mod.reloadPlugins,
     onPluginsChanged: revisionStore.subscribe,
     getRegistryRevision: revisionStore.getValue,
     getResolverBinding: (providerId: string) => registryStore.getValue().resolverBindings.find((binding) => binding.providerId === providerId)?.resolverId,
     getSortedSupportedPlugin, getSupportedPlugin, getSearchablePlugins, getSortedSearchablePlugins,
     getPluginByHash, getPluginByPlatform, isSupportFeatureMethod, getPluginPrimaryKey,
+    getSortedSupportedPlugins, pluginSupportsCapabilities,
     getMediaQualityKeys, filterMediaQualityOrder, getSourcePluginCandidates,
-    invoke, importCollection,
+    invoke, importCollection, getPluginHints,
+    beginRetiredMigration: mod.beginRetiredMigration, completeRetiredMigration: mod.completeRetiredMigration,
+    removeRetiredPlugin: mod.removeRetiredPlugin,
+    beginInstalledMigration: mod.beginInstalledMigration, completeInstalledMigration: mod.completeInstalledMigration,
     updateAllPlugins: mod.updateAllPlugins, uninstallPlugin: mod.uninstallPlugin,
     uninstallAllPlugins: mod.uninstallAllPlugins, installPluginFromRemote: mod.installPluginFromRemote,
     installPluginFromLocal: mod.installPluginFromLocal, setResolverBinding: mod.setResolverBinding,
@@ -228,6 +301,29 @@ export function useSortedSupportedPlugin(capability: IPlugin.Capability) {
     const registry = registryStore.useValue();
     const meta = useAppConfig("private.pluginMeta") ?? emptyPluginMeta;
     return useMemo(() => sortPluginsByMeta(plugins.filter((plugin) => supportsCapability(plugin, capability, registry, plugins, meta) && !meta[plugin.id]?.disabled), meta), [plugins, meta, capability, registry]);
+}
+export function useSortedSupportedPlugins(
+    capabilities: readonly IPlugin.Capability[],
+    match: PluginCapabilityMatch = "all",
+    kind?: IPlugin.Manifest["kind"],
+) {
+    const plugins = delegatePluginsStore.useValue();
+    const registry = registryStore.useValue();
+    const meta = useAppConfig("private.pluginMeta") ?? emptyPluginMeta;
+    const capabilityKey = [...capabilities].sort().join("\0");
+    return useMemo(() => {
+        const requiredCapabilities = capabilityKey
+            ? capabilityKey.split("\0") as IPlugin.Capability[]
+            : [];
+        return sortPluginsByMeta(plugins.filter((plugin) => {
+            if (kind && plugin.kind !== kind) return false;
+            const supports = (capability: IPlugin.Capability) => supportsCapability(plugin, capability, registry, plugins, meta);
+            const matched = match === "all"
+                ? requiredCapabilities.every(supports)
+                : requiredCapabilities.some(supports);
+            return matched && !meta[plugin.id]?.disabled;
+        }), meta);
+    }, [plugins, meta, capabilityKey, match, kind, registry]);
 }
 export function useSortedPlugins() {
     const plugins = delegatePluginsStore.useValue();

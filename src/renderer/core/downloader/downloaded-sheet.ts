@@ -7,6 +7,7 @@ import {
 import Store from "@/common/store";
 import {
     getUserPreferenceIDB,
+    getUserPreferenceIDBChecked,
     setUserPreferenceIDB,
 } from "@/renderer/utils/user-perference";
 import musicSheetDB from "../music-sheet/database";
@@ -18,6 +19,15 @@ import { toError } from "@/common/error-util";
 
 const downloadedMusicListStore = new Store<IMusic.IMusicItem[]>([]);
 const downloadedSet = new Set<string>();
+let identityWritesBlocked = false;
+let pendingIdentityWrites = 0;
+
+export function blockDownloadedIdentityWrites(blocked: boolean) {
+    if (blocked && pendingIdentityWrites) {
+        throw new Error("plugin_migration_busy");
+    }
+    identityWritesBlocked = blocked;
+}
 
 // 在初始化歌单时一起初始化
 export async function setupDownloadedMusicList() {
@@ -25,9 +35,22 @@ export async function setupDownloadedMusicList() {
     const downloadedDetails = await getDownloadedDetails(downloadedPKs);
     await migrateDownloadCompletedAt(downloadedDetails);
     downloadedMusicListStore.setValue(downloadedDetails);
+    downloadedSet.clear();
     downloadedPKs.forEach((it) => {
         downloadedSet.add(getMediaPrimaryKey(it));
     });
+}
+
+/** Reload migration results without swallowing an IndexedDB read error. */
+export async function reloadDownloadedMusicAfterMigration() {
+    const identities = await getUserPreferenceIDBChecked("downloadedList") ?? [];
+    const details = await getDownloadedDetails(identities);
+    const previous = downloadedMusicListStore.getValue();
+    downloadedSet.clear();
+    identities.forEach((item) => downloadedSet.add(getMediaPrimaryKey(item)));
+    downloadedMusicListStore.setValue(details);
+    ee.emit(DownloadEvts.RemoveDownload, previous);
+    ee.emit(DownloadEvts.Downloaded, details);
 }
 
 async function migrateDownloadCompletedAt(
@@ -90,6 +113,20 @@ function primaryKeyMap(media: IMedia.IMediaBase) {
 export async function addDownloadedMusicToList(
     musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
 ) {
+    if (identityWritesBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
+    pendingIdentityWrites++;
+    try {
+        return await addDownloadedMusicToListImpl(musicItems);
+    } finally {
+        pendingIdentityWrites--;
+    }
+}
+
+async function addDownloadedMusicToListImpl(
+    musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
+) {
     const _musicItems = Array.isArray(musicItems) ? musicItems : [musicItems];
     try {
         // 筛选出不在列表中的项目
@@ -141,6 +178,21 @@ export async function addDownloadedMusicToList(
 export async function removeDownloadedMusic(
     musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
     removeFile = false,
+): Promise<ICommon.ICommonReturnType> {
+    if (identityWritesBlocked) {
+        throw new Error("plugin_migration_busy");
+    }
+    pendingIdentityWrites++;
+    try {
+        return await removeDownloadedMusicImpl(musicItems, removeFile);
+    } finally {
+        pendingIdentityWrites--;
+    }
+}
+
+async function removeDownloadedMusicImpl(
+    musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
+    removeFile: boolean,
 ): Promise<ICommon.ICommonReturnType> {
     const _musicItems = Array.isArray(musicItems) ? musicItems : [musicItems];
     const removedPrimaryKeys = new Set(

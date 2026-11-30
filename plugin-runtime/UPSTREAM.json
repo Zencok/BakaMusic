@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/Zencok/BakaMusicFlutter",
   "commit": "236e46302cfb4334bd964bde38991fbbeb339d07",
-  "scope": "Unmodified native V2 host, core, logging, patched QuickJS, shared test vectors, and separately documented adapted LX import converter",
+  "scope": "Native V2 host, core, logging, patched QuickJS, shared vectors, and explicitly documented adapted SDK services and LX mobile compatibility.",
   "license": "Component-specific; see licenses/ and retained component licenses. Original project-owned imported material retains source-available terms.",
   "importedFiles": [
     {
@@ -157,16 +157,8 @@
       "sha256": "fe98d598eddcf8da3c4b90b605bbe4ca17b91e042c74a72a69543fecef9af0a9"
     },
     {
-      "path": "rust/crates/baka-plugin-host/src/host.rs",
-      "sha256": "fed38ea992d553daafcd661c9deec69775346a7a9749c3d0140a66f8962df0ed"
-    },
-    {
       "path": "rust/crates/baka-plugin-host/src/http_client.rs",
       "sha256": "9c36bba11a3057833907552ed4cd84fb15d340491fdab42cf16823d3f8ee5fe4"
-    },
-    {
-      "path": "rust/crates/baka-plugin-host/src/lib.rs",
-      "sha256": "2f56bd0d614f100f587f47898428ba3ee4f5696cc26bb3f297dcf67339d7eaa8"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/lifecycle.rs",
@@ -221,14 +213,6 @@
       "sha256": "a8ac6de4854be936b68a521c11ea5c4a4c5dd5077e505673c3f4254291f7ea34"
     },
     {
-      "path": "rust/crates/baka-plugin-host/src/shim/http.rs",
-      "sha256": "34f969201e438c9aaf089fd1e65a7b2df7c9a6d7cd272a165b03d94bf4bd419e"
-    },
-    {
-      "path": "rust/crates/baka-plugin-host/src/shim/mod.rs",
-      "sha256": "d97272bb4ff1e6d3b509030f35511eb5f0053c889fb41b7e46d65c05351230e3"
-    },
-    {
       "path": "rust/crates/baka-plugin-host/src/shim/namespace.rs",
       "sha256": "447c24af58642b3dc27dd834ea17defddf73c00f46be991026194279be885c0a"
     },
@@ -237,16 +221,8 @@
       "sha256": "3f9d594c9afd21ae92e41e7a919fdd6033de3c72a01ebd7ea135a764aa8bbb11"
     },
     {
-      "path": "rust/crates/baka-plugin-host/src/shim/storage.rs",
-      "sha256": "ff4bdd6136ed8ec85acaa98a60100521e06c394cf5300f893da3aaa1a641d1af"
-    },
-    {
       "path": "rust/crates/baka-plugin-host/src/shim/timers.rs",
       "sha256": "fc46334c8fef8593aa6b403ce0accea36c419dd4e37fcf2903c94213075729c3"
-    },
-    {
-      "path": "rust/crates/baka-plugin-host/src/shim/v2_native.rs",
-      "sha256": "3d6626c111f53f5db20d018fe44d7aaccee7cc30e90e3f8dcfb81b8fda39830d"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/v2_sm3.rs",
@@ -263,10 +239,6 @@
     {
       "path": "rust/crates/baka-plugin-host/src/v2_bridge.js",
       "sha256": "cf6592f936863772f13e1dfd8a807ed5b084d56c4cb2227454a2188bbf494455"
-    },
-    {
-      "path": "rust/crates/baka-plugin-host/src/v2.js",
-      "sha256": "882244ec0c77d0f7dfee3d10906f4b1e72d0e0c805753312660c850aab79d3a4"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/v2.rs",
@@ -323,10 +295,6 @@
     {
       "path": "rust/crates/baka-plugin-host/tests/qrc_vectors.json",
       "sha256": "8549ca17031ec302b4fabdcc8f209623e261d8f2ea9e1b21b7e73eaf5b3a23e3"
-    },
-    {
-      "path": "rust/crates/baka-plugin-host/tests/storage.rs",
-      "sha256": "5bad1a333c7f98cbf59ea6d72b0fa2e41644581f806cfab5c521bfc6ce32c22a"
     },
     {
       "path": "rust/crates/baka-plugin-host/tests/v2_contract.rs",
@@ -618,7 +586,95 @@
       "sourcePath": "rust/crates/baka-ffi/src/lx_v2_adapter.js",
       "commit": "a705a471a863697c14115a3868961df524a7f2c2",
       "sourceSha256": "ab5cc0bd7f2b4aa705b5e45010337b6b8b42c9df46376e9026ca9e386c2080dc",
-      "adaptation": "Generated V2 source embeds the exact original LX string. The evaluator binds env to immutable SDK settings. Converted packages alone publish LX, global aliases, immutable env and timer/buffer wrappers on their isolated actual QuickJS global for indirect eval/Function/constructor lookups; native timers are captured before wrapping. Ordinary V2 contexts stay lean."
+      "adaptation": "Mobile LX API semantics, source quality filtering, codecs, crypto, cancellable callback HTTP and media normalization. Isolated globals, packed-script evaluation and zlib are retained compatibility extensions. Desktop environment identity and Needle default User-Agent follow LX Desktop; mobile behavioral compatibility is retained.",
+      "behaviorReference": {
+        "repository": "https://github.com/WalnutBai/lx-lxwalnut-music-mobile",
+        "commit": "ad1ecfed2c19ea88da2d06ba879c6ba7d6ff470e",
+        "sourcePath": "android/app/src/main/assets/script/user-api-preload.js",
+        "sourceSha256": "6ce27cb1fa23f68e952280c5ef69f97166b57795d740b79abfed68379a0ec2ea",
+        "license": "Apache-2.0"
+      },
+      "identityReference": {
+        "repository": "https://github.com/lyswhut/lx-music-desktop",
+        "commit": "84b463818107c13933505d937519f3554225f537",
+        "sourcePath": "src/main/modules/userApi/renderer/preload.js",
+        "requestDependency": {
+          "repository": "https://github.com/lyswhut/needle",
+          "commit": "93299ac841b7e9a9f82ca7279b88aaaeda404060",
+          "sourcePath": "lib/needle.js",
+          "version": "3.2.0"
+        }
+      }
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/host.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/host.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "d862e5e42268538a9329dd57baf69fa7a30f4770e51ba469ce15fe6743d2c584",
+      "adaptation": "Retains desktop call ownership with bounded per-call initialization budgets and shared native capacities."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/http.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/http.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "ed8426656383cbe8299d8d7c41a894eb92f45ff0bb4e2439b15ce1990338a9d9",
+      "adaptation": "Per-request abort, status text and response capacities retain desktop transport lifecycle."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/v2.js",
+      "sourcePath": "rust/crates/baka-plugin-host/src/v2.js",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "1350a91302b4c5cc7c972320f47c29fecfd6f6ad92eed24b8f8bf6a9969b57dc",
+      "adaptation": "Expose frozen SDK limits and cancellable native HTTP handles."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/lib.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/lib.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "86c827dd99c0f7cbc6c7efd05a10b2817b2971cc069e61c02d96e7f4e5a04c96",
+      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/mod.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/mod.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "a47c6f2927ebdef184c04973ea2ed808877e0b6cc6f33535e06243f4b83c4900",
+      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs. Supplies the embedding desktop runtime identity to the LX adapter."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/storage.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/storage.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "3581dbca91a83092b6ed281e1c8bc0b1ee65945724a1fe0a7c88d9b1cd801aac",
+      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/v2_native.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/v2_native.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "082544436f58b7cb1ae6d6964ee39390cbda694b6d5ecb69ced54f13508436bd",
+      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/limits.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/limits.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "49b81f98d28974c4bc2559a93dd94dee47ced5efc5a455482a7c50e14b708199",
+      "adaptation": "Desktop-specific capacities exposed through the shared public SDK: source32MiB, HTTP/bytes64MiB, storage256MiB, heap1GiB."
+    },
+    {
+      "path": "src/lx_adapter_refresh.rs",
+      "sourcePath": "rust/crates/baka-ffi/src/lx_adapter_refresh.rs",
+      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
+      "sourceSha256": "64387ddbbcdd197e9c1c859ab21410730594c1f1332aeffa63aa61d076a207b3",
+      "adaptation": "Recognizes known generated desktop adapter hashes as well as upstream wrappers; preserves original package bytes on disk and replaces only trusted adapter prefixes at inspection/loading."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/storage.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/tests/storage.rs",
+      "commit": "236e46302cfb4334bd964bde38991fbbeb339d07",
+      "sourceSha256": "5bad1a333c7f98cbf59ea6d72b0fa2e41644581f806cfab5c521bfc6ce32c22a",
+      "adaptation": "Storage capacity regression verifies larger desktop payload persistence while shared quota unit tests use a small injected capacity."
     }
   ]
 }

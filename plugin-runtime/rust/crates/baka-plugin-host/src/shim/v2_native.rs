@@ -2,7 +2,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rquickjs::{Ctx, Exception, function::Func};
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+use crate::limits::BYTE_OPERATION_BYTES as MAX_BYTES;
 
 fn input(value: &str, encoding: &str) -> Result<Vec<u8>, String> {
     if value.len() > MAX_BYTES * 2 {

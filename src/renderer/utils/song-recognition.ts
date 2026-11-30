@@ -1,6 +1,7 @@
 import PluginManager from "@shared/plugin-manager/renderer";
 import logger from "@shared/logger/renderer";
 import AppConfig from "@shared/app-config/renderer";
+import { i18n } from "@shared/i18n/renderer";
 import { getQualityOrder } from "@/common/media-util";
 import {
     bindMediaToPlugin,
@@ -31,6 +32,13 @@ let activeCapture: {
     stop: () => void;
 } | null = null;
 
+function createRecognitionGuard() {
+    const generation = recognitionGeneration;
+    return () => {
+        if (generation !== recognitionGeneration) throw new Error(RECOGNIZE_CANCELLED);
+    };
+}
+
 function toBase64(bytes: Uint8Array) {
     let binary = "";
     const chunkSize = 0x8000;
@@ -58,83 +66,86 @@ function downsampleToPcm(samples: Float32Array, inputRate: number) {
 }
 
 /** 捕获桌面共享中的系统音频，并转换为酷狗接口要求的 PCM。 */
-async function captureSystemAudio(): Promise<CaptureResult> {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-        throw new Error("当前环境不支持系统音频捕获");
-    }
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: 2, height: 2, frameRate: 1 },
-        audio: true,
+function captureSystemAudio(): Promise<CaptureResult> {
+    return new Promise<CaptureResult>((resolve, reject) => {
+        let stream: MediaStream | undefined;
+        let context: AudioContext | undefined;
+        let source: MediaStreamAudioSourceNode | undefined;
+        let processor: ScriptProcessorNode | undefined;
+        let silence: GainNode | undefined;
+        let timer: number | undefined;
+        let stopped = false;
+        const chunks: Float32Array[] = [];
+        const stopTracks = () => stream?.getTracks().forEach((track) => track.stop());
+        const finish = (error?: Error) => {
+            if (stopped) return;
+            stopped = true;
+            if (timer !== undefined) window.clearTimeout(timer);
+            if (processor) processor.onaudioprocess = null;
+            source?.disconnect();
+            processor?.disconnect();
+            silence?.disconnect();
+            stopTracks();
+            if (context) void context.close().catch(() => undefined);
+            if (activeCapture === capture) activeCapture = null;
+            if (error) {
+                reject(error);
+                return;
+            }
+            const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
+            if (!length || !context) {
+                reject(new Error(i18n.t("song_recognition.empty_audio")));
+                return;
+            }
+            const samples = new Float32Array(length);
+            let offset = 0;
+            for (const chunk of chunks) {
+                samples.set(chunk, offset);
+                offset += chunk.length;
+            }
+            resolve({
+                base64: toBase64(downsampleToPcm(samples, context.sampleRate)),
+                sampleRate: RECOGNIZE_SAMPLE_RATE,
+                channels: 1,
+            });
+        };
+        const capture = { stop: () => finish(new Error(RECOGNIZE_CANCELLED)) };
+        activeCapture = capture;
+        // Capture can be cancelled while the chooser or AudioContext.resume is pending.
+        void (async () => {
+            if (!navigator.mediaDevices?.getDisplayMedia) {
+                throw new Error(i18n.t("song_recognition.capture_unavailable"));
+            }
+            stream = await navigator.mediaDevices.getDisplayMedia({
+                video: { width: 2, height: 2, frameRate: 1 },
+                audio: true,
+            });
+            if (stopped) {
+                stopTracks();
+                return;
+            }
+            if (!stream.getAudioTracks().length) {
+                throw new Error(i18n.t("song_recognition.no_audio_track"));
+            }
+            const AudioContextCtor = window.AudioContext
+                ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+            if (!AudioContextCtor) throw new Error(i18n.t("song_recognition.processing_unavailable"));
+            context = new AudioContextCtor();
+            source = context.createMediaStreamSource(stream);
+            processor = context.createScriptProcessor(4096, 2, 1);
+            silence = context.createGain();
+            silence.gain.value = 0;
+            processor.onaudioprocess = (event) => {
+                if (stopped) return;
+                chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+            };
+            source.connect(processor);
+            processor.connect(silence);
+            silence.connect(context.destination);
+            await context.resume();
+            if (!stopped) timer = window.setTimeout(() => finish(), RECOGNIZE_MAX_SECONDS * 1000);
+        })().catch((error: unknown) => finish(error instanceof Error ? error : new Error(String(error))));
     });
-    const audioTracks = stream.getAudioTracks();
-    if (!audioTracks.length) {
-        stream.getTracks().forEach((track) => track.stop());
-        throw new Error("未选择系统音频，请在共享窗口中勾选音频");
-    }
-
-    const AudioContextCtor = window.AudioContext
-        ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextCtor) {
-        stream.getTracks().forEach((track) => track.stop());
-        throw new Error("当前环境不支持音频采样");
-    }
-    const context = new AudioContextCtor();
-    const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(4096, 2, 1);
-    const silence = context.createGain();
-    silence.gain.value = 0;
-    const chunks: Float32Array[] = [];
-    let stopped = false;
-    let timer: number | null = null;
-    let resolveCapture: ((value: CaptureResult) => void) | undefined;
-    let rejectCapture: ((reason: unknown) => void) | undefined;
-
-    const finish = (error?: Error) => {
-        if (stopped) return;
-        stopped = true;
-        if (timer !== null) window.clearTimeout(timer);
-        processor.onaudioprocess = null;
-        source.disconnect();
-        processor.disconnect();
-        silence.disconnect();
-        stream.getTracks().forEach((track) => track.stop());
-        void context.close();
-        activeCapture = null;
-        if (error) {
-            rejectCapture?.(error);
-            return;
-        }
-        const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
-        const samples = new Float32Array(length);
-        let offset = 0;
-        for (const chunk of chunks) {
-            samples.set(chunk, offset);
-            offset += chunk.length;
-        }
-        const pcm = downsampleToPcm(samples, context.sampleRate);
-        resolveCapture?.({
-            base64: toBase64(pcm),
-            sampleRate: RECOGNIZE_SAMPLE_RATE,
-            channels: 1,
-        });
-    };
-
-    const capturePromise = new Promise<CaptureResult>((resolve, reject) => {
-        resolveCapture = resolve;
-        rejectCapture = reject;
-    });
-    processor.onaudioprocess = (event) => {
-        if (stopped) return;
-        const input = event.inputBuffer.getChannelData(0);
-        chunks.push(new Float32Array(input));
-    };
-    source.connect(processor);
-    processor.connect(silence);
-    silence.connect(context.destination);
-    await context.resume();
-    timer = window.setTimeout(() => finish(), RECOGNIZE_MAX_SECONDS * 1000);
-    activeCapture = { stop: () => finish(new Error(RECOGNIZE_CANCELLED)) };
-    return capturePromise;
 }
 
 function normalizeMatch(
@@ -177,11 +188,13 @@ function pickString(...values: unknown[]) {
 async function hydrateRecognizeMatch(
     match: RecognizeMatch,
     plugin: IPlugin.IPluginDelegate,
+    assertCurrent: () => void,
 ): Promise<RecognizeMatch> {
     const revision = getPrefetchedMediaSourceRevision();
     let musicItem = match.musicItem;
     try {
         const musicInfo = await PluginManager.invoke(plugin, "entities.get", { entity: musicItem });
+        assertCurrent();
         if (musicInfo && typeof musicInfo === "object") {
             const info = musicInfo as Record<string, unknown>;
             musicItem = bindMediaToPlugin({
@@ -200,6 +213,7 @@ async function hydrateRecognizeMatch(
             } as IMusic.IMusicItem, plugin);
         }
     } catch (error) {
+        assertCurrent();
         logger.logError(
             `[Recognize] ${plugin.platform} music info failed`,
             error instanceof Error ? error : new Error(String(error)),
@@ -214,15 +228,20 @@ async function hydrateRecognizeMatch(
         musicItem,
         getQualityOrder(defaultQuality, fallbackMode),
     );
+    let hydrated = false;
     for (const quality of qualityOrder.length ? qualityOrder : [defaultQuality]) {
+        assertCurrent();
         if (revision !== getPrefetchedMediaSourceRevision()) return { ...match, hydrated: false };
         try {
             const mediaSource = await PluginManager.invoke(plugin, "media.resolve", { entity: musicItem, quality: quality });
+            assertCurrent();
             if (mediaSource?.url) {
+                hydrated = true;
                 cachePrefetchedMediaSource(musicItem, quality, mediaSource, revision);
                 break;
             }
         } catch (error) {
+            assertCurrent();
             logger.logError(
                 `[Recognize] ${plugin.platform} ${quality} source failed`,
                 error instanceof Error ? error : new Error(String(error)),
@@ -234,50 +253,58 @@ async function hydrateRecognizeMatch(
         ...match,
         musicItem,
         platform: plugin.platform,
-        hydrated: revision === getPrefetchedMediaSourceRevision(),
+        hydrated: hydrated && revision === getPrefetchedMediaSourceRevision(),
     };
 }
 
 /** Fetch full quality metadata and pre-resolve a source for the selected row. */
 export async function prepareRecognizeMatchForPlayback(
     match: RecognizeMatch,
+    assertCurrent: () => void = createRecognitionGuard(),
 ): Promise<RecognizeMatch> {
+    assertCurrent();
     if (match.hydrated) {
         return match;
     }
     const delegate = getMediaPluginDelegate(match.musicItem);
     const resolvedPlugin = PluginManager.getPluginByHash(delegate.id ?? delegate.hash ?? match.platform);
     return resolvedPlugin
-        ? hydrateRecognizeMatch(match, resolvedPlugin)
+        ? hydrateRecognizeMatch(match, resolvedPlugin, assertCurrent)
         : match;
 }
 
 export async function recognizeSystemAudio(): Promise<RecognizeMatch[]> {
-    const generation = ++recognitionGeneration;
-    const assertCurrent = () => {
-        if (generation !== recognitionGeneration) throw new Error(RECOGNIZE_CANCELLED);
-    };
-    const capture = await captureSystemAudio();
-    assertCurrent();
+    cancelRecognizeSystemAudio();
+    const assertCurrent = createRecognitionGuard();
     const plugins = PluginManager.getSortedSupportedPlugin("recognition.identify");
     if (!plugins.length) {
-        throw new Error("没有可用的听歌识曲平台插件");
+        throw new Error(i18n.t("song_recognition.no_plugin"));
     }
+    const capture = await captureSystemAudio();
+    assertCurrent();
     const matches: RecognizeMatch[] = [];
+    let completed = false;
+    let lastError: Error | undefined;
     for (const plugin of plugins) {
+        assertCurrent();
         try {
             const result = await PluginManager.invoke(plugin, "recognition.identify", { payload: { audioBase64: capture.base64, format: "s16le", sampleRate: capture.sampleRate, channels: capture.channels } });
             assertCurrent();
             const rows = result?.candidates;
-            if (!Array.isArray(rows)) continue;
+            if (!Array.isArray(rows)) throw new Error(i18n.t("song_recognition.failed"));
+            completed = true;
             for (const item of rows) {
                 const match = normalizeMatch(item, plugin);
                 if (match) matches.push(match);
             }
         } catch (error) {
-            logger.logError(`[Recognize] ${plugin.platform} failed`, error instanceof Error ? error : new Error(String(error)));
+            assertCurrent();
+            lastError = error instanceof Error ? error : new Error(String(error));
+            logger.logError(`[Recognize] ${plugin.platform} failed`, lastError);
         }
     }
+    assertCurrent();
+    if (!completed && lastError) throw lastError;
     const deduped = new Map<string, RecognizeMatch>();
     for (const match of matches) {
         const key = JSON.stringify([match.platform, match.musicItem.id]);
@@ -295,7 +322,7 @@ export async function recognizeSystemAudio(): Promise<RecognizeMatch[]> {
     // errors.  Remaining rows are hydrated lazily when the user selects one.
     assertCurrent();
     const bestMatch = orderedMatches[0];
-    const hydratedBest = await prepareRecognizeMatchForPlayback(bestMatch);
+    const hydratedBest = await prepareRecognizeMatchForPlayback(bestMatch, assertCurrent);
     assertCurrent();
     return [hydratedBest, ...orderedMatches.slice(1)];
 }

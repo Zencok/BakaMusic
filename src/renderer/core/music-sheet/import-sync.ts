@@ -29,6 +29,11 @@ export function mergeImportSources(
     return validateImportSources([...sources.values()]);
 }
 
+/** Source equality must survive JSON property order changes during backup codecs. */
+export function equalImportSources(left: unknown, right: unknown) {
+    return JSON.stringify(validateImportSources(left)) === JSON.stringify(validateImportSources(right));
+}
+
 export function mergeImportedTracks<T extends IMedia.IMediaBase>(
     existing: T[],
     incoming: T[],
@@ -89,7 +94,7 @@ export function validateImportOwnership(
     return value.map((entry) => {
         if (!entry || typeof entry !== "object"
             || typeof entry.platform !== "string" || !entry.platform || entry.platform.length > 1000
-            || !((typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 1000) || (isV2Media(entry) && typeof entry.id === "number" && Number.isFinite(entry.id)))
+            || !((typeof entry.id === "string" && entry.id.length > 0 && (isV2Media(entry) || entry.id.length <= 1000)) || (isV2Media(entry) && typeof entry.id === "number" && Number.isFinite(entry.id)))
             || typeof entry.manual !== "boolean"
             || !Array.isArray(entry.sourceKeys) || entry.sourceKeys.length > 100
             || !entry.sourceKeys.every((key: unknown) => typeof key === "string" && sourceKeys.has(key))
@@ -101,7 +106,7 @@ export function validateImportOwnership(
             throw new Error("Duplicate track ownership");
         }
         seen.add(key);
-        return { platform: entry.platform, id: entry.id, manual: entry.manual, sourceKeys: [...new Set<string>(entry.sourceKeys)] };
+        return { ...entry, platform: entry.platform, id: entry.id, manual: entry.manual, sourceKeys: [...new Set<string>(entry.sourceKeys)] };
     });
 }
 
@@ -160,6 +165,7 @@ export function planImportedSheetSync<T extends IMedia.IMediaBase>(
         importOwnership.push({
             platform: entry.track.platform,
             id: isV2Media(entry.track) ? entry.track.id : String(entry.track.id),
+            ...(entry.track.providerId === entry.track.platform ? { providerId: entry.track.providerId, kind: "music" } : {}),
             manual: existed && (previousOwnership.get(key)?.manual ?? true),
             sourceKeys: entry.sourceKeys,
         });

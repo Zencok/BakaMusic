@@ -7,27 +7,33 @@ import {
     useRef,
     useState,
 } from "react";
-import Condition from "@/renderer/components/Condition";
 import {
     showContextMenu,
     type IContextMenuItem,
 } from "@/renderer/components/ContextMenu";
 import { hideModal, showModal } from "@/renderer/components/Modal";
 import { copyTextToClipboard } from "@/common/music-identity";
-import Empty from "@/renderer/components/Empty";
 import { toast } from "react-toastify";
 import { showPanel } from "@/renderer/components/Panel";
 import { produce } from "immer";
 import { i18n } from "@/shared/i18n/renderer";
-import PluginManager from "@shared/plugin-manager/renderer";
+import PluginManager, { usePluginRegistryState } from "@shared/plugin-manager/renderer";
+import { migrateInstalledPluginData } from "@renderer/core/plugin-migration/installed";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import useAppConfig from "@/hooks/useAppConfig";
 import { getPluginDisplayVersion, getPluginUpdateOptions, isLxPlugin } from "../../import-format";
+import PluginResolverControl from "../resolver-bindings";
 
 const t = i18n.t;
 
 interface IPluginTableProps {
     plugins: IPlugin.IPluginDelegate[];
+    allPlugins: IPlugin.IPluginDelegate[];
+    busy: boolean;
+    runMutation: (operation: () => Promise<void>) => Promise<void>;
+    batchMode: boolean;
+    selectedHashes: Set<string>;
+    onSelect: (hash: string, selected: boolean) => void;
 }
 
 const DRAG_AUTO_SCROLL_EDGE_DISTANCE = 86;
@@ -37,9 +43,10 @@ const PLUGIN_CARD_ANIMATION_DURATION = 180;
 interface IPluginToggleProps {
     plugin: IPlugin.IPluginDelegate;
     meta: Record<string, IPlugin.IPluginMeta>;
+    busy: boolean;
 }
 
-function PluginToggle({ plugin, meta }: IPluginToggleProps) {
+function PluginToggle({ plugin, meta, busy }: IPluginToggleProps) {
     const disabled = meta[plugin.id]?.disabled ?? false;
 
     function toggle(e: React.MouseEvent) {
@@ -57,6 +64,7 @@ function PluginToggle({ plugin, meta }: IPluginToggleProps) {
             type="button"
             className="plugin-card-toggle"
             data-enabled={String(!disabled)}
+            disabled={busy}
             role="switch"
             aria-checked={!disabled}
             aria-label={t(disabled
@@ -80,27 +88,34 @@ function PluginToggle({ plugin, meta }: IPluginToggleProps) {
 function openPluginActions(
     event: MouseEvent<HTMLButtonElement>,
     row: IPlugin.IPluginDelegate,
+    runMutation: IPluginTableProps["runMutation"],
+    allPlugins: IPlugin.IPluginDelegate[],
+    installedMigrations: NonNullable<IPlugin.RegistryState["installedMigrations"]>,
 ) {
     event.stopPropagation();
     const menuItems: IContextMenuItem[] = [];
+    const disabled = AppConfig.getConfig("private.pluginMeta")?.[row.id]?.disabled === true;
 
     if (row.srcUrl) {
         menuItems.push({
             title: t("plugin_management_page.update"),
             icon: "arrow-path",
             async onClick() {
-                if (!row.srcUrl) return;
-                try {
-                    await PluginManager.installPluginFromRemote(row.srcUrl, getPluginUpdateOptions(row));
-                    toast.success(t("plugin_management_page.toast_plugin_is_latest", {
-                        plugin: row.name,
-                    }));
-                } catch (error) {
-                    toast.error(
-                        (error as Error)?.message ??
+                const srcUrl = row.srcUrl;
+                if (!srcUrl) return;
+                await runMutation(async () => {
+                    try {
+                        await PluginManager.installPluginFromRemote(srcUrl, getPluginUpdateOptions(row));
+                        toast.success(t("plugin_management_page.toast_plugin_is_latest", {
+                            plugin: row.name,
+                        }));
+                    } catch (error) {
+                        toast.error(
+                            (error as Error)?.message ??
                         t("plugin_management_page.update_failed"),
-                    );
-                }
+                        );
+                    }
+                });
             },
         });
         menuItems.push({
@@ -118,7 +133,7 @@ function openPluginActions(
         });
     }
 
-    if (row.capabilities.includes("links.resolve")) {
+    if (!disabled && PluginManager.pluginSupportsCapabilities(row, ["links.resolve"], "all", "provider")) {
         menuItems.push({
             title: t("plugin.method_import_music_item"),
             icon: "musical-note",
@@ -144,13 +159,21 @@ function openPluginActions(
                     onPromiseRejected() {
                         toast.error(t("plugin_management_page.import_failed"));
                     },
-                    hints: row.hints?.["links.resolve"],
+                    hints: [
+                        t("plugin_management_page.music_item_link_hint"),
+                        ...(row.hints?.["links.resolve"] ?? []),
+                    ],
                 });
             },
         });
     }
 
-    if (row.capabilities.includes("links.resolve")) {
+    if (!disabled && PluginManager.pluginSupportsCapabilities(
+        row,
+        ["links.resolve", "collections.members"],
+        "all",
+        "provider",
+    )) {
         menuItems.push({
             title: t("plugin.method_import_music_sheet"),
             icon: "playlist",
@@ -177,6 +200,51 @@ function openPluginActions(
         });
     }
 
+    const pending = installedMigrations.find((migration) => migration.id === row.id);
+    const migrationTargets = row.kind === "provider" && row.sourceId
+        ? allPlugins.filter((plugin) => plugin.kind === "provider" && plugin.id !== row.id &&
+            plugin.sourceId === row.sourceId && !AppConfig.getConfig("private.pluginMeta")?.[plugin.id]?.disabled &&
+            (!pending || plugin.id === pending.targetId) &&
+            !installedMigrations.some((migration) => migration.id !== row.id &&
+                [migration.id, migration.targetId].some((id) => id === row.id || id === plugin.id)))
+        : [];
+    if (pending && !migrationTargets.length) {
+        const targetName = allPlugins.find((plugin) => plugin.id === pending.targetId)?.name ?? pending.targetId;
+        menuItems.push({
+            title: t("plugin_management_page.migrate_to", { name: targetName }),
+            icon: "arrow-path",
+            onClick: () => toast.warn(t("plugin_management_page.migration_resume_hint", { name: targetName })),
+        });
+    }
+    if (migrationTargets.length) {
+        menuItems.push({
+            title: t("plugin_management_page.migrate_installed"),
+            icon: "arrow-path",
+            subMenu: migrationTargets.map((target) => ({
+                title: target.name,
+                onClick() {
+                    showModal("Reconfirm", {
+                        title: t("plugin_management_page.migrate_to", { name: target.name }),
+                        content: pending
+                            ? `${t("plugin_management_page.migration_resume_hint", { name: target.name })}\n${t("plugin_management_page.installed_migration_confirm", { source: row.name, target: target.name })}`
+                            : t("plugin_management_page.installed_migration_confirm", { source: row.name, target: target.name }),
+                        async onConfirm() {
+                            hideModal();
+                            await runMutation(async () => {
+                                try {
+                                    await migrateInstalledPluginData(row, target);
+                                    toast.success(t("plugin_management_page.migration_success"));
+                                } catch (error) {
+                                    toast.error(`${t("plugin_management_page.migration_failed")}: ${error instanceof Error ? error.message : ""}`);
+                                }
+                            });
+                        },
+                    });
+                },
+            })),
+        });
+    }
+
     if (menuItems.length) {
         menuItems.push({ divider: true });
     }
@@ -191,14 +259,16 @@ function openPluginActions(
                 }),
                 async onConfirm() {
                     hideModal();
-                    try {
-                        await PluginManager.uninstallPlugin(row.hash);
-                        toast.success(t("plugin_management_page.uninstall_successfully", {
-                            plugin: row.name,
-                        }));
-                    } catch {
-                        toast.error(t("plugin_management_page.uninstall_failed"));
-                    }
+                    await runMutation(async () => {
+                        try {
+                            await PluginManager.uninstallPlugin(row.hash);
+                            toast.success(t("plugin_management_page.uninstall_successfully", {
+                                plugin: row.name,
+                            }));
+                        } catch {
+                            toast.error(t("plugin_management_page.uninstall_failed"));
+                        }
+                    });
                 },
             });
         },
@@ -213,8 +283,9 @@ function openPluginActions(
     });
 }
 
-export default function PluginTable({ plugins }: IPluginTableProps) {
+export default function PluginTable({ plugins, allPlugins, busy, runMutation, batchMode, selectedHashes, onSelect }: IPluginTableProps) {
     const meta = useAppConfig("private.pluginMeta") ?? {};
+    const { installedMigrations = [] } = usePluginRegistryState();
     const [localPlugins, setLocalPlugins] = useState(plugins);
     const [draggingHash, setDraggingHash] = useState<string | null>(null);
     const dragIndexRef = useRef<number | null>(null);
@@ -423,9 +494,14 @@ export default function PluginTable({ plugins }: IPluginTableProps) {
     }
 
     function persistPluginOrder(ordered: IPlugin.IPluginDelegate[]) {
+        const visibleHashes = new Set(plugins.map((plugin) => plugin.hash));
+        let visibleIndex = 0;
+        const fullOrder = allPlugins.map((plugin) => visibleHashes.has(plugin.hash)
+            ? ordered[visibleIndex++]
+            : plugin);
         const currentMeta = AppConfig.getConfig("private.pluginMeta") ?? {};
         const nextMeta = produce(currentMeta, (draft) => {
-            ordered.forEach((plugin, index) => {
+            fullOrder.forEach((plugin, index) => {
                 const pluginMeta = draft[plugin.id] ?? {};
                 pluginMeta.order = index;
                 draft[plugin.id] = pluginMeta;
@@ -516,168 +592,97 @@ export default function PluginTable({ plugins }: IPluginTableProps) {
 
     return (
         <section
-            className="plugin-table--container plugin-manager-section"
-            aria-labelledby="installed-plugin-section-title"
+            className="plugin-table--container"
+            aria-label={t("plugin_management_page.installed_plugins")}
             onDragOver={onDragOver}
             onDrop={onDrop}
         >
-            <div className="plugin-manager-section-header">
-                <div>
-                    <div className="plugin-manager-section-title-row">
-                        <h2
-                            id="installed-plugin-section-title"
-                            className="plugin-manager-section-title"
+            <div className="plugin-card-list" role="list" data-dragging={String(
+                draggingHash !== null,
+            )}>
+                {localPlugins.map((plugin, index) => {
+                    const disabled = meta[plugin.id]?.disabled ?? false;
+                    const lx = isLxPlugin(plugin);
+                    const version = getPluginDisplayVersion(plugin);
+                    const typeKey = lx
+                        ? "plugin_management_page.lx_plugin"
+                        : plugin.kind === "resolver"
+                            ? "plugin_management_page.v2_resolver"
+                            : "plugin_management_page.music_plugin";
+                    return (
+                        <article
+                            ref={(node) => setCardRef(plugin.hash, node)}
+                            key={plugin.hash}
+                            className="plugin-card"
+                            role="listitem"
+                            data-disabled={String(disabled)}
+                            data-dragging={String(plugin.hash === draggingHash)}
                         >
-                            {t("plugin_management_page.installed_plugins")}
-                        </h2>
-                        <span className="plugin-manager-section-count">
-                            {localPlugins.length}
-                        </span>
-                    </div>
-                    <p className="plugin-manager-section-description">
-                        {t("plugin_management_page.installed_plugins_description")}
-                    </p>
-                </div>
-            </div>
-
-            <div className="plugin-manager-list-surface">
-                <Condition
-                    condition={localPlugins.length}
-                    falsy={<Empty style={{ minHeight: "148px" }}></Empty>}
-                >
-                    <div className="plugin-card-columns" aria-hidden="true">
-                        <span>{t("plugin_management_page.priority")}</span>
-                        <span>{t("plugin_management_page.plugin")}</span>
-                        <span>{t("plugin_management_page.source")}</span>
-                        <span>{t("plugin_management_page.status")}</span>
-                        <span></span>
-                    </div>
-                    <div className="plugin-card-list" data-dragging={String(
-                        draggingHash !== null,
-                    )}>
-                        {localPlugins.map((plugin, index) => {
-                            const disabled = meta[plugin.id]?.disabled ?? false;
-                            const isDragging = plugin.hash === draggingHash;
-                            const lx = isLxPlugin(plugin);
-                            const version = getPluginDisplayVersion(plugin);
-                            return (
-                                <article
-                                    ref={(node) => setCardRef(plugin.hash, node)}
-                                    key={plugin.hash}
-                                    className="plugin-card"
-                                    data-disabled={String(disabled)}
-                                    data-dragging={String(isDragging)}
-                                >
-                                    <div className="plugin-card-head">
-                                        <button
-                                            type="button"
-                                            className="plugin-card-order"
-                                            title={t("plugin_management_page.drag_sort_hint")}
-                                            aria-label={t(
-                                                "plugin_management_page.reorder_plugin",
-                                                {
-                                                    plugin: plugin.name,
-                                                    position: index + 1,
-                                                },
-                                            )}
-                                            draggable
-                                            onDragStart={(event) => onDragStart(
-                                                event,
-                                                index,
-                                                plugin.hash,
-                                            )}
-                                            onDragEnd={onDragEnd}
-                                            onKeyDown={(event) =>
-                                                movePluginByKeyboard(event, index)}
-                                        >
-                                            <SvgAsset
-                                                iconName="grip-vertical"
-                                                size={15}
-                                            ></SvgAsset>
-                                            <span>
-                                                {String(index + 1).padStart(2, "0")}
-                                            </span>
-                                        </button>
-                                        <div className="plugin-card-main">
-                                            <div
-                                                className="plugin-card-title"
-                                                title={plugin.name}
-                                            >
-                                                {plugin.name}
-                                            </div>
-                                            <div className="plugin-card-meta">
-                                                <span>
-                                                    {version
-                                                        ? lx ? version : `v${version}`
-                                                        : "v-"}
-                                                </span>
-                                                <span aria-hidden="true">·</span>
-                                                <span
-                                                    className="plugin-card-author"
-                                                    title={plugin.author ??
-                                                        t("media.unknown_artist")}
-                                                >
-                                                    {plugin.author ??
-                                                        t("media.unknown_artist")}
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <div className="plugin-card-origin">
-                                            {lx ? <span className="plugin-card-source" data-source="lx">
-                                                {t("plugin_management_page.lx_plugin")}
-                                            </span> : null}
-                                            <span
-                                                className="plugin-card-source"
-                                                data-source={plugin.srcUrl
-                                                    ? "subscription"
-                                                    : "local"}
-                                            >
-                                                {plugin.srcUrl
-                                                    ? t("plugin_management_page.subscription_plugin")
-                                                    : t("plugin_management_page.local_plugin")}
-                                            </span>
-                                            <span className="plugin-card-capabilities">
-                                                {t("plugin_management_page.capability_count", {
-                                                    count: plugin.capabilities.length,
-                                                })}
-                                            </span>
-                                        </div>
-                                        <div className="plugin-card-state">
-                                            <PluginToggle plugin={plugin} meta={meta} />
-                                            <span>
-                                                {t(disabled
-                                                    ? "plugin_management_page.disabled"
-                                                    : "plugin_management_page.enabled")}
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            className="plugin-manager-row-menu-button"
-                                            aria-label={t(
-                                                "plugin_management_page.plugin_actions",
-                                                { plugin: plugin.name },
-                                            )}
-                                            title={t(
-                                                "plugin_management_page.plugin_actions",
-                                                { plugin: plugin.name },
-                                            )}
-                                            aria-haspopup="menu"
-                                            onMouseDown={(event) =>
-                                                event.stopPropagation()}
-                                            onClick={(event) =>
-                                                openPluginActions(event, plugin)}
-                                        >
-                                            <SvgAsset
-                                                iconName="ellipsis-horizontal"
-                                                size={18}
-                                            ></SvgAsset>
-                                        </button>
-                                    </div>
-                                </article>
-                            );
-                        })}
-                    </div>
-                </Condition>
+                            {batchMode ? <input type="checkbox" className="plugin-card-selection"
+                                disabled={busy} checked={selectedHashes.has(plugin.hash)}
+                                aria-label={t("plugin_management_page.select_plugin", { plugin: plugin.name })}
+                                onChange={(event) => onSelect(plugin.hash, event.target.checked)} /> : <button
+                                type="button"
+                                disabled={busy}
+                                className="plugin-card-order"
+                                title={t("plugin_management_page.drag_sort_hint")}
+                                aria-label={t("plugin_management_page.reorder_plugin", {
+                                    plugin: plugin.name,
+                                    position: index + 1,
+                                })}
+                                draggable
+                                onDragStart={(event) => onDragStart(event, index, plugin.hash)}
+                                onDragEnd={onDragEnd}
+                                onKeyDown={(event) => movePluginByKeyboard(event, index)}
+                            >
+                                <SvgAsset iconName="grip-vertical" size={17}></SvgAsset>
+                            </button>}
+                            <div className="plugin-card-main">
+                                <div className="plugin-card-title-row">
+                                    <h3 className="plugin-card-title">{plugin.name}</h3>
+                                    {version ? <span className="plugin-card-version">
+                                        {lx ? version : `v${version}`}
+                                    </span> : null}
+                                </div>
+                                <div className="plugin-card-meta">
+                                    <span className="plugin-card-author">
+                                        {plugin.author || t("media.unknown_artist")}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{t(typeKey)}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{t(plugin.srcUrl
+                                        ? "plugin_management_page.subscription_plugin"
+                                        : "plugin_management_page.local_plugin")}</span>
+                                </div>
+                                <PluginResolverControl plugin={plugin} plugins={allPlugins}
+                                    busy={busy || batchMode} runMutation={runMutation} />
+                            </div>
+                            <div className="plugin-card-state">
+                                <span>{t(disabled
+                                    ? "plugin_management_page.disabled"
+                                    : "plugin_management_page.enabled")}</span>
+                                <PluginToggle plugin={plugin} meta={meta} busy={busy} />
+                            </div>
+                            <button
+                                type="button"
+                                disabled={busy || batchMode}
+                                className="plugin-manager-row-menu-button"
+                                aria-label={t("plugin_management_page.plugin_actions", {
+                                    plugin: plugin.name,
+                                })}
+                                title={t("plugin_management_page.plugin_actions", {
+                                    plugin: plugin.name,
+                                })}
+                                aria-haspopup="menu"
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => openPluginActions(event, plugin, runMutation, allPlugins, installedMigrations)}
+                            >
+                                <SvgAsset iconName="ellipsis-horizontal" size={18}></SvgAsset>
+                            </button>
+                        </article>
+                    );
+                })}
             </div>
         </section>
     );

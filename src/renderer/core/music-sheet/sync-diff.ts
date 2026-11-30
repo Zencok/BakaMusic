@@ -63,12 +63,12 @@ export function diffSyncRelations(
     tracks: IMedia.IMediaBase[],
     ownership: IMusic.ISheetTrackOwnership[],
 ) {
-    const previousByKey = new Map(previous.map((row) => [importTrackKey({ platform: row.platform, id: row.musicId }), row]));
+    const previousByKey = new Map(previous.map((row) => [importTrackKey({ ...row, id: row.musicId }), row]));
     const keys = tracks.map(importTrackKey);
     const nextKeys = new Set(keys);
     const positions = sparseSyncPositions(keys.map((key) => previousByKey.get(key)?.position));
     const deleted = previous.filter((row) => {
-        const key = importTrackKey({ platform: row.platform, id: row.musicId });
+        const key = importTrackKey({ ...row, id: row.musicId });
         return !nextKeys.has(key) || previousByKey.get(key) !== row;
     });
     const inserted: ISheetMusicRelation[] = [];
@@ -78,6 +78,7 @@ export function diffSyncRelations(
         const owner = ownership[index];
         const row: ISheetMusicRelation = {
             sheetId, platform: track.platform, musicId: old?.musicId ?? track.id,
+            ...(track.providerId === track.platform ? { providerId: track.providerId } : {}),
             position: positions[index], addedAt: old?.addedAt ?? Date.now(),
             batchIndex: old?.batchIndex ?? index, manual: owner.manual, sourceKeys: owner.sourceKeys,
         };

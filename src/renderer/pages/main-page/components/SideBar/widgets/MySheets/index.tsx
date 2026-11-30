@@ -10,7 +10,7 @@ import { hideModal, showModal } from "@/renderer/components/Modal";
 import { localPluginName } from "@/common/constant";
 import { showContextMenu } from "@/renderer/components/ContextMenu";
 import { useTranslation } from "react-i18next";
-import { useSortedSupportedPlugin } from "@shared/plugin-manager/renderer";
+import { useSortedSupportedPlugins } from "@shared/plugin-manager/renderer";
 
 
 export default function MySheets() {
@@ -23,7 +23,11 @@ export default function MySheets() {
     const { t } = useTranslation();
 
     // Follow plugin-manager order (private.pluginMeta.order)
-    const importablePlugins = useSortedSupportedPlugin("links.resolve");
+    const importablePlugins = useSortedSupportedPlugins(
+        ["links.resolve", "collections.members"],
+        "all",
+        "provider",
+    );
 
     return (
         <div className="side-bar-container--my-sheets">

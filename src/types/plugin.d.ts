@@ -7,10 +7,13 @@ declare namespace IPlugin {
     userAgent?: string;
     /** 音质 */
     quality?: IMusic.IQualityKey;
-    /** QMC2 encryption key for mflac/mgg/mmp4 */
+    /** Raw QMC key wrapper; the host validates and unwraps it. */
     ekey?: string;
-    /** CENC content key (32-hex) - triggers local streaming decryption via luna-proxy */
+    /** CENC content key: exactly 32 hexadecimal characters. */
     cek?: string;
+    /** Optional container hint; it does not select a decryption algorithm. */
+    format?: string;
+    extra?: Record<string, unknown>;
   }
 
   /**
@@ -74,7 +77,7 @@ declare namespace IPlugin {
 
   export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
   export type ImportKind = "auto" | "v2" | "lx";
-  export interface ImportOptions { kind?: ImportKind }
+  export interface ImportOptions { kind?: ImportKind; expectedId?: string }
   export type FailureCode = "quality_unavailable" | "track_unavailable"
     | "authentication_required" | "permission_denied" | "rate_limited"
     | "temporary_unavailable" | "signature_expired";
@@ -118,7 +121,7 @@ declare namespace IPlugin {
     supportedQualities?: IMusic.IQualityKey[];
     supportedVideoQualities?: string[];
     userVariables?: IUserVariable[];
-    hints?: Record<string, string[]>;
+    hints?: Record<string, string | string[]>;
     [key: string]: unknown;
   }
   export interface IPluginDelegate extends Manifest {
@@ -139,8 +142,22 @@ declare namespace IPlugin {
     name: string;
     reason: "legacy_format" | "invalid_v2" | "duplicate_id";
     message?: string;
+    platform?: string;
+    version?: string;
+    author?: string;
+    sourceHash?: string;
+    migrationTargetId?: string;
+    migrationTargetName?: string;
+    migrationPending?: boolean;
+    kind?: "provider" | "resolver";
+  }
+  export interface RetiredMigration {
+    id: string;
+    targetId: string;
+    aliases: Record<string, string>;
   }
   export interface RegistryState {
+    installedMigrations?: { id: string; targetId: string }[];
     retiredPlugins: RetiredPlugin[];
     resolverBindings: ResolverBinding[];
   }

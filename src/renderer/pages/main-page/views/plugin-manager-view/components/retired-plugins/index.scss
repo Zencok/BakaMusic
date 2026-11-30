@@ -1,0 +1,196 @@
+.retired-plugin-section {
+  & .plugin-manager-section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  & .retired-plugin-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  & .retired-plugin-card {
+    min-width: 0;
+    padding: 0.65rem 0.4rem;
+    border: 0;
+    border-bottom: 1px solid var(--appSurfaceBorder);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  & .retired-plugin-head {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  & .retired-plugin-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 1.8rem;
+    height: 1.8rem;
+    border-radius: var(--controlRadius, 8px);
+    color: var(--appTextSecondary);
+    background: transparent;
+  }
+
+  & .retired-plugin-identity {
+    min-width: 0;
+    flex: 1;
+
+    & h3 {
+      margin: 0;
+      overflow-wrap: anywhere;
+      color: var(--appTextPrimary);
+      font-size: 0.9rem;
+      font-weight: 650;
+      line-height: 1.4;
+    }
+  }
+
+  & .retired-plugin-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.65rem;
+    margin-top: 0.25rem;
+    color: var(--appTextSecondary);
+    font-size: 0.76rem;
+  }
+
+  & .retired-plugin-status {
+    flex-shrink: 0;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--controlRadius, 6px);
+    color: var(--appTextSecondary);
+    background: var(--appInteractiveSurface);
+    font-size: 0.75rem;
+  }
+
+  & .retired-plugin-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-top: 0.4rem;
+    padding-left: 2.55rem;
+  }
+
+  & .retired-plugin-notice > p {
+    flex: 1 1 18rem;
+    margin: 0;
+    color: var(--appTextSecondary);
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+
+  & .retired-plugin-actions,
+  & .retired-plugin-target-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  & button,
+  & select {
+    min-height: 2.25rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--appInteractiveBorder);
+    border-radius: var(--controlRadius, 8px);
+    color: var(--appTextPrimary);
+    background: var(--appInteractiveSurface);
+    font-family: inherit;
+    font-size: 0.8rem;
+    line-height: 1.4;
+
+    &:focus-visible {
+      outline: 2px solid var(--primaryColor);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+  }
+
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+
+  & .retired-plugin-migrate-button {
+    border-color: color-mix(in srgb, var(--primaryColor) 45%, var(--appSurfaceBorder));
+    color: var(--primaryColor);
+
+    &:hover:enabled {
+      background: color-mix(in srgb, var(--primaryColor) 12%, transparent);
+    }
+  }
+
+  & .retired-plugin-remove-button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--appTextSecondary);
+
+    &:hover:enabled {
+      background: var(--appInteractiveSurface);
+    }
+  }
+
+  & .retired-plugin-target {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
+    margin-top: 0.9rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--appSurfaceBorder);
+
+    & label {
+      color: var(--appTextPrimary);
+      font-size: 0.82rem;
+    }
+
+    & p {
+      margin: 0;
+      color: var(--appTextSecondary);
+      font-size: 0.8rem;
+      line-height: 1.6;
+    }
+
+    & select {
+      min-width: 0;
+      max-width: 100%;
+      flex: 1 1 12rem;
+      background: var(--backgroundColor);
+    }
+  }
+
+  & .retired-plugin-error {
+    margin: 0.75rem 0 0;
+    color: var(--dangerColor, var(--appTextPrimary));
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+}
+
+@container (max-width: 520px) {
+  .retired-plugin-section .retired-plugin-head {
+    flex-wrap: wrap;
+  }
+
+  .retired-plugin-section .retired-plugin-status {
+    margin-left: 2.55rem;
+  }
+}
+
+.retired-plugin-target-select { position: relative; min-width: 0; flex: 1 1 12rem; }
+.retired-plugin-section .retired-plugin-target-button { width: 100%; justify-content: space-between; background: var(--backgroundColor); }

@@ -9,11 +9,14 @@ import { dialogUtil, fsUtil } from "@shared/utils/renderer";
 import SvgAsset, { type SvgAssetIconNames } from "@renderer/components/SvgAsset";
 import { getErrorMessage } from "@/common/error-util";
 import BackupBridge from "@shared/backup/renderer";
+import PluginManager from "@shared/plugin-manager/renderer";
+import { useRef, useState } from "react";
 
 interface IBackupActionButtonProps {
     iconName: SvgAssetIconNames;
     label: string;
     onClick: () => void | Promise<void>;
+    disabled?: boolean;
 }
 
 function BackupActionButton(props: IBackupActionButtonProps) {
@@ -21,6 +24,7 @@ function BackupActionButton(props: IBackupActionButtonProps) {
         iconName,
         label,
         onClick,
+        disabled,
     } = props;
 
     return (
@@ -28,6 +32,7 @@ function BackupActionButton(props: IBackupActionButtonProps) {
             className="backup-action-button"
             type="button"
             onClick={onClick}
+            disabled={disabled}
         >
             <SvgAsset iconName={iconName}></SvgAsset>
             <span>{label}</span>
@@ -42,11 +47,44 @@ async function resumeSheetBackup(data: unknown) {
     const { default: BackupResume } = await import("@/renderer/core/backup-resume");
     const overwrite =
         AppConfig.getConfig("backup.resumeBehavior") === "overwrite";
-    await BackupResume.resume(data, overwrite);
+    const restored = await BackupResume.resume(data, overwrite);
+    let failedPlugins = 0;
+    for (const srcUrl of new Set(restored.plugins.map((plugin) => plugin.srcUrl))) {
+        try {
+            await PluginManager.installPluginFromRemote(srcUrl);
+        } catch {
+            failedPlugins++;
+        }
+    }
+    return failedPlugins;
 }
 
 export default function Backup() {
     const { t } = useTranslation();
+    const [busy, setBusy] = useState(false);
+    const operationRunning = useRef(false);
+
+    async function runOperation(operation: () => Promise<void>) {
+        if (operationRunning.current) return;
+        operationRunning.current = true;
+        setBusy(true);
+        try {
+            await operation();
+        } catch (error) {
+            toast.error(getErrorMessage(error));
+        } finally {
+            operationRunning.current = false;
+            setBusy(false);
+        }
+    }
+
+    function reportRestore(failedPlugins: number) {
+        if (failedPlugins) {
+            toast.warn(t("settings.backup.resume_plugins_failed", { count: failedPlugins }));
+        } else {
+            toast.success(t("settings.backup.resume_success"));
+        }
+    }
 
     async function exportSheetBackup() {
         const { default: MusicSheet } = await import("@/renderer/core/music-sheet");
@@ -54,7 +92,11 @@ export default function Backup() {
             "@/renderer/core/backup-resume",
         );
         const sheetDetails = await MusicSheet.frontend.exportAllSheetDetails();
-        return createBackupPayload(sheetDetails);
+        const plugins = PluginManager.getPlugins().flatMap((plugin) => {
+            const srcUrl = plugin.srcUrl?.trim();
+            return srcUrl?.startsWith("https://") ? [{ srcUrl, version: plugin.version }] : [];
+        });
+        return createBackupPayload(sheetDetails, Date.now(), plugins);
     }
 
     async function onFileBackupClick() {
@@ -110,9 +152,7 @@ export default function Backup() {
                     "utf-8",
                 )) as string;
 
-                await resumeSheetBackup(rawSheets);
-
-                toast.success(t("settings.backup.resume_success"));
+                reportRestore(await resumeSheetBackup(rawSheets));
             } catch (e) {
                 toast.error(
                     t("settings.backup.resume_fail", {
@@ -164,8 +204,7 @@ export default function Backup() {
                         t("settings.backup.webdav_backup_file_not_exist"),
                     );
                 }
-                await resumeSheetBackup(resumeData);
-                toast.success(t("settings.backup.resume_success"));
+                reportRestore(await resumeSheetBackup(resumeData));
             } else {
                 toast.error(t("settings.backup.webdav_data_not_complete"));
             }
@@ -204,12 +243,14 @@ export default function Backup() {
                         <BackupActionButton
                             iconName="array-download-tray"
                             label={t("settings.backup.backup_music_sheet")}
-                            onClick={onFileBackupClick}
+                            disabled={busy}
+                            onClick={() => runOperation(onFileBackupClick)}
                         ></BackupActionButton>
                         <BackupActionButton
                             iconName="arrow-path"
                             label={t("settings.backup.resume_music_sheet")}
-                            onClick={onFileResumeClick}
+                            disabled={busy}
+                            onClick={() => runOperation(onFileResumeClick)}
                         ></BackupActionButton>
                     </div>
                 </div>
@@ -246,12 +287,14 @@ export default function Backup() {
                             <BackupActionButton
                                 iconName="array-download-tray"
                                 label={t("settings.backup.backup_music_sheet")}
-                                onClick={onWebdavBackupClick}
+                                disabled={busy}
+                                onClick={() => runOperation(onWebdavBackupClick)}
                             ></BackupActionButton>
                             <BackupActionButton
                                 iconName="arrow-path"
                                 label={t("settings.backup.resume_music_sheet")}
-                                onClick={onWebdavResumeClick}
+                                disabled={busy}
+                                onClick={() => runOperation(onWebdavResumeClick)}
                             ></BackupActionButton>
                         </div>
                     </div>

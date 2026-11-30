@@ -218,14 +218,14 @@ function testPluginIsolationAndIntegrity() {
     assert.match(clientSource, /spawn\(this\.hostPath/);
     assert.match(clientSource, /shell: false/);
     assert.match(clientSource, /windowsHide: true/);
-    assert.match(clientSource, /MAX_RPC_BYTES = 16 \* 1024 \* 1024/);
+    assert.match(clientSource, /MAX_RPC_BYTES = 256 \* 1024 \* 1024/);
     assert.match(clientSource, /MAX_PENDING_REQUESTS = 128/);
     assert.match(clientSource, /method: "cancel"/);
     assert.match(clientSource, /child\.kill\(\)/);
     assert.match(clientSource, /protocolVersion !== 2/);
     assert.match(clientSource, /nativeEnvironment/);
     assert.doesNotMatch(clientSource, /env:\s*\{\s*\.\.\.process\.env/);
-    assert.match(nativeSource, /const MAX_FRAME: usize = 16 \* 1024 \* 1024/);
+    assert.match(nativeSource, /const MAX_FRAME: usize = 256 \* 1024 \* 1024/);
     assert.match(nativeSource, /const MAX_PENDING: usize = 128/);
     assert.match(nativeSource, /baka_logging::redact/);
     assert.match(managerSource, /bakamusic-plugins-v2/);
@@ -312,7 +312,7 @@ function testPackagedBoundarySmokeContract() {
     assert.match(smokeSource, /pluginResult: \{ items: \[\], nextCursor: null \}/);
     assert.match(smokeSource, /native V2 network\/storage roundtrip/);
     assert.match(smokeSource, /V2 explicit resolver and coded failure boundary/);
-    assert.match(smokeSource, /retiredCount: 1/);
+    assert.match(smokeSource, /retiredCount: 0/); // The UI smoke migrates and removes the retired fixture first.
     assert.doesNotMatch(smokeSource, /lxPluginState|musicfree\/storage|callPluginMethod/);
     assert.match(smokeSource, /nodeRuntimeBridge: "function"/);
     assert.match(smokeSource, /nativeProbeBridge: "undefined"/);

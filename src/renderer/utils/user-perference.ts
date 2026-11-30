@@ -115,6 +115,51 @@ class UserPreferenceDB extends Dexie {
 
 const upDB = new UserPreferenceDB();
 
+/** Migration paths must observe storage failures instead of treating them as empty data. */
+export async function getUserPreferenceIDBChecked<K extends keyof IUserPreference.IDBType>(key: K): Promise<IUserPreference.IDBType[K] | null> {
+    return (await upDB.perference.get(key))?.value ?? null;
+}
+
+export async function transformUserPreferencesChecked(
+    keys: ReadonlyArray<keyof IUserPreference.IDBType>,
+    transform: (key: keyof IUserPreference.IDBType, value: any) => any,
+    beforeWrite: (rows: Array<{ key: string; value: any }>) => Promise<unknown>,
+) {
+    const changes = await upDB.transaction("rw", upDB.perference, async () => {
+        const rows = (await upDB.perference.bulkGet([...keys]))
+            .filter((row): row is { key: keyof IUserPreference.IDBType; value: any } => !!row);
+        const mapped = rows.map((row) => ({ key: row.key, value: transform(row.key, row.value) }));
+        await Dexie.waitFor(beforeWrite(rows));
+        await upDB.perference.bulkPut(mapped);
+        return mapped;
+    });
+    for (const row of changes) {
+        dbKeyUpdateCbs.get(row.key)?.forEach((callback) => callback(row.value));
+    }
+}
+
+export async function removeLegacyStatisticsPreferencesChecked() {
+    await upDB.perference.bulkDelete(["listeningStatistics", "recentlyPlayList", "playCountMap"]);
+}
+
+export function setUserPreferenceChecked<K extends keyof IUserPreference.IType>(key: K, value: IUserPreference.IType[K]) {
+    const serialized = value !== null && typeof value === "object" ? JSON.stringify(value) : String(value);
+    localStorage.setItem(key, serialized);
+    ee.emit(EvtNames.USER_PREFERENCE_UPDATE, key, value);
+}
+
+export function getUserPreferenceChecked<K extends keyof IUserPreference.IType>(key: K): IUserPreference.IType[K] | null {
+    const raw = localStorage.getItem(key);
+    if (raw === null) {
+        return null;
+    }
+    // Strings are intentionally stored without JSON quotes by the established accessor.
+    if (key === "playByIdPluginHash" || key === "importMusicSheetPluginHash") {
+        return raw as IUserPreference.IType[K];
+    }
+    return JSON.parse(raw) as IUserPreference.IType[K];
+}
+
 const dbKeyUpdateCbs = new Map<
     keyof IUserPreference.IDBType,
     Set<(...args: any) => void>

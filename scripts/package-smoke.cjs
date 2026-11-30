@@ -6,6 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
+const verifyPluginMigrationUI = require("./plugin-migration-package-smoke.cjs");
+const prepareRecognitionSmoke = require("./song-recognition-package-smoke.cjs");
 
 const appPath = path.resolve(__dirname, "../out/BakaMusic-win32-x64/BakaMusic.exe");
 const ac4FixturePath = path.resolve(
@@ -233,6 +235,10 @@ class CdpSession {
                 message.method === "Log.entryAdded"
                 && ["error", "warning"].includes(message.params.entry?.level)
             ) {
+                // Existing capture uses ScriptProcessorNode; Chromium reports
+                // this known deprecation once when real loopback is exercised.
+                if (message.params.entry.level === "warning"
+                    && message.params.entry.text === "The ScriptProcessorNode is deprecated. Use AudioWorkletNode instead. (https://bit.ly/audio-worklet)") return;
                 this.errors.push(message.params.entry.text);
             }
         });
@@ -347,7 +353,9 @@ async function run() {
     const port = await getFreePort();
     let webdavDirectoryExists = false;
     let webdavBackupData = null;
+    let recognitionSmoke;
     const resourceServer = http.createServer((request, response) => {
+        if (recognitionSmoke?.handle(request, response)) return;
         if (request.url === "/native-audio.wav") {
             if (request.headers["x-bakamusic-smoke"] !== "libmpv") {
                 response.writeHead(403);
@@ -501,6 +509,7 @@ async function run() {
             packageId: id, sha256: createHash("sha256").update(code, "utf8").digest("hex"),
             installedAt: new Date().toISOString(),
         }), "utf8");
+        return filename;
     };
     await writePlugin(providerId, `// @baka-provider 2
 module.exports={manifest:{apiVersion:2,id:"${providerId}",kind:"provider",name:"Package provider",author:"BakaMusic",version:"1.0.0",sourceId:"qq.v1",capabilities:["search","entities.get","media.prepare","media.resolve","media.video"],supportedVideoQualities:["720p"]},handlers:{
@@ -518,15 +527,15 @@ if(!r.context.prepared||r.providerId!=="${providerId}")throw new Error("missing 
 if(r.quality==="320k"){const e=new Error("quality missing");e.code="quality_unavailable";throw e;}
 return {url:${JSON.stringify(`${resourceOrigin}/native-audio.wav`)},quality:r.quality};
 }}}};`);
-    // Retired scripts remain on disk and must never be evaluated by the V2 registry.
-    for (const directory of ["bakamusic-plugins"]) {
-        const retiredPath = path.join(userDataPath, directory);
-        await fs.promises.mkdir(retiredPath, { recursive: true });
-        await fs.promises.writeFile(path.join(retiredPath, "retired.js"), 'throw new Error("legacy code executed")', "utf8");
-    }
+    // Recover the readable name from a hashed old file without executing it.
+    const retiredSource = 'module.exports={platform:"Legacy QQ",name:"Package legacy QQ",version:"0.9.0",author:"BakaMusic"};throw new Error("legacy code executed");';
+    const retiredPath = path.join(userDataPath, "bakamusic-plugins");
+    const retiredFilePath = path.join(retiredPath, `${createHash("sha256").update(retiredSource).digest("hex")}.js`);
+    await fs.promises.mkdir(retiredPath, { recursive: true });
+    await fs.promises.writeFile(retiredFilePath, retiredSource, "utf8");
     const legacyLxSource = `/** @name Package original LX\n * @version 1.0.0\n */
 lx.on(lx.EVENT_NAMES.request,({source,info})=>{if(source!=="tx"||info.musicInfo.songmid!==7)throw Error("LX context changed");return ${JSON.stringify(`${resourceOrigin}/native-audio.wav`)};});
-lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac","128k"]}}});`;
+lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qualitys:["flac","128k"]}}});`;
     const legacyLxHash = createHash("sha256").update(legacyLxSource).digest("hex");
     const legacyLxPath = path.join(userDataPath, "bakamusic-lx-plugins", `${legacyLxHash}.js`);
     await fs.promises.mkdir(path.dirname(legacyLxPath), {recursive:true});
@@ -534,7 +543,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
     await fs.promises.writeFile(`${legacyLxPath}.integrity.json`, JSON.stringify({sha256:legacyLxHash}));
     await fs.promises.writeFile(path.join(path.dirname(legacyLxPath), "state.json"), JSON.stringify({activeHash:legacyLxHash}));
     const importedLxPath = path.join(userDataPath, "packed-lx.js");
-    const packedBody = `const api=Function('return lx')();api.on('request',()=>${JSON.stringify(`${resourceOrigin}/native-audio.wav`)});api.send('inited',{sources:{tx:{actions:['musicUrl'],qualitys:['flac']}}});`;
+    const packedBody = `const api=Function('return lx')();api.on('request',()=>${JSON.stringify(`${resourceOrigin}/native-audio.wav`)});api.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['flac']}}});`;
     const importedLxSource = `eval(String.fromCharCode(${[...packedBody].map(value => value.charCodeAt(0)).join(",")}));`;
     await fs.promises.writeFile(importedLxPath, importedLxSource);
     const localMediaPath = path.join(userDataPath, "local-media-smoke.wav");
@@ -582,6 +591,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
             ),
         ),
     ]);
+    recognitionSmoke = await prepareRecognitionSmoke(writePlugin, resourceOrigin);
     const output = [];
     const child = spawn(appPath, [
         `--remote-debugging-port=${port}`,
@@ -672,6 +682,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
             '!!document.querySelector(".music-detail--container[data-playback-detail=classic-amll]:not([inert]) .classic-amll-output-button")',
             "DLNA AMLL detail ready",
         ));
+        await mainSession.send("Page.bringToFront");
         await mainSession.evaluate(
             '(() => { const trigger = document.querySelector(".classic-amll-output-button"); trigger.focus(); trigger.click(); })()',
             "open DLNA dialog",
@@ -759,6 +770,11 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
                 { query: "smoke", cursor: null, limit: 20, kind: "music" },
             )).value;
         })()`, "native V2 network/storage roundtrip");
+        const pluginMigrationUI = await verifyPluginMigrationUI(mainSession, {
+            providerId, screenshotDirectory: process.env.BAKAMUSIC_SMOKE_SCREENSHOT_DIR,
+        });
+        assert.equal(fs.existsSync(retiredFilePath), false, "Retired file is removed only after successful UI migration");
+        const songRecognitionState = await recognitionSmoke.run(mainSession);
         const v2PluginState = await mainSession.evaluate(`(async () => {
             const bridge = window["@shared/plugin-manager"];
             let registry;
@@ -1003,7 +1019,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
             },
             pluginResult: { items: [], nextCursor: null },
             v2PluginState: {
-                retiredCount: 1,
+                retiredCount: 0,
                 source: { url: `${resourceOrigin}/native-audio.wav`, quality: "flac" },
                 failureCode: "quality_unavailable",
                 providerSource: { url: `${resourceOrigin}/native-audio.wav`, quality: "flac" },
@@ -1174,10 +1190,12 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{actions:["musicUrl"],qualitys:["flac
         );
         console.log(JSON.stringify({
             smokeAudioOutput,
+            songRecognitionState,
             windowStates,
             boundaryState,
             dlnaState,
             dlnaDialog,
+            pluginMigrationUI,
             dlnaClosed,
             mvPlaybackState,
             serviceStates,

@@ -62,7 +62,11 @@ const backup = load("src/renderer/core/backup-resume/format.ts", {
     "../music-sheet/import-sync": helpers,
 });
 const backupSheet = { importOwnership: [ownership("one", true)], id: "sheet", platform: "local", title: "Backup", importSources: [source], musicList: [track("one")] };
-assert.deepEqual(backup.parseBackupPayload(backup.createBackupPayload([backupSheet])), [backupSheet]);
+assert.deepEqual(backup.parseBackupPayload(backup.createBackupPayload([backupSheet])), [{
+    ...backupSheet, ownerId: backupSheet.platform,
+    musicList: backupSheet.musicList.map((item) => ({ ...item, providerId: item.platform, kind: "music" })),
+    importOwnership: backupSheet.importOwnership.map((item) => ({ ...item, providerId: item.platform, kind: "music" })),
+}]);
 assert.throws(() => backup.createBackupPayload([{ ...backupSheet, importSources: [{ ...source, input: "" }] }]));
 const oldBackup = JSON.parse(backup.createBackupPayload([backupSheet]));
 oldBackup.version = 3;
@@ -146,7 +150,8 @@ async function pluginVersionTests() {
     const requests = [];
     const previousWindow = global.window;
     global.window = { "@shared/plugin-manager": {
-        onPluginUpdated() {}, onRegistryUpdated() {}, onPlaybackLogAppended() {},
+        onPluginUpdated(callback) { callback([{ id: platform, platform, hash: platform, kind: "provider", capabilities: ["links.resolve", "collections.members"] }]); },
+        onRegistryUpdated(callback) { callback({ retiredPlugins: [], resolverBindings: [] }); }, onPlaybackLogAppended() {},
         invoke: async (delegate, capability, request) => {
             assert.deepEqual(delegate, { id: platform }); requests.push({ capability, request });
             return { ok: true, value: capability === "links.resolve" ? collection : pages.shift() };
@@ -365,7 +370,7 @@ async function main() {
     let commits = 0;
     let detailReads = 0;
     let reply = [track("new"), track("new")];
-    let plugins = [{ id: "old-hash", hash: "updated-hash", platform: "fixture" }];
+    let plugins = [{ id: "old-hash", hash: "updated-hash", platform: "fixture", kind: "provider", capabilities: ["links.resolve", "collections.members"] }];
     let block;
     const service = load("src/renderer/core/music-sheet/service.ts", {
         "@/common/store": Store,
@@ -387,7 +392,12 @@ async function main() {
         "@/common/constant": constants,
         "@shared/plugin-manager/renderer": {
             onPluginsChanged: () => () => {},
-            getSortedSupportedPlugin: () => plugins,
+            getSortedSupportedPlugins: (capabilities, match, kind) => {
+                assert.deepEqual(capabilities, ["links.resolve", "collections.members"]);
+                assert.equal(match, "all");
+                assert.equal(kind, "provider");
+                return plugins.filter((plugin) => plugin.kind === kind && capabilities.every((capability) => plugin.capabilities.includes(capability)));
+            },
             importCollection: async (_plugin, input) => {
                 assert.equal(input, "123");
                 calls++; if (block) await block; return reply;
@@ -406,7 +416,10 @@ async function main() {
     assert.equal(commits, 1, "failed fetch must not commit");
     plugins = [];
     await assert.rejects(service.syncImportedSheet(sheets[0]), /sync_sheet_missing_plugin/);
-    plugins = [{ id: "old-hash", hash: "updated-hash", platform: "fixture" }];
+    plugins = [{ id: "old-hash", hash: "updated-hash", platform: "fixture", kind: "provider", capabilities: ["links.resolve"] }];
+    await assert.rejects(service.syncImportedSheet(sheets[0]), /sync_sheet_missing_plugin/);
+    assert.equal(commits, 1, "providers without paginated collection members cannot refresh imported playlists");
+    plugins = [{ id: "old-hash", hash: "updated-hash", platform: "fixture", kind: "provider", capabilities: ["links.resolve", "collections.members"] }];
     reply = [];
     let release;
     block = new Promise((resolve) => { release = resolve; });

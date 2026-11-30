@@ -1,343 +1,94 @@
 @use "../discovery-pages";
 
 .plugin-manager-view-container {
-  --discovery-cool: color-mix(in srgb, var(--primaryColor) 78%, #35d5d1);
-  --discovery-warm: color-mix(in srgb, var(--warningColor) 74%, #ff5d3f);
-  --discovery-line: color-mix(in srgb, var(--textColor) 15%, transparent);
-
+  --discovery-warm: color-mix(in srgb, var(--warningColor) 72%, #ff5b35);
   min-height: 100%;
   padding-top: 1.45rem;
   container-type: inline-size;
-
-  & .plugin-manager-content {
-    width: 100%;
-    max-width: 1180px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2rem;
+  .plugin-manager-content { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+  .plugin-manager-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 1.5rem; }
+  .plugin-manager-heading { min-width: 0; }
+  .plugin-manager-import-actions, .plugin-manager-header-actions, .plugin-manager-import-toolbar, .plugin-manager-batch-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
   }
-
-  & .plugin-manager-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 1.5rem;
-
-    & a {
-      color: var(--discovery-cool);
-      font-weight: 650;
-      text-decoration-color: color-mix(in srgb, var(--discovery-cool) 45%, transparent);
-      text-underline-offset: 0.2em;
-    }
+  button, select { font: inherit; font-size: 0.8rem; }
+  button:disabled, select:disabled { opacity: 0.5; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--primaryColor); outline-offset: 2px; }
+  .plugin-manager-header-actions button, .plugin-manager-import-toolbar button, .plugin-manager-batch-toolbar button, select {
+    min-height: 2rem; padding: 0.35rem 0.65rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;
+    border: 1px solid var(--appSurfaceBorder); border-radius: var(--controlRadius, 5px);
+    color: var(--appTextPrimary); background: var(--appSurface); cursor: pointer;
+    &:hover:not(:disabled) { background: var(--appInteractiveSurface); }
   }
-
-  & .plugin-manager-header-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-shrink: 0;
+  .plugin-manager-import-toolbar .plugin-manager-install-button {
+    color: var(--theme-text-on-primary); background: var(--primaryColor); border-color: var(--primaryColor);
+    &:hover:not(:disabled) { background: color-mix(in srgb, var(--primaryColor) 88%, black); }
   }
-
-  & .plugin-manager-install-controls {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.6rem;
-    max-width: 25rem;
+  .plugin-manager-import-toolbar { justify-content: space-between; padding: 0.6rem 0; gap: 0.75rem; }
+  .plugin-manager-import-actions { margin-left: auto; justify-content: flex-end; }
+  .plugin-manager-header-actions button { background: transparent; }
+  .plugin-manager-format-filter { min-width: 0; position: relative; display: flex; align-items: center; gap: 0.5rem; }
+  .plugin-manager-import-toolbar .plugin-manager-format-select { min-width: 7rem; justify-content: space-between; }
+  .plugin-manager-format-options {
+    position: absolute; z-index: 5; top: calc(100% + 0.35rem); right: 0; min-width: 9rem;
+    max-height: 15rem; margin: 0; padding: 0.3rem; overflow-y: auto; list-style: none;
+    border: 1px solid var(--appInteractiveBorder); border-radius: var(--controlRadius, 6px);
+    color: var(--appTextPrimary); background: var(--backgroundColor);
+    box-shadow: 0 12px 28px color-mix(in srgb, #000 28%, transparent);
+    color-scheme: var(--theme-scheme, light);
+    &:focus-visible { outline: none; }
   }
-
-  & .plugin-manager-import-format {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    color: var(--appTextSecondary);
-    font-size: 0.78rem;
-
-    & select {
-      min-height: 2rem;
-      padding: 0.25rem 0.5rem;
-      border: 1px solid var(--discovery-line);
-      border-radius: var(--controlRadius, 5px);
-      color: var(--appTextPrimary);
-      background: var(--backgroundColor);
-      font: inherit;
-
-      &:focus-visible {
-        outline: 2px solid var(--primaryColor);
-        outline-offset: 2px;
-      }
-    }
+  .plugin-manager-format-option {
+    min-height: 1.85rem; padding: 0.35rem 0.5rem; box-sizing: border-box;
+    border-radius: max(2px, calc(var(--controlRadius, 6px) - 2px));
+    color: var(--appTextSecondary); font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+    &[data-headlessui-state~="active"], &[data-focus], &:hover { color: var(--appTextPrimary); background: var(--appInteractiveSurface); }
+    &[data-headlessui-state~="selected"], &[data-selected] { color: var(--appTextPrimary); background: color-mix(in srgb, var(--primaryColor) 12%, var(--backgroundColor)); }
   }
-
-  & .plugin-manager-import-hint {
-    margin: 0;
-    color: var(--appTextTertiary);
-    font-size: 0.74rem;
-    line-height: 1.45;
+  .plugin-manager-import-label { font-size: 0.78rem; color: var(--appTextSecondary); }
+  select { background: var(--appSurface); max-width: 100%; }
+  .plugin-manager-list-toolbar { min-width: 0; display: flex; align-items: center; gap: 0.75rem; border-bottom: 1px solid var(--appSurfaceBorder); }
+  .plugin-manager-tabs { min-width: 0; display: flex; flex-wrap: wrap; gap: 1rem; }
+  .plugin-manager-batch-toggle {
+    margin-left: auto; flex-shrink: 0; min-height: 2rem; padding: 0.35rem 0.45rem;
+    display: inline-flex; align-items: center; gap: 0.35rem; border: 0;
+    border-radius: var(--controlRadius, 5px); color: var(--appTextSecondary); background: transparent; cursor: pointer;
+    &:hover:not(:disabled) { color: var(--appTextPrimary); background: var(--appInteractiveSurface); }
   }
-
-  & .plugin-manager-install-button,
-  & .plugin-manager-log-button,
-  & .plugin-manager-more-button,
-  & .plugin-manager-row-menu-button {
-    min-height: 2.5rem;
-    border: 1px solid var(--discovery-line);
-    border-radius: var(--controlRadius, 5px);
-    font: inherit;
-    cursor: pointer;
-    transition:
-      color 150ms ease,
-      border-color 150ms ease,
-      background-color 150ms ease;
-
-    &:focus-visible {
-      outline: 2px solid var(--primaryColor);
-      outline-offset: 2px;
-    }
+  .plugin-manager-tabs button {
+    min-height: 2.5rem; padding: 0.35rem 0.1rem; display: inline-flex; align-items: center; gap: 0.4rem;
+    border: 0; border-bottom: 2px solid transparent; color: var(--appTextSecondary); background: transparent; cursor: pointer;
+    &[aria-selected="true"] { color: var(--appTextPrimary); border-bottom-color: var(--primaryColor); }
   }
-
-  & .plugin-manager-install-button {
-    padding: 0 0.86rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    border-color: var(--discovery-cool);
-    color: var(--theme-text-on-primary);
-    background: var(--discovery-cool);
-    font-size: 0.78rem;
-    font-weight: 700;
-
-    &:hover {
-      border-color: color-mix(in srgb, var(--discovery-cool) 82%, var(--appTextPrimary));
-      background: color-mix(in srgb, var(--discovery-cool) 82%, var(--appTextPrimary));
-    }
+  .plugin-manager-tab-count, .plugin-manager-section-count { color: var(--appTextSecondary); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  .plugin-manager-panel { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+  .plugin-manager-panel:focus-visible { outline: 2px solid var(--primaryColor); outline-offset: 3px; }
+  .plugin-manager-section-description { margin: 0; color: var(--appTextSecondary); font-size: 0.8rem; line-height: 1.5; }
+  .plugin-manager-batch-toolbar { justify-content: space-between; padding: 0.35rem 0; font-size: 0.78rem; color: var(--appTextSecondary); }
+  .plugin-manager-batch-selection, .plugin-manager-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+  .plugin-manager-batch-actions { margin-left: auto; gap: 0.4rem; }
+  .plugin-manager-batch-toolbar .plugin-manager-batch-exit { border-color: transparent; background: transparent; color: var(--appTextSecondary); }
+  .plugin-manager-batch-toolbar .plugin-manager-batch-uninstall:not(:disabled) {
+    color: var(--dangerColor); border-color: color-mix(in srgb, var(--dangerColor) 45%, var(--appSurfaceBorder)); background: transparent;
+    &:hover { background: color-mix(in srgb, var(--dangerColor) 7%, transparent); }
   }
-
-  & .plugin-manager-log-button {
-    min-height: 2.5rem;
-    padding: 0 0.78rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.42rem;
-    color: var(--appTextSecondary);
-    border: 1px solid var(--discovery-line);
-    border-radius: var(--controlRadius, 5px);
-    background: transparent;
-    font: inherit;
-    font-size: 0.76rem;
-    font-weight: 700;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--appTextPrimary);
-      border-color: color-mix(in srgb, var(--discovery-cool) 48%, transparent);
-      background: color-mix(in srgb, var(--discovery-cool) 9%, transparent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--primaryColor);
-      outline-offset: 2px;
-    }
+  .plugin-manager-batch-toolbar .plugin-manager-batch-update:not(:disabled) {
+    color: var(--theme-text-on-primary); border-color: var(--primaryColor); background: var(--primaryColor);
+    &:hover { background: color-mix(in srgb, var(--primaryColor) 88%, black); }
   }
-
-  & .plugin-manager-more-button,
-  & .plugin-manager-row-menu-button {
-    width: 2.4rem;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--appTextSecondary);
-    background: transparent;
-
-    &:hover {
-      border-color: color-mix(in srgb, var(--appTextPrimary) 30%, transparent);
-      color: var(--appTextPrimary);
-      background: var(--appInteractiveSurface);
-    }
-  }
-
-  & .plugin-manager-row-menu-button {
-    width: 2rem;
-    min-height: 2rem;
-    border-color: transparent;
-  }
-
-  & .plugin-manager-overview {
-    width: 100%;
-    margin: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(7rem, 0.72fr)) minmax(12rem, 1.4fr);
-    border-top: 1px solid var(--discovery-line);
-    border-bottom: 1px solid var(--discovery-line);
-  }
-
-  & .plugin-manager-metric {
-    min-width: 0;
-    min-height: 4.4rem;
-    padding: 0.75rem 1rem;
-    display: flex;
-    flex-direction: column-reverse;
-    justify-content: center;
-    gap: 0.28rem;
-    border-left: 1px solid var(--discovery-line);
-    box-sizing: border-box;
-
-    &:first-child {
-      padding-left: 0;
-      border-left: 0;
-    }
-
-    & dt {
-      overflow: hidden;
-      color: var(--appTextTertiary);
-      font-size: 0.7rem;
-      font-weight: 680;
-      line-height: 1.2;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    & dd {
-      min-width: 0;
-      margin: 0;
-      overflow: hidden;
-      color: var(--appTextPrimary);
-      font-size: 1.18rem;
-      font-weight: 820;
-      line-height: 1.1;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
-
-  & .plugin-manager-metric-source dd {
-    color: var(--discovery-cool);
-    font-size: 0.94rem;
-  }
-
-  & .plugin-manager-section {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-  }
-
-  & .plugin-manager-section-header {
-    min-width: 0;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
-  & .plugin-manager-section-title-row {
-    display: flex;
-    align-items: baseline;
-    gap: 0.55rem;
-  }
-
-  & .plugin-manager-section-title {
-    margin: 0;
-    color: var(--appTextPrimary);
-    font-size: 1.15rem;
-    font-weight: 800;
-    line-height: 1.3;
-  }
-
-  & .plugin-manager-section-count {
-    color: var(--discovery-warm);
-    font-size: 0.72rem;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-  }
-
-  & .plugin-manager-section-description {
-    margin: 0.22rem 0 0;
-    color: var(--appTextTertiary);
-    font-size: 0.78rem;
-    line-height: 1.45;
-  }
-
-  & .plugin-manager-list-surface {
-    width: 100%;
-    overflow: hidden;
-    border-top: 1px solid var(--discovery-line);
-    border-bottom: 1px solid var(--discovery-line);
-  }
+  .plugin-manager-batch-toolbar label { display: inline-flex; align-items: center; gap: 0.3rem; }
+  input[type="checkbox"] { accent-color: var(--primaryColor); }
+  .plugin-manager-batch-result { color: var(--appTextSecondary); font-size: 0.8rem; overflow-wrap: anywhere; }
+  .plugin-manager-batch-result p { margin: 0; }
+  .plugin-manager-batch-result ul { margin: 0.4rem 0; padding-left: 1.2rem; }
+  .plugin-manager-secondary { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 0.85rem; }
+  .plugin-manager-row-menu-button { width: 2rem; height: 2rem; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--controlRadius, 5px); color: var(--appTextSecondary); background: transparent; cursor: pointer; }
+  .plugin-manager-empty { padding: 2.5rem 1rem; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; text-align: center; color: var(--appTextSecondary); }
+  .plugin-manager-empty h2 { margin: 0; font-size: 1rem; color: var(--appTextPrimary); }
+  .plugin-manager-empty p { max-width: 30rem; margin: 0; font-size: 0.85rem; line-height: 1.5; }
+  .plugin-manager-section-title { margin: 0; font-size: 0.9rem; font-weight: 600; }
 }
-
-@container (max-width: 760px) {
-  .plugin-manager-view-container {
-    & .plugin-manager-header {
-      align-items: stretch;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1.1rem;
-    }
-
-    & .plugin-manager-header-actions,
-    & .plugin-manager-install-button {
-      flex: 1;
-    }
-
-    & .plugin-manager-install-controls {
-      align-items: stretch;
-      max-width: none;
-    }
-
-    & .plugin-manager-header-actions {
-      flex-wrap: wrap;
-    }
-
-    & .plugin-manager-log-button {
-      flex: 1 1 9rem;
-    }
-
-    & .plugin-manager-install-button {
-      min-width: 0;
-    }
-
-    & .plugin-manager-overview {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    & .plugin-manager-metric,
-    & .plugin-manager-metric:first-child {
-      padding-left: 0.8rem;
-      border-left: 1px solid var(--discovery-line);
-
-      &:nth-child(odd) {
-        padding-left: 0;
-        border-left: 0;
-      }
-
-      &:nth-child(n + 3) {
-        border-top: 1px solid var(--discovery-line);
-      }
-    }
-  }
-}
-
-@media (max-width: 760px) {
-  .plugin-manager-view-container {
-    padding-top: 1rem;
-
-    & .plugin-manager-content {
-      gap: 1.6rem;
-    }
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .plugin-manager-view-container {
-    & .plugin-manager-install-button,
-    & .plugin-manager-log-button,
-    & .plugin-manager-more-button,
-    & .plugin-manager-row-menu-button {
-      transition: none;
-    }
-  }
+@container (max-width: 480px) {
+  .plugin-manager-view-container .plugin-manager-header { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .plugin-manager-view-container .plugin-manager-header-actions { justify-content: flex-end; }
 }

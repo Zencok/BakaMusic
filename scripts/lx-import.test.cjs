@@ -7,8 +7,9 @@ const { PluginManager, app, config, configuration, downloads, taskRoot } = requi
 const digest = (value) => crypto.createHash("sha256").update(value).digest("hex");
 function lx(name = "Original LX", version = "1.0.0", token = "env.token||'none'") {
     return `/** @name ${name}\n * @version ${version}\n * @author Original author\n */
+const { lx, env, Buffer, setTimeout } = globalThis;
 lx.on('request',({source,action,info})=>{if(source!=='tx'||action!=='musicUrl')throw Error('original source changed');return 'https://lx.example/'+info.musicInfo.songmid+'/'+info.type+'/'+(${token})});
-lx.send('inited',{sources:{tx:{actions:['musicUrl'],qualitys:['128k','flac']}}});`;
+lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k','flac']}}});`;
 }
 const publicProvider = (id = "cc.baka.qq", sourceId = "qq.v1") => `// @baka-provider 2
 module.exports={manifest:{apiVersion:2,id:${JSON.stringify(id)},kind:'provider',name:'Prepared music source',author:'BakaMusic',version:'1.0.0',sourceId:${JSON.stringify(sourceId)},capabilities:['media.prepare','media.resolve']},handlers:{media:{prepare:r=>({entity:r.entity,context:{protocol:'lx',source:'tx',musicInfo:{songmid:r.entity.id}}}),resolve:r=>({url:'https://direct.example/'+r.entity.id,quality:r.quality})}}};`;
@@ -28,6 +29,15 @@ async function main() {
         const disabledPath = path.join(legacy, `${disabledHash}.js`);
         fs.writeFileSync(disabledPath, disabledSource);
         fs.writeFileSync(`${disabledPath}.integrity.json`, JSON.stringify({ sha256: disabledHash }));
+        const failedSource = "/** @name Refused LX\n * @version 5\n * @author Fixture author\n */\nthrow Error('script refused initialization');";
+        const failedHash = digest(failedSource);
+        const failedPath = path.join(legacy, `${failedHash}.js`);
+        fs.writeFileSync(failedPath, failedSource);
+        fs.writeFileSync(`${failedPath}.integrity.json`, JSON.stringify({ sha256: failedHash }));
+        const damagedSource = "/** @name Damaged LX\n * @version 2\n */\nthrow Error('unverified source must not execute');";
+        const damagedPath = path.join(legacy, `${digest(damagedSource)}.js`);
+        fs.writeFileSync(damagedPath, damagedSource);
+        fs.writeFileSync(`${damagedPath}.integrity.json`, JSON.stringify({ sha256: "0".repeat(64) }));
         configuration["private.pluginMeta"] = { [oldHash]: { userVariables: { token: "retained" } },
             [disabledHash]: { disabled: true, userVariables: { token: "disabled-retained" } } };
         const retired = path.join(taskRoot, "bakamusic-plugins"); fs.mkdirSync(retired);
@@ -47,6 +57,13 @@ async function main() {
         assert.equal(configuration["private.pluginMeta"][disabledId].userVariables.token, "disabled-retained");
         assert.equal(manager.host.registrations.has(disabledId), false, "disabled LX source remains unexecuted");
         assert.equal(manager.registryState.retiredPlugins.some((entry) => entry.path === oldPath), false);
+        const failed = manager.registryState.retiredPlugins.find((entry) => entry.path === failedPath);
+        assert.equal(failed.name, "Refused LX"); assert.equal(failed.version, "5"); assert.equal(failed.author, "Fixture author");
+        assert.equal(failed.kind, "resolver"); assert.equal(failed.reason, "invalid_v2");
+        assert.equal(fs.readFileSync(failedPath, "utf8"), failedSource, "script refusal preserves the original for retry");
+        const damaged = manager.registryState.retiredPlugins.find((entry) => entry.path === damagedPath);
+        assert.equal(damaged.name, "Damaged LX"); assert.equal(damaged.kind, "resolver");
+        assert.match(damaged.message, /integrity verification failed/);
         assert.equal(manager.registryState.retiredPlugins.filter((entry) => entry.reason === "legacy_format").length, 1);
         await manager.installPluginFromLocalFile(await write("provider.js", publicProvider()));
         assert.equal(configuration["private.pluginResolverBindings"]["cc.baka.qq"], migrated.id, "old activeHash selection waits for exact public provider identity");
@@ -90,7 +107,7 @@ async function main() {
         assert.equal(fs.readFileSync(updated.path, "utf8"), stableCode, "an import prepared with stale settings cannot replace the installed source");
         assert.equal(configuration["private.pluginMeta"][migrated.id].userVariables.token, "changed-during-import");
         assert.equal((await resolve()).url, "https://lx.example/42/128k/changed-during-import");
-        const obfuscated = "globalThis['l'+'x']['on']('request',()=> 'https://hidden.example/song');globalThis['l'+'x']['send']('inited',{sources:{tx:{actions:['musicUrl'],qualitys:['128k']}}});";
+        const obfuscated = "globalThis['l'+'x']['on']('request',()=> 'https://hidden.example/song');globalThis['l'+'x']['send']('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});";
         const hiddenFile = await write("hidden.js", obfuscated);
         await assert.rejects(manager.installPluginFromLocalFile(hiddenFile), /select LX|detect plugin format/i);
         await manager.installPluginFromLocalFile(hiddenFile, { kind: "lx" });
@@ -98,7 +115,7 @@ async function main() {
         assert.ok(hidden); await manager.setResolverBinding("cc.baka.qq", hidden.id);
         assert.equal((await resolve()).url, "https://hidden.example/song");
         for (const kind of ["auto", "v2", "lx"]) {
-            const invalid = await write("marked-invalid.js", "// @baka-provider 2\nlx.send('inited',{sources:{tx:{actions:['musicUrl'],qualitys:['128k']}}});module.exports={};");
+            const invalid = await write("marked-invalid.js", "// @baka-provider 2\nlx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});module.exports={};");
             await assert.rejects(manager.installPluginFromLocalFile(invalid, { kind }), /V2|contract|manifest|lx is not defined/i);
         }
         await manager.uninstallPlugin(migrated.id);

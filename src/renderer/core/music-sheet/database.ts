@@ -5,6 +5,8 @@ export interface ISheetMusicRelation {
     sheetId: string | number;
     platform: string;
     musicId: string | number;
+    /** Canonical restored entities retain typed IDs in historical namespaces. */
+    providerId?: string;
     position: number;
     addedAt: number;
     batchIndex: number;

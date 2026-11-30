@@ -18,6 +18,7 @@ function load(relative) {
         if (mocks.has(name)) return mocks.get(name);
         if (name.endsWith(".scss")) return {};
         const local = name.startsWith("@/") ? path.join(project, "src", name.slice(2))
+            : name.startsWith("@shared/") ? path.join(project, "src/shared", name.slice(8))
             : name.startsWith("@renderer/") ? path.join(project, "src/renderer", name.slice(10))
                 : name.startsWith(".") ? path.resolve(path.dirname(file), name) : null;
         if (local) return load(fs.existsSync(local + ".ts") ? local + ".ts" : fs.existsSync(local + ".tsx") ? local + ".tsx" : local);
@@ -39,6 +40,24 @@ const identity = load("src/common/music-identity.ts");
 const bindings = load("src/renderer/core/track-player/plugin-media.ts");
 const track = (id, platform = "org.example.music") => ({ id, platform, title: String(id), artist: "Fixture" });
 function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
+
+function toplistEntityTests() {
+    const originalMocks = new Map(mocks);
+    try {
+        mocks.set("@shared/plugin-manager/renderer", { onPluginsChanged: () => () => undefined });
+        mocks.set("../store", { pluginsTopListStore: { setValue() {} } });
+        mocks.set("@renderer/utils/cursor-session", { CursorSession: class {} });
+        mocks.set("@/common/constant", { RequestStateCode: {} });
+        const { normalizeTopListItem } = load("src/renderer/pages/main-page/views/toplist-view/hooks/useGetTopList.ts");
+        const item = normalizeTopListItem({ id: 62, platform: "cc.baka.qq", title: "巅峰榜" });
+        assert.equal(item.type, "chart", "discovery chart entities must keep their chart kind for detail requests");
+        assert.equal(item.id, 62);
+    } finally {
+        mocks.clear();
+        for (const [key, entry] of originalMocks) mocks.set(key, entry);
+    }
+}
+
 async function cursorTests() {
     const first = deferred();
     const session = new CursorSession();
@@ -133,7 +152,12 @@ async function identityAndImportTests() {
     const manual = { platform: "org.example.music", id: 9, manual: true, sourceKeys: [] };
     assert.deepEqual(imports.planImportedSheetSync([track(9)], [manual], [source], [{ source, musicList: [] }]).musicList.map((item) => item.id), [9]);
     const sheet = { id: 0, platform: "org.example.music", title: "Typed collection", importSources: [source], importOwnership: initial.importOwnership, musicList: initial.musicList };
-    assert.deepEqual(backup.parseBackupPayload(backup.createBackupPayload([sheet])), [sheet]);
+    assert.deepEqual(backup.parseBackupPayload(backup.createBackupPayload([sheet])), [{
+        ...sheet,
+        ownerId: sheet.platform,
+        musicList: sheet.musicList.map((item) => ({ ...item, providerId: item.platform, kind: "music" })),
+        importOwnership: sheet.importOwnership.map((item) => ({ ...item, providerId: item.platform, kind: "music" })),
+    }]);
     const plugin = { id: source.pluginHash, hash: source.pluginHash, platform: source.platform };
     const response = deferred();
     let calls = 0;
@@ -215,16 +239,16 @@ async function pluginImportUiTests() {
     const v2 = { ...lx, id: "org.example.v2", name: "LX in a display name is not format evidence", conversion: undefined };
     assert.equal(formats.isLxPlugin(lx), true);
     assert.equal(formats.getPluginDisplayVersion(lx), "2026.11 original");
-    assert.deepEqual(formats.getPluginUpdateOptions(lx), { kind: "lx" });
+    assert.deepEqual(formats.getPluginUpdateOptions(lx), { kind: "lx", expectedId: lx.id });
     assert.equal(formats.isLxPlugin(v2), false);
-    assert.deepEqual(formats.getPluginUpdateOptions(v2), { kind: "auto" });
+    assert.deepEqual(formats.getPluginUpdateOptions(v2), { kind: "auto", expectedId: v2.id });
     assert.deepEqual(formats.getSubscriptionUpdateOptions([lx], lx.srcUrl), { kind: "lx" });
     assert.deepEqual(formats.getSubscriptionUpdateOptions([lx], "https://example.test/unknown.json"), { kind: "auto" });
     assert.deepEqual(formats.getSubscriptionUpdateOptions([lx, v2], lx.srcUrl), { kind: "auto" }, "mixed subscription URLs must retain automatic format selection");
     assert.equal(formats.getPluginDisplayVersion({ ...lx, conversion: { format: "lx-to-v2", originalVersion: "" } }), "0.0.0");
     for (const locale of ["en-US", "zh-CN", "zh-TW"]) {
         const strings = JSON.parse(fs.readFileSync(path.join(project, "res/lang", locale + ".json"), "utf8")).plugin_management_page;
-        for (const key of ["import_format", "import_format_auto", "import_format_v2", "import_format_lx", "import_auto_hint", "import_v2_hint", "import_lx_hint", "plugin_files"]) {
+        for (const key of ["import_format", "import_format_auto", "import_format_v2", "import_format_lx", "import_format_auto_short", "import_format_v2_short", "import_format_lx_short", "import_source", "import_source_local", "import_source_remote", "import_auto_hint", "import_v2_hint", "import_lx_hint", "plugin_files", "music_item_link_hint"]) {
             assert.equal(typeof strings[key], "string", `${locale} must translate ${key}`);
             assert.ok(strings[key].length);
         }
@@ -237,6 +261,7 @@ async function pluginImportUiTests() {
     let modal;
     let canceled = false;
     let activePlugins = [];
+    let installedMigrations = [];
     let subscriptions = [];
     const installs = [];
     const empty = () => null;
@@ -244,6 +269,13 @@ async function pluginImportUiTests() {
     const manager = {
         installPluginFromLocal: async (input, options) => { installs.push({ source: "file", input, options }); },
         installPluginFromRemote: async (input, options) => { installs.push({ source: "url", input, options }); },
+        pluginSupportsCapabilities(plugin, capabilities, match = "all", kind) {
+            return (!kind || plugin.kind === kind)
+                && (match === "any"
+                    ? capabilities.some((capability) => plugin.capabilities.includes(capability))
+                    : capabilities.every((capability) => plugin.capabilities.includes(capability)));
+        },
+        invoke: async (_plugin, capability) => ({ capability }),
     };
     const click = { stopPropagation() {}, currentTarget: { getBoundingClientRect: () => ({ right: 100, bottom: 200 }) } };
     function elements(node) {
@@ -263,7 +295,17 @@ async function pluginImportUiTests() {
                 return [hookValues[slot], (next) => { hookValues[slot] = typeof next === "function" ? next(hookValues[slot]) : next; }];
             },
             useRef: (initial) => ({ current: initial }), useEffect() {}, useLayoutEffect() {},
+            useCallback(callback, dependencies) {
+                const slot = hookIndex++;
+                const previous = hookValues[slot];
+                if (!previous || dependencies.some((value, index) => value !== previous.dependencies[index])) {
+                    hookValues[slot] = { callback, dependencies };
+                }
+                return hookValues[slot].callback;
+            },
         });
+        const Listbox = Object.assign(function ListboxMock() {}, { Label() {}, Button() {}, Options() {}, Option() {} });
+        mocks.set("@headlessui/react", { Listbox });
         mocks.set("react-i18next", { useTranslation: () => ({ t: (key) => key }), Trans: empty });
         mocks.set("react-toastify", { toast: { success() {}, warn() {}, error() {} } });
         mocks.set("@/renderer/components/Modal", { hideModal() {}, showModal: (_type, props) => { modal = props; } });
@@ -277,25 +319,40 @@ async function pluginImportUiTests() {
         mocks.set("@/hooks/useAppConfig", defaultModule(() => ({})));
         mocks.set("@shared/utils/renderer", { dialogUtil: { showOpenDialog: async () => ({ canceled, filePaths: ["C:/fixtures/unmarked-obfuscated.js"] }) } });
         mocks.set("@shared/plugin-manager/renderer", {
-            ...defaultModule(manager), useSortedPlugins: () => activePlugins, usePluginRegistryState: () => ({ resolverBindings: [], retiredPlugins: [] }),
+            ...defaultModule(manager), useSortedPlugins: () => activePlugins, usePluginRegistryState: () => ({ resolverBindings: [], retiredPlugins: [], installedMigrations }),
         });
         mocks.set("./components/plugin-table", defaultModule(empty));
         mocks.set("./components/resolver-bindings", defaultModule(empty));
+        mocks.set("./components/retired-plugins", defaultModule(empty));
         mocks.set("./components/plugin-log-console", defaultModule(empty));
         const Manager = load("src/renderer/pages/main-page/views/plugin-manager-view/index.tsx").default;
         const renderManager = () => { hookIndex = 0; return Manager(); };
         let tree = renderManager();
-        assert.equal(elements(tree).find((node) => node.type === "select").props.value, "auto");
+        const formatSelect = () => elements(tree).find((node) => node.type === Listbox);
+        const formatButton = () => elements(tree).find((node) => node.props.id === "plugin-manager-import-format");
+        const networkButton = () => elements(tree).find((node) => node.props.className === "plugin-manager-source-option");
+        const installButton = () => elements(tree).find((node) => node.props.className === "plugin-manager-install-button");
+        const logConsole = () => elements(tree).find((node) => typeof node.props.onClose === "function" && "open" in node.props);
+        const closeLogs = logConsole().props.onClose;
+        assert.equal(logConsole().props.open, false, "logs remain a separate closed-by-default modal");
+        assert.equal(formatButton().type, Listbox.Button, "format uses the themed keyboard-accessible Listbox");
+        const header = elements(tree).find((node) => node.type === "header");
+        assert.ok(header.props.className.includes("discovery-page-header"), "plugin header shares sibling discovery heading styles");
+        assert.ok(elements(header).some(node => node.props.className === "discovery-page-eyebrow"), "plugin header includes sibling-style English eyebrow");
+        assert.equal(elements(header).filter((node) => node.props.className === "plugin-manager-import-toolbar").length, 0, "import actions live below the title row");
+        assert.equal(formatSelect().props.value, "auto");
+        assert.deepEqual(elements(formatSelect()).filter((node) => node.props.className === "plugin-manager-format-option").map((node) => node.props.value), [...formats.pluginImportKinds]);
+        const importToolbar = elements(tree).find((node) => node.props.className === "plugin-manager-import-toolbar");
+        assert.equal(elements(importToolbar).filter((node) => node.type === "button").length, 2, "URL and file imports are direct actions");
         for (const kind of formats.pluginImportKinds) {
-            elements(tree).find((node) => node.type === "select").props.onChange({ currentTarget: { value: kind } });
+            formatSelect().props.onChange(kind);
             tree = renderManager();
-            const selector = elements(tree).find((node) => node.type === "select");
-            assert.deepEqual(elements(selector).filter((node) => node.type === "option").map((node) => node.props.value), ["auto", "v2", "lx"]);
-            elements(tree).find((node) => node.props.className === "plugin-manager-install-button").props.onClick(click);
-            menu.menuItems[0].onClick();
+            assert.equal(formatSelect().props.value, kind);
+            assert.equal(logConsole().props.onClose, closeLogs, "registry or format renders must retain the log close callback and focus trap");
+            installButton().props.onClick();
             await new Promise((done) => setImmediate(done));
             assert.deepEqual(installs.at(-1), { source: "file", input: "C:/fixtures/unmarked-obfuscated.js", options: { kind } }, "file format must be forwarded without inspecting original script text");
-            menu.menuItems[1].onClick();
+            networkButton().props.onClick();
             assert.ok(modal.title.includes(`import_format_${kind}`), "URL dialog must show selected format");
             assert.deepEqual(modal.hints, [`plugin_management_page.import_${kind}_hint`]);
             await modal.onOk("  https://example.test/unmarked-obfuscated.js  ");
@@ -304,9 +361,26 @@ async function pluginImportUiTests() {
             await assert.rejects(modal.onOk("http://example.test/insecure.js"));
             assert.equal(installs.length, count, "invalid URL must not reach install transport");
         }
+        activePlugins = [{ ...v2, kind: "provider" }];
+        tree = renderManager();
+        assert.equal(elements(tree).filter((node) => node.props.className === "plugin-manager-batch-toolbar").length, 0, "selection toolbar stays hidden outside batch mode");
+        const listToolbar = elements(tree).find((node) => node.props.className === "plugin-manager-list-toolbar");
+        const tabs = elements(listToolbar).find((node) => node.props.role === "tablist");
+        assert.ok(tabs);
+        const batchToggle = elements(listToolbar).find((node) => node.props.className === "plugin-manager-batch-toggle");
+        assert.ok(batchToggle, "batch entry shares the tabs row");
+        assert.ok(!elements(tabs).includes(batchToggle), "tablist contains only tabs, not management actions");
+        batchToggle.props.onClick();
+        tree = renderManager();
+        const batchToolbar = elements(tree).find((node) => node.props.className === "plugin-manager-batch-toolbar");
+        assert.ok(batchToolbar);
+        assert.ok(elements(batchToolbar).some((node) => node.props.className === "plugin-manager-batch-selection"));
+        assert.ok(elements(batchToolbar).some((node) => node.props.className === "plugin-manager-batch-actions"));
+        elements(batchToolbar).find((node) => node.props.className?.includes("plugin-manager-batch-exit")).props.onClick();
         canceled = true;
         const count = installs.length;
-        menu.menuItems[0].onClick();
+        tree = renderManager();
+        installButton().props.onClick();
         await new Promise((done) => setImmediate(done));
         assert.equal(installs.length, count, "canceling file selection must not install");
         for (const [plugins, url, kind] of [
@@ -318,6 +392,7 @@ async function pluginImportUiTests() {
             subscriptions = [{ srcUrl: `  ${url}  ` }];
             tree = renderManager();
             elements(tree).find((node) => node.props.className === "plugin-manager-more-button").props.onClick(click);
+            assert.ok(!menu.menuItems.some((item) => item.title === "plugin_management_page.uninstall_all_plugins"), "global uninstall is removed from the more menu");
             menu.menuItems[1].onClick();
             await new Promise((done) => setImmediate(done));
             assert.deepEqual(installs.at(-1), { source: "url", input: url, options: { kind } }, "batch subscription updates must preserve known LX and leave unknown/mixed URLs automatic");
@@ -325,19 +400,90 @@ async function pluginImportUiTests() {
 
         mocks.set("@shared/app-config/renderer", defaultModule({ getConfig: () => ({}), setConfig() {} }));
         mocks.set("@/shared/i18n/renderer", { i18n: { t: (key) => key } });
+        const migrationCalls = [];
+        mocks.set("@renderer/core/plugin-migration/installed", { migrateInstalledPluginData: async (...args) => { migrationCalls.push(args); } });
+        mocks.set("../resolver-bindings", defaultModule(empty));
         const Table = load("src/renderer/pages/main-page/views/plugin-manager-view/components/plugin-table/index.tsx").default;
         hookValues = [];
         hookIndex = 0;
-        const table = Table({ plugins: [lx, v2] });
+        const songProvider = { ...v2, id: "org.example.song", hash: "org.example.song", platform: "org.example.song", name: "Song provider", kind: "provider", capabilities: ["links.resolve"], srcUrl: undefined, hints: { "links.resolve": ["Provider link format"] } };
+        const collectionProvider = { ...songProvider, id: "org.example.collection", hash: "org.example.collection", platform: "org.example.collection", name: "Collection provider", capabilities: ["links.resolve", "collections.members"] };
+        const table = Table({ plugins: [lx, v2, songProvider, collectionProvider], allPlugins: [lx, v2, songProvider, collectionProvider], busy: false, batchMode: false, selectedHashes: new Set(), onSelect() {}, runMutation: (operation) => operation() });
         const cards = elements(table).filter((node) => node.type === "article");
-        assert.equal(cards.length, 2);
-        const originalVersion = elements(cards[0]).find((node) => node.props.className === "plugin-card-meta").props.children[0];
+        assert.equal(cards.length, 4);
+        const originalVersion = elements(cards[0]).find((node) => node.props.className === "plugin-card-version");
         assert.equal(textContent(originalVersion), "2026.11 original", "LX card must display unchanged original script version, not the semver fallback");
-        assert.equal(elements(cards[0]).filter((node) => node.props["data-source"] === "lx").length, 1);
-        assert.equal(elements(cards[1]).filter((node) => node.props["data-source"] === "lx").length, 0);
+        assert.ok(textContent(cards[0]).includes("plugin_management_page.lx_plugin"));
+        assert.ok(!textContent(cards[1]).includes("plugin_management_page.lx_plugin"));
+        const openActions = (card) => elements(card).find((node) => node.props.className === "plugin-manager-row-menu-button").props.onClick(click);
+        openActions(cards[2]);
+        assert.ok(menu.menuItems.some((item) => item.title === "plugin.method_import_music_item"));
+        assert.ok(!menu.menuItems.some((item) => item.title === "plugin.method_import_music_sheet"), "links.resolve without collections.members must not offer collection import");
+        menu.menuItems.find((item) => item.title === "plugin.method_import_music_item").onClick();
+        assert.deepEqual(modal.hints, ["plugin_management_page.music_item_link_hint", "Provider link format"], "single-track import shows generic and plugin-specific guidance");
+        openActions(cards[3]);
+        assert.ok(menu.menuItems.some((item) => item.title === "plugin.method_import_music_sheet"), "complete collection providers can import playlists");
         elements(cards[0]).find((node) => node.props.className === "plugin-manager-row-menu-button").props.onClick(click);
         await menu.menuItems[0].onClick();
-        assert.deepEqual(installs.at(-1), { source: "url", input: lx.srcUrl, options: { kind: "lx" } }, "updating converted LX must retain explicit format for unmarked obfuscated scripts");
+        assert.deepEqual(installs.at(-1), { source: "url", input: lx.srcUrl, options: { kind: "lx", expectedId: lx.id } }, "updating converted LX must retain explicit format for unmarked obfuscated scripts");
+        hookValues = []; hookIndex = 0;
+        const donor = { ...songProvider, sourceId: "qq" };
+        const recipient = { ...collectionProvider, sourceId: "qq" };
+        const unrelated = { ...collectionProvider, id: "org.example.unrelated", sourceId: "kg" };
+        const migrationTable = Table({ plugins: [donor], allPlugins: [donor, recipient, unrelated], busy: false, batchMode: false, selectedHashes: new Set(), onSelect() {}, runMutation: (operation) => operation() });
+        openActions(elements(migrationTable).find((node) => node.type === "article"));
+        const migrationMenu = menu.menuItems.find((item) => item.title === "plugin_management_page.migrate_installed");
+        assert.equal(migrationMenu.subMenu.length, 1, "installed migration only offers providers with the same source identity");
+        migrationMenu.subMenu[0].onClick();
+        assert.equal(migrationCalls.length, 0, "opening confirmation must not migrate data");
+        await modal.onConfirm();
+        assert.equal(migrationCalls.length, 1);
+        assert.equal(migrationCalls[0][0].id, donor.id);
+        assert.equal(migrationCalls[0][1].id, recipient.id);
+        installedMigrations = [{ id: donor.id, targetId: recipient.id }];
+        hookValues = []; hookIndex = 0;
+        const alternative = { ...recipient, id: "org.example.alternative", name: "Alternative" };
+        const pinnedTable = Table({ plugins: [donor], allPlugins: [donor, recipient, alternative], busy: false, batchMode: false, selectedHashes: new Set(), onSelect() {}, runMutation: (operation) => operation() });
+        openActions(elements(pinnedTable).find((node) => node.type === "article"));
+        assert.equal(menu.menuItems.find((item) => item.title === "plugin_management_page.migrate_installed").subMenu.length, 1, "incomplete migration only offers the original pinned target");
+        hookValues = []; hookIndex = 0;
+        const missingTable = Table({ plugins: [donor], allPlugins: [donor, alternative], busy: false, batchMode: false, selectedHashes: new Set(), onSelect() {}, runMutation: (operation) => operation() });
+        openActions(elements(missingTable).find((node) => node.type === "article"));
+        assert.ok(!menu.menuItems.some((item) => item.title === "plugin_management_page.migrate_installed"), "missing pinned target cannot redirect data to an alternate provider");
+        assert.ok(menu.menuItems.some((item) => item.title === "plugin_management_page.migrate_to"), "missing target keeps a recovery guidance action");
+        installedMigrations = [];
+        mocks.delete("./components/resolver-bindings");
+        mocks.set("@/hooks/useAppConfig", defaultModule(() => ({ "cc.baka.disabled": { disabled: true } })));
+        const Bindings = load("src/renderer/pages/main-page/views/plugin-manager-view/components/resolver-bindings/index.tsx").default;
+        const bindingCalls = [];
+        manager.setResolverBinding = async (providerId, resolverId) => {
+            bindingCalls.push([providerId, resolverId]);
+            if (providerId === "cc.baka.fail") throw new Error("fixture binding failure");
+        };
+        const resolver = { ...lx, id: "resolver", name: "Resolver", kind: "resolver", sources: ["qq"], capabilities: ["media.resolve"] };
+        const provider = (name, sourceId = "qq", capabilities = ["media.prepare"]) => ({ ...v2, id: `cc.baka.${name}`, name, kind: "provider", sourceId, capabilities });
+        const registry = [provider("first"), provider("fail"), provider("last"), provider("other", "kg"), provider("disabled"), provider("unsupported", "qq", []), { ...provider("third-party"), id: "org.example.qq" }, resolver];
+        mocks.set("@/hooks/useAppConfig", defaultModule(() => ({ "cc.baka.disabled": { disabled: true } })));
+        hookValues = []; hookIndex = 0;
+        const bindingTree = Bindings({ plugin: resolver, plugins: registry, busy: false, runMutation: (operation) => operation() });
+        const apply = elements(bindingTree).find((node) => node.props.className?.includes("resolver-binding-apply"));
+        assert.equal(apply.props.disabled, false);
+        await apply.props.onClick();
+        await new Promise((done) => setImmediate(done));
+        assert.deepEqual(bindingCalls, [["cc.baka.first", "resolver"], ["cc.baka.fail", "resolver"], ["cc.baka.last", "resolver"]], "apply all includes only enabled compatible providers and continues after errors");
+        hookValues = []; hookIndex = 0;
+        const providersTree = Bindings({ plugin: registry[0], plugins: registry, busy: false, runMutation: (operation) => operation() });
+        assert.equal(providersTree.props.className, "plugin-card-resolver", "resolver picker belongs to the provider card without a separate section");
+        for (const id of ["org.example.qq", "cc.baka.qq.extra", "cc.baka.QQ", "cc.baka."]) {
+            hookValues = []; hookIndex = 0;
+            const placeholder = Bindings({ plugin: { ...registry[0], id }, plugins: registry, busy: false, runMutation: (operation) => operation() });
+            assert.ok(elements(placeholder).some(node => node.props.className === "plugin-card-resolver-placeholder"), "non-public provider keeps an aligned explanation row");
+            assert.ok(!elements(placeholder).some(node => node.type === Listbox || node.type === "button"), "placeholder has no resolver picker or interactive affordance");
+        }
+        const firstBinding = elements(providersTree).find((node) => node.type === Listbox);
+        await firstBinding.props.onChange("resolver");
+        await new Promise((done) => setImmediate(done));
+        assert.deepEqual(bindingCalls.at(-1), ["cc.baka.first", "resolver"]);
     } finally {
         mocks.clear();
         for (const [key, value] of originalMocks) mocks.set(key, value);
@@ -478,7 +624,25 @@ async function recommendationTagIdentityTests() {
         mocks.set("@/renderer/utils/default-album-cover", defaultModule("fixture-cover"));
         mocks.set("@/renderer/utils/img-on-error", { setFallbackAlbum() {} });
         mocks.set("../../../discovery-pages", { getDiscoveryMetaText: () => "" });
-        const useTags = load("src/renderer/pages/main-page/views/recommend-sheets-view/hooks/useRecommendListTags.ts").default;
+        const tagModule = load("src/renderer/pages/main-page/views/recommend-sheets-view/hooks/useRecommendListTags.ts");
+        const useTags = tagModule.default;
+        const normalizedTags = tagModule.normalizeRecommendTagGroups([
+            { group: "Mood", id: "m1", title: "Focus" },
+            { group: "Mood", id: "m2", title: "Chill" },
+            { group: "Scene", id: "s1", title: "Night" },
+            { id: "p1", title: "Editor's pick" },
+        ]);
+        assert.deepEqual(normalizedTags.data.map((group) => [group.title, group.data.map((tag) => tag.id)]), [
+            ["Mood", ["m1", "m2"]],
+            ["Scene", ["s1"]],
+        ], "flat V2 playlist tags must be grouped for the category panel");
+        assert.deepEqual(tagModule.getRecommendTagGroups(normalizedTags).map((group) => group.data.map((tag) => tag.id)), [
+            ["p1"], ["m1", "m2"], ["s1"],
+        ], "ungrouped recommendation tags must remain selectable in the category panel");
+        snapshot = { items: [], loaded: false, status: RequestStateCode.ERROR };
+        slots = []; hookIndex = 0;
+        assert.deepEqual(useTags({ id: "org.example.tag-error", hash: "org.example.tag-error", capabilities: ["discovery.playlists", "discovery.playlistTags"] }), { data: [] },
+            "an unavailable optional tag endpoint must fall back to default recommendations");
         const Body = load("src/renderer/pages/main-page/views/recommend-sheets-view/components/Body/index.tsx").default;
         for (const supportsTags of [false, true]) {
             const plugin = { id: `org.example.tags-${supportsTags}`, hash: `org.example.tags-${supportsTags}`, version: "1.0.0", capabilities: supportsTags ? ["discovery.playlists", "discovery.playlistTags"] : ["discovery.playlists"] };
@@ -541,6 +705,7 @@ async function typedAlbumRouteTests() {
     }
 }
 (async () => {
+    toplistEntityTests();
     await cursorTests();
     await identityAndImportTests();
     await sourcePolicyTests();

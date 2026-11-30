@@ -20,8 +20,7 @@
     text-transform: uppercase;
   }
 
-  & .first-tag,
-  & .pinned-tag {
+  & .first-tag {
     display: inline-flex;
     gap: 0.45rem;
     align-items: center;
@@ -93,18 +92,6 @@
   text-align: left;
   cursor: pointer;
 
-  &[data-featured="true"] {
-    grid-column: span 2;
-
-    & .recommend-card-artwork {
-      aspect-ratio: 2 / 1;
-    }
-
-    & .recommend-card-title {
-      font-size: 1.35rem;
-    }
-  }
-
   &:hover .recommend-card-artwork img,
   &:focus-visible .recommend-card-artwork img {
     transform: scale(1.045);
@@ -152,38 +139,22 @@
   }
 }
 
-.recommend-card-index,
-.recommend-featured-mark {
+.recommend-card-index {
   position: absolute;
   z-index: 2;
   display: inline-flex;
   align-items: center;
-  color: #fff;
-  background: rgba(10, 12, 14, 0.78);
-  backdrop-filter: blur(10px);
-}
-
-.recommend-card-index {
   right: 0.65rem;
   bottom: 0.65rem;
   min-width: 2.25rem;
   height: 2.25rem;
   justify-content: center;
   border-radius: 50%;
+  color: #fff;
+  background: rgba(10, 12, 14, 0.78);
+  backdrop-filter: blur(10px);
   font-size: 0.75rem;
   font-weight: 850;
-}
-
-.recommend-featured-mark {
-  top: 0.75rem;
-  left: 0.75rem;
-  gap: 0.4rem;
-  min-height: 2rem;
-  padding: 0 0.7rem;
-  border-radius: 4px;
-  font-size: 0.7rem;
-  font-weight: 800;
-  text-transform: uppercase;
 }
 
 .recommend-card-copy {
@@ -232,10 +203,6 @@
   .recommend-editorial-grid {
     grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
   }
-
-  .recommend-editorial-card[data-featured="true"] {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -247,8 +214,7 @@
 }
 
 [data-ui-style="glass"] {
-  & .recommend-sheet-view--body-container .first-tag,
-  & .recommend-sheet-view--body-container .pinned-tag {
+  & .recommend-sheet-view--body-container .first-tag {
     border-color: var(--appSurfaceBorder);
 
     &:hover {
@@ -270,22 +236,17 @@
       inset 0 1px 0 color-mix(in srgb, white 22%, transparent);
   }
 
-  & .recommend-card-index,
-  & .recommend-featured-mark {
+  & .recommend-card-index {
     border: 1px solid rgba(255, 255, 255, 0.16);
     background: rgba(10, 12, 14, 0.58);
     -webkit-backdrop-filter: blur(14px) saturate(145%);
     backdrop-filter: blur(14px) saturate(145%);
   }
 
-  & .recommend-featured-mark {
-    border-radius: var(--tagRadius, 999px);
-  }
 }
 
 [data-ui-style="flat"] {
-  & .recommend-sheet-view--body-container .first-tag,
-  & .recommend-sheet-view--body-container .pinned-tag {
+  & .recommend-sheet-view--body-container .first-tag {
     border-color: var(--appSurfaceBorderStrong);
 
     &:hover {
@@ -304,15 +265,11 @@
     box-shadow: none;
   }
 
-  & .recommend-card-index,
-  & .recommend-featured-mark {
+  & .recommend-card-index {
     border: 0;
     background: #111214;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
-  & .recommend-featured-mark {
-    border-radius: var(--controlRadius, 4px);
-  }
 }

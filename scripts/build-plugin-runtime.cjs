@@ -86,7 +86,11 @@ function main() {
     const built = path.join(targetDirectory, target, profile === "dev" ? "debug" : profile, binary);
     const destination = path.join(root, "res", ".service", "plugin-v2", `${platform}-${arch}`);
     fs.mkdirSync(destination, { recursive: true });
-    fs.copyFileSync(built, path.join(destination, binary));
+    const stagedBinary = path.join(destination, binary);
+    // Windows locks a running sidecar; an unchanged executable needs no write.
+    if (!fs.existsSync(stagedBinary) || !fs.readFileSync(built).equals(fs.readFileSync(stagedBinary))) {
+        fs.copyFileSync(built, stagedBinary);
+    }
     if (platform !== "win32") fs.chmodSync(path.join(destination, binary), 0o755);
     const licenseDirectory = path.join(destination, "licenses");
     fs.mkdirSync(licenseDirectory, { recursive: true });

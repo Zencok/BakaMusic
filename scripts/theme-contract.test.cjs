@@ -853,8 +853,9 @@ assert.match(
 );
 assert.match(
     sideBarSource,
-    /capabilities\.includes\("entities\.get"\)[\s\S]*?capabilities\.includes\("media\.resolve"\)/,
+    /useSortedSupportedPlugins\(\s*\["entities\.get", "media\.resolve"\],\s*"any",\s*"provider"/,
 );
+assert.match(mySheetsSource, /useSortedSupportedPlugins\([\s\S]*?\["links\.resolve", "collections\.members"\][\s\S]*?"all"[\s\S]*?"provider"/);
 assert.doesNotMatch(mySheetsSource, /PlayMusicById|iconName="identification"/);
 
 const pluginInputPanelSource = fs.readFileSync(path.join(
@@ -885,7 +886,7 @@ assert.match(playMusicByIdSource, /initialPluginHash=\{rememberedPluginHash\}/);
 assert.match(playMusicByIdSource, /onSelectedPluginChange=\{rememberPlayByIdPlugin\}/);
 assert.doesNotMatch(playMusicByIdSource, /SimpleInputWithState|showModal/);
 assert.match(importMusicSheetSource, /<PluginInputPanel/);
-assert.match(importMusicSheetSource, /hintMethod="links.resolve"/);
+assert.match(importMusicSheetSource, /hintMethod="importMusicSheet"/);
 assert.match(importMusicSheetSource, /importMusicSheetPluginHash/);
 assert.match(importMusicSheetSource, /initialPluginHash=\{rememberedPluginHash\}/);
 assert.match(importMusicSheetSource, /onSelectedPluginChange=\{rememberImportMusicSheetPlugin\}/);

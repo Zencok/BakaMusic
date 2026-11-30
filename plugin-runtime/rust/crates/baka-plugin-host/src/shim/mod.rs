@@ -25,6 +25,17 @@ pub(crate) fn install_v2_scoped(
         namespace::install_baka_namespace(ctx)?;
         install_crypto(ctx)?;
         install_misc(ctx)?;
+        let baka: rquickjs::Object = ctx.globals().get("__baka")?;
+        // The embedding Electron process supplies Needle's desktop identity.
+        // A standalone host has no Node runtime version to advertise.
+        baka.set("lx_user_agent", std::env::var("BAKA_LX_USER_AGENT").unwrap_or_else(|_| "Needle/3.2.0".into()))?;
+        let limits = rquickjs::Object::new(ctx.clone())?;
+        limits.set("sourceBytes", crate::limits::PLUGIN_SOURCE_BYTES)?;
+        limits.set("httpResponseBytes", crate::limits::HTTP_RESPONSE_BYTES)?;
+        limits.set("storageBytes", crate::limits::STORAGE_BYTES)?;
+        limits.set("byteOperationBytes", crate::limits::BYTE_OPERATION_BYTES)?;
+        limits.set("memoryBytes", crate::limits::HEAP_BYTES)?;
+        baka.set("limits", limits)?;
         v2_native::install(ctx)?;
         web::install(ctx)?;
         HttpShim::with_network(network).install_scoped(ctx, scopes.clone())?;
@@ -122,10 +133,10 @@ fn install_misc(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
         "deflate_zlib",
         Func::from(|ctx: Ctx<'_>, data: String| {
             use std::io::Write;
-            if data.len() > 32 * 1024 * 1024 {
+            if data.len() > crate::limits::BYTE_OPERATION_BYTES * 2 {
                 return Err(Exception::throw_message(
                     &ctx,
-                    "compression input exceeds 16 MiB",
+                    "compression input exceeds 64 MiB",
                 ));
             }
             let bytes =
@@ -138,10 +149,10 @@ fn install_misc(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
             let compressed = encoder
                 .finish()
                 .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
-            if compressed.len() > 16 * 1024 * 1024 {
+            if compressed.len() > crate::limits::BYTE_OPERATION_BYTES {
                 return Err(Exception::throw_message(
                     &ctx,
-                    "compression output exceeds 16 MiB",
+                    "compression output exceeds 64 MiB",
                 ));
             }
             Ok(hex::encode(compressed))
@@ -208,6 +219,9 @@ fn install_misc(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 fn text_decode(hex_data: &str, encoding: &str) -> Result<String> {
     use encoding_rs::Encoding;
 
+    if hex_data.trim().len() > crate::limits::BYTE_OPERATION_BYTES * 2 {
+        return Err(BakaError::Decode("byte input exceeds 64 MiB".into()));
+    }
     let data = hex::decode(hex_data.trim())
         .map_err(|e| BakaError::Decode(format!("bad hex input: {e}")))?;
     let label = if encoding.trim().is_empty() {
@@ -232,16 +246,19 @@ fn text_decode(hex_data: &str, encoding: &str) -> Result<String> {
 fn inflate_zlib(hex_data: &str, to_string: bool) -> Result<String> {
     use std::io::Read;
 
+    if hex_data.trim().len() > crate::limits::BYTE_OPERATION_BYTES * 2 {
+        return Err(BakaError::Decode("byte input exceeds 64 MiB".into()));
+    }
     let data = hex::decode(hex_data.trim())
         .map_err(|e| BakaError::Decode(format!("bad hex input: {e}")))?;
     let decoder = flate2::read::ZlibDecoder::new(&data[..]);
-    let mut decoder = decoder.take(16 * 1024 * 1024 + 1);
+    let mut decoder = decoder.take(crate::limits::BYTE_OPERATION_BYTES as u64 + 1);
     let mut out = Vec::new();
     decoder
         .read_to_end(&mut out)
         .map_err(|e| BakaError::Decode(format!("inflate failed: {e}")))?;
-    if out.len() > 16 * 1024 * 1024 {
-        return Err(BakaError::Decode("inflate exceeds 16 MB".into()));
+    if out.len() > crate::limits::BYTE_OPERATION_BYTES {
+        return Err(BakaError::Decode("inflate exceeds 64 MiB".into()));
     }
     if to_string {
         Ok(String::from_utf8_lossy(&out).into_owned())

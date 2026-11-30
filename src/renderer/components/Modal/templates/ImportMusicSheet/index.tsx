@@ -209,11 +209,10 @@ export default function ImportMusicSheet(props: IProps) {
             cancelText={t("common.cancel")}
             emptySupportMethod={t("plugin.method_import_music_sheet")}
             errorText={t("plugin_management_page.import_failed")}
-            hintMethod="links.resolve"
+            hintMethod="importMusicSheet"
             hintTitle={t("plugin.input_panel_hints")}
-            hints={(plugin) => [t("plugin.import_music_sheet_hint", {
-                plugin: plugin.platform,
-            })]}
+            hints={(plugin) => PluginManager.getPluginHints(plugin, "importMusicSheet").length
+                ? [] : [t("plugin.import_music_sheet_hint", { plugin: plugin.name })]}
             iconName="playlist"
             initialPluginHash={rememberedPluginHash}
             inputLabel={t("plugin.import_music_sheet_input_label")}

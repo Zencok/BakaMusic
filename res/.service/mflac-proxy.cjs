@@ -17,9 +17,22 @@ console.log("[mflac-proxy] Native QMC2 module loaded");
 const defaultPort = Number(process.env.MFLAC_PROXY_PORT || 0);
 let currentPort = null;
 
-function normalizeEkey(input) {
+function decryptEkey(input) {
     const value = input.trim();
-    return value.length > 704 ? value.slice(value.length - 704) : value;
+    if (!value || value.length > 16384 || Buffer.byteLength(value, "utf8") !== value.length) {
+        throw new Error("Invalid QMC ekey");
+    }
+    try {
+        const key = nativeQmc2.decryptEKey(value);
+        if (key?.length) return key;
+    } catch {
+        // Some provider-wrapped V1 keys require the legacy tail rule.
+    }
+    if (value.length > 704) {
+        const key = nativeQmc2.decryptEKey(value.slice(-704));
+        if (key?.length) return key;
+    }
+    throw new Error("Failed to decrypt ekey");
 }
 
 function getMimeType(url) {
@@ -75,10 +88,7 @@ serviceIpc.onMessage(async (message) => {
 
     try {
         await assertSafeTargetUrl(src);
-        const keyBuffer = nativeQmc2.decryptEKey(normalizeEkey(ekey));
-        if (!keyBuffer?.length) {
-            throw new Error("Failed to decrypt ekey");
-        }
+        const keyBuffer = decryptEkey(ekey);
         const token = generateToken();
         sessions.set(token, {
             src,

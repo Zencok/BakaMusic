@@ -61,7 +61,7 @@ async function main() {
     assert.equal(runtime.protocolVersion, 2);
     assert.equal(runtime.platform, process.platform);
     assert.equal(runtime.arch, process.arch);
-    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom"]) {
+    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "LX-Walnut-Mobile-Apache-2.0.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom"]) {
         assert.ok(fs.existsSync(path.join(runtimeRoot, "licenses", license)), `Missing distributed notice ${license}`);
     }
     await smoke(binary);

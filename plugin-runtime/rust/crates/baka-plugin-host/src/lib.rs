@@ -8,6 +8,7 @@ mod call_scope;
 mod host;
 mod http_client;
 mod lifecycle;
+pub mod limits;
 pub mod plugin_network;
 pub mod shim;
 mod v2;

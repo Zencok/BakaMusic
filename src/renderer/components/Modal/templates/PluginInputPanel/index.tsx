@@ -4,6 +4,7 @@ import useHorizontalWheel from "@/hooks/useHorizontalWheel";
 import NoPlugin from "@/renderer/components/NoPlugin";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import type { SvgAssetIconNames } from "@/renderer/components/SvgAsset";
+import { normalizeHintLines } from "@shared/plugin-manager/hints";
 import { hideModal } from "../..";
 import Base from "../Base";
 import "./index.scss";
@@ -49,7 +50,7 @@ function resolveHints(
     const commonHints = typeof hints === "function" ? hints(plugin) : hints;
     const pluginHints = plugin.hints?.[hintMethod] ?? [];
 
-    return [...new Set([...commonHints, ...pluginHints]
+    return [...new Set([...commonHints, ...normalizeHintLines(pluginHints)]
         .map((hint) => hint?.trim())
         .filter((hint): hint is string => Boolean(hint)))];
 }

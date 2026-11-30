@@ -4,8 +4,11 @@
 
 use std::time::Duration;
 
+use super::cancellation::Cancellations;
+use futures_util::future::Abortable;
 use rquickjs::function::{Async, Func};
 use serde::Deserialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Sites routinely 403 default/empty user agents. The scripts set their own
@@ -122,13 +125,15 @@ impl HttpShim {
         scopes: crate::call_scope::CallScopes,
     ) -> rquickjs::Result<()> {
         let shim = self.clone();
+        let legacy_scopes = scopes.clone();
         let native = Func::from(Async(move |ctx: rquickjs::Ctx<'_>, config_json: String| {
             let shim = shim.clone();
             // Capture ownership synchronously, before QuickJS polls the future.
-            let task = scopes.start(
-                &ctx,
-                async move { shim.request_envelope(config_json).await },
-            );
+            let task =
+                legacy_scopes.start(
+                    &ctx,
+                    async move { shim.request_envelope(config_json).await },
+                );
             async move {
                 task.await
                     .unwrap_or_else(|error| error_envelope(error.into()))
@@ -138,6 +143,60 @@ impl HttpShim {
         let globals = ctx.globals();
         let baka: rquickjs::Object = globals.get("__baka")?;
         baka.set("http", native)?;
+        // Native allocation survives SDK reinstallation. String tokens avoid
+        // JavaScript number precision loss and are never reused in a context.
+        let next = AtomicU64::new(0);
+        baka.set(
+            "http_allocate",
+            Func::from(move || -> rquickjs::Result<String> {
+                next.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                    .map(|id| (id + 1).to_string())
+                    .map_err(|_| {
+                        rquickjs::Error::new_from_js_message(
+                            "HTTP",
+                            "request",
+                            "request id exhausted",
+                        )
+                    })
+            }),
+        )?;
+        let requests = Cancellations::default();
+        let cancel = requests.clone();
+        baka.set(
+            "http_abort",
+            Func::from(move |id: String| {
+                if let Some(id) = request_id(&id) {
+                    cancel.cancel(id);
+                }
+            }),
+        )?;
+        baka.set(
+            "http_start",
+            Func::from(Async(
+                move |ctx: rquickjs::Ctx<'_>, id: String, config_json: String| {
+                    // This callback runs before QuickJS polls its returned future, so
+                    // an immediate JS abort cannot race cancellation registration.
+                    let task = request_id(&id).map(|id| {
+                        let (guard, registration) = requests.register(id);
+                        let shim = self.clone();
+                        scopes.start(&ctx, async move {
+                            let _guard = guard;
+                            Abortable::new(shim.request_envelope(config_json), registration)
+                                .await
+                                .unwrap_or_else(|_| error_envelope("http_request_cancelled".into()))
+                        })
+                    });
+                    async move {
+                        match task {
+                            Some(task) => task
+                                .await
+                                .unwrap_or_else(|error| error_envelope(error.into())),
+                            None => error_envelope("invalid_http_request_id".into()),
+                        }
+                    }
+                },
+            )),
+        )?;
         Ok(())
     }
 
@@ -210,7 +269,13 @@ impl HttpShim {
                 return error_envelope(format!("network error: {e}"));
             }
         };
+        if response.content_length().is_some_and(|size| size > crate::limits::HTTP_RESPONSE_BYTES as u64) {
+            return error_envelope("response exceeds 64 MB".into());
+        }
         let status = response.status().as_u16();
+        // HTTP/2 carries no reason phrase. Use the standard status description
+        // consistently across transports, with an empty string for unknown codes.
+        let status_message = response.status().canonical_reason().unwrap_or("");
         baka_logging::record(
             if status >= 400 { "WARN" } else { "INFO" },
             "network",
@@ -238,8 +303,8 @@ impl HttpShim {
         loop {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
-                    if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
-                        return error_envelope("response exceeds 16 MB".into());
+                    if bytes.len() + chunk.len() > crate::limits::HTTP_RESPONSE_BYTES {
+                        return error_envelope("response exceeds 64 MB".into());
                     }
                     bytes.extend_from_slice(&chunk);
                 }
@@ -281,6 +346,7 @@ impl HttpShim {
             "kind": kind,
             "data": data,
             "status": status,
+            "statusMessage": status_message,
             "headers": headers,
         });
         serde_json::to_string(&envelope).unwrap_or_else(|e| error_envelope(e.to_string()))
@@ -297,6 +363,11 @@ fn error_envelope(message: String) -> String {
     serde_json::json!({ "kind": "error", "message": message }).to_string()
 }
 
+fn request_id(raw: &str) -> Option<u64> {
+    let id = raw.parse::<u64>().ok()?;
+    (id != 0 && id.to_string() == raw).then_some(id)
+}
+
 /// Conservative sniffing: only bodies that unambiguously start as a JSON
 /// document. HTML pages and base64 lyric payloads never match.
 fn looks_like_json(bytes: &[u8]) -> bool {
@@ -309,6 +380,28 @@ fn looks_like_json(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_ids_require_nonzero_canonical_u64_strings() {
+        for invalid in [
+            "",
+            "0",
+            "00",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1.0",
+            "1e0",
+            "18446744073709551616",
+            "invalid",
+        ] {
+            assert_eq!(request_id(invalid), None, "{invalid}");
+        }
+        assert_eq!(request_id("1"), Some(1));
+        assert_eq!(request_id("18446744073709551615"), Some(u64::MAX));
+    }
 
     #[test]
     fn clients_are_lazy_and_scoped_to_one_plugin() {
@@ -360,13 +453,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oversized_content_length_rejects_without_waiting_for_body() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (release, finished) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                crate::limits::HTTP_RESPONSE_BYTES + 1).unwrap();
+            stream.flush().unwrap();
+            // Deliberately withhold the body: rejection must happen at headers.
+            let _ = finished.recv_timeout(Duration::from_secs(5));
+        });
+        let shim = HttpShim::new();
+        let response = tokio::time::timeout(
+            Duration::from_secs(3),
+            shim.request_envelope(serde_json::json!({
+                "method":"get", "url":format!("http://{addr}/")
+            }).to_string()),
+        ).await;
+        let _ = release.send(());
+        server.join().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&response.unwrap()).unwrap();
+        assert_eq!(value["kind"], "error");
+        assert_eq!(value["message"], "response exceeds 64 MB");
+    }
+
+    #[tokio::test]
     async fn text_round_trip_through_local_server() {
         // Minimal TCP listener speaking just enough HTTP for reqwest.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
+        let (release, finished) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            use std::io::{BufRead, BufReader, Read, Write};
+            use std::io::{BufRead, BufReader, Write};
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             loop {
                 let mut line = String::new();
@@ -379,11 +509,10 @@ mod tests {
                     b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello",
                 )
                 .unwrap();
-            stream.shutdown(std::net::Shutdown::Write).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let _ = reader.read_to_end(&mut Vec::new());
+            stream.flush().unwrap();
+            // Keep the response alive until consumption is verified. A FIN
+            // races hyper's response polling on Windows.
+            let _ = finished.recv_timeout(Duration::from_secs(5));
         });
 
         let shim = HttpShim::new();
@@ -394,7 +523,148 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&envelope).unwrap();
         assert_eq!(v["kind"], "text", "{v}");
         assert_eq!(v["status"], 200);
+        assert_eq!(v["statusMessage"], "OK");
         assert_eq!(v["data"], "hello");
         assert_eq!(v["headers"]["content-type"], "text/plain");
+        let _ = release.send(());
+        server.join().unwrap();
     }
+}
+
+#[cfg(test)]
+mod request_cancellation_tests {
+    // Public V2 request cancellation must dispose transport without a JS driver.
+    use crate::PluginHost;
+    use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    async fn host() -> PluginHost {
+        let host = PluginHost::new("org.example.fixture").await.unwrap();
+        host.load_v2_script("// @baka-provider 2\nmodule.exports={manifest:{apiVersion:2,kind:'resolver',id:'org.example.fixture',name:'Fixture',author:'Fixture author',version:'1.0.0',sources:['fixture.v1'],capabilities:['media.resolve']},handlers:{media:{resolve:async(r,sdk)=>{globalThis.http=sdk.http;return r.result?await globalThis.result:true}}}}").await.unwrap();
+        host.call_entry("media.resolve", &[json!({})])
+            .await
+            .unwrap();
+        host
+    }
+
+    fn headers(socket: &mut TcpStream) {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut data = Vec::new();
+        while !data.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            data.push(byte[0]);
+            assert!(data.len() < 8192);
+        }
+    }
+
+    fn closed(socket: &mut TcpStream) -> bool {
+        match socket.read(&mut [0]) {
+            Ok(0) => true,
+            Err(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ),
+            _ => false,
+        }
+    }
+
+    #[tokio::test]
+    async fn abort_before_the_native_future_is_polled_never_opens_a_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let host = host().await;
+        // Single-thread runtime: no spawned native task can run between start and
+        // abort in this synchronous JS invocation.
+        host.eval_json(&format!("Boolean((()=>{{const task=http.start({{url:{}}});globalThis.result=task.promise.then(()=>false,e=>e.message);task.abort();task.abort();}})())", json!(url))).await.unwrap();
+        assert_eq!(
+            host.call_entry("media.resolve", &[json!({"result":true})])
+                .await
+                .unwrap(),
+            "http_request_cancelled"
+        );
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn abort_closes_stalled_headers_and_body_without_harming_another_request() {
+        for body in [false, true] {
+            let slow_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let slow_url = format!("http://{}/", slow_listener.local_addr().unwrap());
+            let (arrived, wait_arrived) = std::sync::mpsc::channel();
+            let slow_server = std::thread::spawn(move || {
+                let (mut socket, _) = slow_listener.accept().unwrap();
+                headers(&mut socket);
+                if body {
+                    socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nx")
+                        .unwrap();
+                    socket.flush().unwrap();
+                }
+                arrived.send(()).unwrap();
+                closed(&mut socket)
+            });
+            let healthy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let healthy_url = format!("http://{}/", healthy_listener.local_addr().unwrap());
+            let (healthy_arrived, wait_healthy) = std::sync::mpsc::channel();
+            let (release, wait_release) = std::sync::mpsc::channel();
+            let (consumed, wait_consumed) = std::sync::mpsc::channel();
+            let healthy_server = std::thread::spawn(move || {
+                let (mut socket, _) = healthy_listener.accept().unwrap();
+                headers(&mut socket);
+                healthy_arrived.send(()).unwrap();
+                wait_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain\r\n\r\nhealthy").unwrap();
+                socket.flush().unwrap();
+                wait_consumed.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+            let host = host().await;
+            host.eval_json(&format!("Boolean((()=>{{globalThis.slow=http.start({{url:{}}});globalThis.healthy=http.start({{url:{},responseType:'text'}});globalThis.result=Promise.all([slow.promise.then(()=>false,e=>e.message),healthy.promise.then(r=>r.body)]);}})())", json!(slow_url), json!(healthy_url))).await.unwrap();
+            tokio::task::spawn_blocking(move || {
+                wait_arrived.recv_timeout(Duration::from_secs(3)).unwrap();
+                wait_healthy.recv_timeout(Duration::from_secs(3)).unwrap();
+            })
+            .await
+            .unwrap();
+            host.eval_json("Boolean((()=>{slow.abort();slow.abort()})())")
+                .await
+                .unwrap();
+            // No background driver or call_entry polls JS while cancellation closes
+            // the native socket. The unrelated request remains alive throughout.
+            assert!(
+                tokio::task::spawn_blocking(move || slow_server.join().unwrap())
+                    .await
+                    .unwrap(),
+                "body={body}: cancelled socket retained"
+            );
+            release.send(()).unwrap();
+            assert_eq!(
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    host.call_entry("media.resolve", &[json!({"result":true})])
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+                json!(["http_request_cancelled", "healthy"])
+            );
+            host.eval_json("Boolean((()=>{slow.abort();healthy.abort();healthy.abort()})())")
+                .await
+                .unwrap();
+            consumed.send(()).unwrap();
+            tokio::task::spawn_blocking(move || healthy_server.join().unwrap())
+                .await
+                .unwrap();
+        }
+    }
+
 }
