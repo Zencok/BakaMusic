@@ -6,6 +6,7 @@ import windowManager from "@main/window-manager";
 import logger from "@shared/logger/main";
 import { toError } from "@/common/error-util";
 import { qualityKeys } from "@/common/constant";
+import { t } from "@shared/i18n/main";
 
 const MAX_DEEP_LINK_LENGTH = 32_768;
 const MAX_PLUGIN_URLS = 10;
@@ -44,7 +45,7 @@ function parsePluginUrls(url: URL) {
     return values.map((value) => {
         const pluginUrl = new URL(decodeURIComponent(value));
         const extension = path.posix.extname(pluginUrl.pathname).toLocaleLowerCase();
-        if (pluginUrl.protocol !== "https:" || ![".js", ".json"].includes(extension)) {
+        if (!["https:", "http:"].includes(pluginUrl.protocol) || ![".js", ".json"].includes(extension)) {
             throw new Error("Deep link plugin URL is not accepted");
         }
         return pluginUrl.toString();
@@ -67,7 +68,7 @@ async function handlePluginInstall(url: URL) {
         type: "warning",
         title: "安装插件确认",
         message: `是否安装 ${pluginUrls.length} 个插件？`,
-        detail: `来源：${hosts.join("、")}\n安装前将校验 TLS、SHA-256，并在独立插件进程中解析。`,
+        detail: t("plugin_management_page.install_confirm_details", { hosts: hosts.join("、") }),
         buttons: ["安装", "取消"],
         defaultId: 1,
         cancelId: 1,

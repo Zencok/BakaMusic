@@ -235,7 +235,8 @@ function testPluginIsolationAndIntegrity() {
     assert.match(managerSource, /verifyPluginSignature/);
     assert.match(managerSource, /createHash\("sha256"\)/);
     assert.match(managerSource, /\.integrity\.json/);
-    assert.match(managerSource, /options\.protocol !== "https:"/);
+    assert.match(managerSource, /PLUGIN_URL_PROTOCOLS = \["https:", "http:"\]/);
+    assert.match(managerSource, /!PLUGIN_URL_PROTOCOLS\.includes\(options\.protocol \?\? ""\)/);
     assert.match(managerSource, /isReservedObjectKey\(descriptor\.id\)/);
     assert.match(managerSource, /role === "mv" && data\.capability !== "media.video"/);
     assert.match(managerSource, /ok: false, error:/);
@@ -244,7 +245,7 @@ function testPluginIsolationAndIntegrity() {
     const rpcSource = read("src/shared/plugin-manager/rpc.ts");
     assert.match(rpcSource, /"__proto__", "constructor", "prototype"/);
     assert.match(deepLinkSource, /MAX_PLUGIN_URLS = 10/);
-    assert.match(deepLinkSource, /pluginUrl\.protocol !== "https:"/);
+    assert.match(deepLinkSource, /!\["https:", "http:"\]\.includes\(pluginUrl\.protocol\)/);
     assert.match(deepLinkSource, /dialog\.showMessageBox/);
     assert.match(deepLinkSource, /defaultId: 1/);
     assert.match(deepLinkSource, /cancelId: 1/);

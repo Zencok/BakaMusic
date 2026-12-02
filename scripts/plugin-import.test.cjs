@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { once } = require("node:events");
-const { PluginManager, app, downloads, taskRoot, provider, providerId } = require("./v2-registry.test.cjs");
+const { PluginManager, app, downloads, downloadOptions, taskRoot, provider, providerId, load } = require("./v2-registry.test.cjs");
 const digest = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
 async function main() {
@@ -50,27 +50,36 @@ async function main() {
         fs.writeFileSync(localSubscription, JSON.stringify({ plugins: [{ srcUrl: childUrl }] }));
         await manager.installPluginFromLocalFile(localSubscription);
         const secureCatalog = "https://plugins.example/secure-subscription?source=fixture";
-        const secureChild = "https://plugins.example/secure-child?source=fixture";
-        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ id: providerId, url: secureChild.replace("https:", "http:") }] }));
+        const secureChild = "http://plugins.example/secure-child?source=fixture";
+        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ id: providerId, url: secureChild }] }));
         downloads.set(secureChild, provider("1.0.2"));
         await manager.installPluginFromRemoteUrl(secureCatalog);
-        assert.equal(manager.plugins[0].manifest.version, "1.0.2", "same-origin HTTP links in HTTPS subscriptions use HTTPS");
-        assert.equal(manager.plugins[0].sourceUrl, secureChild, "updates retain the secure package URL and query");
-        for (const unsafeUrl of ["http://other.example/child", "http://plugins.example:8080/child"]) {
-            downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: unsafeUrl }] }));
-            await assert.rejects(manager.installPluginFromRemoteUrl(secureCatalog));
+        assert.equal(manager.plugins[0].manifest.version, "1.0.2", "HTTPS subscriptions may declare HTTP packages");
+        assert.equal(manager.plugins[0].sourceUrl, secureChild, "updates preserve the declared HTTP URL and query");
+        for (const [index, child] of ["http://other.example/child", "http://plugins.example:8080/child"].entries()) {
+            downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: child }] }));
+            downloads.set(child, provider(`1.0.${index + 3}`));
+            await manager.installPluginFromRemoteUrl(secureCatalog);
+            assert.equal(manager.plugins[0].sourceUrl, child);
         }
         fs.writeFileSync(localSubscription, JSON.stringify({ plugins: [{ url: "http://plugins.example/child" }] }));
-        await assert.rejects(manager.installPluginFromLocalFile(localSubscription), "local catalogs cannot authorize an HTTP package download");
-        const lxChild = "https://plugins.example/lx-child?source=fixture";
+        downloads.set("http://plugins.example/child", provider("1.0.5"));
+        await manager.installPluginFromLocalFile(localSubscription);
+        assert.equal(manager.plugins[0].sourceUrl, "http://plugins.example/child");
+        const httpCatalog = "http://plugins.example/subscription?token=fixture";
+        downloads.set(httpCatalog, JSON.stringify({ plugins: [{ url: "./relative?version=1", sha256: digest(provider("1.0.6")) }] }));
+        downloads.set("http://plugins.example/relative?version=1", provider("1.0.6"));
+        await manager.installPluginFromRemoteUrl(httpCatalog);
+        assert.equal(manager.plugins[0].sourceUrl, "http://plugins.example/relative?version=1");
+        const lxChild = "http://plugins.example/lx-child?source=fixture";
         const lxSource = `/** @name Subscription LX fixture */
 lx.on('request',()=> 'https://fixture.invalid/song');
 lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});`;
-        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: lxChild.replace("https:", "http:") }] }));
+        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: lxChild }] }));
         downloads.set(lxChild, lxSource);
         await manager.installPluginFromRemoteUrl(secureCatalog);
         const lxPlugin = manager.plugins.find((plugin) => plugin.sourceUrl === lxChild);
-        assert.equal(lxPlugin.manifest.kind, "resolver", "secure subscription links retain native LX import support");
+        assert.equal(lxPlugin.manifest.kind, "resolver", "HTTP subscription entries retain native LX import support");
         assert.equal(fs.readFileSync(`${lxPlugin.path}.lx-source`, "utf8"), lxSource);
         await manager.uninstallPlugin(lxPlugin.id);
         // The remaining fixtures intentionally reinstall the original version.
@@ -87,7 +96,14 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         await assert.rejects(manager.installPluginFromRemoteUrl("https://plugins.example/oversized"), /manifest exceeds/);
         downloads.set("https://plugins.example/bad-hash", script);
         await assert.rejects(manager.installPluginFromRemoteUrl(`https://plugins.example/bad-hash#sha256=${"0".repeat(64)}`), /SHA-256 verification/);
-        await assert.rejects(manager.installPluginFromRemoteUrl("http://plugins.example/plugin"));
+        await manager.uninstallPlugin(providerId);
+        downloads.set("http://plugins.example/plugin", script);
+        await manager.installPluginFromRemoteUrl(`http://plugins.example/plugin#sha256=${hash}`);
+        assert.equal(manager.plugins[0].sourceUrl, "http://plugins.example/plugin");
+        await assert.rejects(manager.installPluginFromRemoteUrl(`http://plugins.example/plugin#sha256=${"0".repeat(64)}`), /SHA-256 verification/);
+        for (const url of ["file:///tmp/plugin.js", "ftp://plugins.example/plugin", "data:text/javascript,test", "javascript:alert(1)"]) {
+            await assert.rejects(manager.installPluginFromRemoteUrl(url));
+        }
         const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
         const signature = crypto.sign(null, Buffer.from(script), privateKey).toString("base64");
         const pem = publicKey.export({ type: "spki", format: "pem" });
@@ -97,11 +113,43 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         downloads.set("https://plugins.example/signed", script + "\n// altered");
         await assert.rejects(manager.installPluginFromRemoteUrl("https://plugins.example/signed-catalog"), /signature verification failed/);
         assert.equal(manager.plugins.length, 1);
-        // HTTPS redirect checks run on every download option, including extensionless URLs.
+        // Both web protocols are allowed on redirects; other schemes remain rejected.
+        const redirect = downloadOptions.at(-1).beforeRedirect;
+        for (const protocol of ["http:", "https:"]) assert.doesNotThrow(() => redirect({ protocol }));
+        for (const protocol of ["file:", "ftp:", "data:", undefined]) assert.throws(() => redirect({ protocol }), /protocol is not accepted/);
         const source = fs.readFileSync(path.join(__dirname, "../src/shared/plugin-manager/main/index.ts"), "utf8");
-        assert.match(source, /options\.protocol !== "https:"/);
         assert.match(source, /maxRedirects: 5/);
         assert.match(source, /maxContentLength: MAX_PLUGIN_CODE_BYTES/);
+        const deepLinkInstalls = [];
+        let confirmations = 0;
+        let confirm = true;
+        const deepLinks = load("src/main/deep-link/index.ts", {
+            electron: { app: { whenReady: async () => {} }, dialog: { showMessageBox: async () => {
+                confirmations++;
+                return { response: confirm ? 0 : 1 };
+            } } },
+            "@shared/plugin-manager/main": { whenReady: async () => {}, installPluginFromRemoteUrl: async (url) => deepLinkInstalls.push(url) },
+            "@shared/message-bus/main": {},
+            "@main/window-manager": { showMainWindow() {}, mainWindow: {} },
+            "@shared/logger/main": { logError() {} },
+            "@/common/error-util": { toError: (error) => error },
+            "@/common/constant": { qualityKeys: [] },
+            "@shared/i18n/main": { t: (key) => key },
+        });
+        for (const url of ["http://plugins.example/plugin.js", "https://plugins.example/subscription.json"]) {
+            deepLinks.handleDeepLink(`bakamusic://install?plugin=${encodeURIComponent(url)}`);
+            await new Promise(setImmediate);
+            assert.equal(deepLinkInstalls.at(-1), url, "deep-link installs accept both web protocols after confirmation");
+        }
+        for (const url of ["file:///tmp/plugin.js", "ftp://plugins.example/plugin.js"]) {
+            deepLinks.handleDeepLink(`bakamusic://install?plugin=${encodeURIComponent(url)}`);
+            await new Promise(setImmediate);
+        }
+        assert.equal(confirmations, 2, "non-web deep links are rejected before confirmation");
+        confirm = false;
+        deepLinks.handleDeepLink("bakamusic://install?plugin=http%3A%2F%2Fplugins.example%2Fcancelled.js");
+        await new Promise(setImmediate);
+        assert.equal(deepLinkInstalls.length, 2, "HTTP deep-link installs still require confirmation");
         const normalizedId = "test.signed.normalized";
         const normalizedOriginal = "\uFEFF \r\n" + provider("1.0.0", normalizedId);
         const normalizedSignature = crypto.sign(null, Buffer.from(normalizedOriginal), privateKey).toString("base64");

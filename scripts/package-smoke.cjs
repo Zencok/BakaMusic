@@ -682,6 +682,9 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
             '!!document.querySelector(".music-detail--container[data-playback-detail=classic-amll]:not([inert]) .classic-amll-output-button")',
             "DLNA AMLL detail ready",
         ));
+        // Keep focus-driven dialog behavior observable while Windows or another
+        // application owns the desktop foreground during the packaged smoke.
+        await mainSession.send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await mainSession.send("Page.bringToFront");
         await mainSession.evaluate(
             '(() => { const trigger = document.querySelector(".classic-amll-output-button"); trigger.focus(); trigger.click(); })()',

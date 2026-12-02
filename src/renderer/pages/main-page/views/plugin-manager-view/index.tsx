@@ -145,7 +145,7 @@ export default function PluginManagerView() {
             hints: [t(`plugin_management_page.import_${importKind}_hint`)],
             async onOk(text) {
                 const url = new URL(text.trim());
-                if (url.protocol !== "https:") {
+                if (!["https:", "http:"].includes(url.protocol)) {
                     throw new Error(t("plugin_management_page.plugin_url_hint"));
                 }
                 if (mutationRef.current) throw new Error(t("plugin_management_page.installing"));

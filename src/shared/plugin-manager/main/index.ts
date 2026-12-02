@@ -30,6 +30,7 @@ const MAX_MANIFEST_PLUGINS = 100;
 const MAX_INSTALLED_PLUGINS = 100;
 const MAX_TOTAL_PLUGIN_CODE_BYTES = 512 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 20_000;
+const PLUGIN_URL_PROTOCOLS = ["https:", "http:"];
 interface PluginIntegrityRecord {
     packageId: string;
     sha256: string;
@@ -91,23 +92,14 @@ function verifyPluginSignature(code: string, signature?: string, publicKey?: str
     }
 }
 function getRemoteSourceFromUrl(value: string): RemotePluginSource {
-    const url = assertUrl(value, ["https:"], 8192);
+    const url = assertUrl(value, PLUGIN_URL_PROTOCOLS, 8192);
     const fragment = new URLSearchParams(url.hash.slice(1));
     const expected = fragment.get("sha256") ?? (/^[a-f0-9]{64}$/i.test(url.hash.slice(1)) ? url.hash.slice(1) : url.searchParams.get("sha256"));
     url.hash = "";
     return { url: url.toString(), sha256: parseExpectedSha256(expected) };
 }
 function getSubscriptionSource(value: string, subscriptionUrl?: string): RemotePluginSource {
-    const url = new URL(value, subscriptionUrl);
-    if (subscriptionUrl && url.protocol === "http:") {
-        const parent = new URL(subscriptionUrl);
-        const secure = new URL(url);
-        secure.protocol = "https:";
-        // A secure catalog may retain old absolute links to its own host.
-        // Only upgrade those links; never download a package over HTTP.
-        if (parent.protocol === "https:" && secure.origin === parent.origin) url.protocol = "https:";
-    }
-    return getRemoteSourceFromUrl(url.toString());
+    return getRemoteSourceFromUrl(new URL(value, subscriptionUrl).toString());
 }
 function getIntegrityPath(pluginPath: string) {
     return `${pluginPath}.integrity.json`;
@@ -759,11 +751,11 @@ export class PluginManager {
         }
     }
     private async downloadPlugin(source: RemotePluginSource) {
-        const url = assertUrl(source.url, ["https:"], 8192);
+        const url = assertUrl(source.url, PLUGIN_URL_PROTOCOLS, 8192);
         url.searchParams.set("_bakamusic_cache", Date.now().toString());
         const response = await axios.get<string>(url.toString(), { responseType: "text", timeout: REMOTE_TIMEOUT_MS,
             maxRedirects: 5, beforeRedirect(options) {
-                if (options.protocol !== "https:") throw new Error("Plugin redirect protocol is not accepted");
+                if (!PLUGIN_URL_PROTOCOLS.includes(options.protocol ?? "")) throw new Error("Plugin redirect protocol is not accepted");
             },
             maxContentLength: MAX_PLUGIN_CODE_BYTES, maxBodyLength: MAX_PLUGIN_CODE_BYTES, transformResponse: [(value) => value] });
         if (typeof response.data !== "string") throw new Error("Plugin response is not text");

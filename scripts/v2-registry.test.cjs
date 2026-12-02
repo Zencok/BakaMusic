@@ -83,12 +83,13 @@ const { default: LogStore } = load(shared + "main/playback-log-store.ts", {
     "@/common/error-util": { toError: (error) => error }, "../playback-log": logTypes,
 });
 const downloads = new Map();
+const downloadOptions = [];
 const lxImportStore = load(shared + "main/lx-import-store.ts");
 const retiredMetadata = load(shared + "main/retired-metadata.ts");
 const retiredStore = load(shared + "main/retired-store.ts");
 const { PluginManager } = load(shared + "main/index.ts", {
     electron: { app, ipcMain: { handle: (name, callback) => handlers.set(name, callback) } },
-    axios: { get: async (url) => { const parsed = new URL(url); parsed.searchParams.delete("_bakamusic_cache");
+    axios: { get: async (url, options) => { downloadOptions.push(options); const parsed = new URL(url); parsed.searchParams.delete("_bakamusic_cache");
         const code = downloads.get(parsed.toString()); if (code === undefined) throw new Error("missing fixture URL"); return { data: code }; } },
     "@/common/constant": { localPluginHash: "本地", localPluginName: "本地" },
     "@/common/error-util": { toError: (error) => error }, "@shared/app-config/main": config,
@@ -267,5 +268,5 @@ async function main() {
     }
 }
 module.exports = { main, load, Methods, Plugin, Host, PluginManager, LogStore, app, config, configuration,
-    handlers, downloads, taskRoot, provider, providerId, resolver, resolverId, logTypes, security, sourceAccess, retiredMetadata, retiredStore };
+    handlers, downloads, downloadOptions, taskRoot, provider, providerId, resolver, resolverId, logTypes, security, sourceAccess, retiredMetadata, retiredStore };
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

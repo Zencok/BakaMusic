@@ -357,8 +357,10 @@ async function pluginImportUiTests() {
             assert.deepEqual(modal.hints, [`plugin_management_page.import_${kind}_hint`]);
             await modal.onOk("  https://example.test/unmarked-obfuscated.js  ");
             assert.deepEqual(installs.at(-1), { source: "url", input: "https://example.test/unmarked-obfuscated.js", options: { kind } });
+            await modal.onOk("  http://example.test/plugin.js  ");
+            assert.deepEqual(installs.at(-1), { source: "url", input: "http://example.test/plugin.js", options: { kind } }, "HTTP is accepted for every import format");
             const count = installs.length;
-            await assert.rejects(modal.onOk("http://example.test/insecure.js"));
+            await assert.rejects(modal.onOk("ftp://example.test/plugin.js"));
             assert.equal(installs.length, count, "invalid URL must not reach install transport");
         }
         activePlugins = [{ ...v2, kind: "provider" }];
