@@ -10,6 +10,8 @@ await PluginManager.completeRetiredMigration(ticket.id, ticket.targetId);
 
 The public `migratePluginData(aliases)` promise resolves only after the library, preferences, statistics and live player state have been updated. Failures propagate to the caller for retry with the same aliases. It uses existing Dexie stores, application services and player controls. `backup.ts` retains before-state snapshots in `pluginMigrationDB`; `model.ts` contains identity and collision rules; `persistence.ts` applies the library transaction.
 
+Static declarations may use primitive expressions and preceding constants. If later script code prevents automatic verification of the final platform, the UI shows the declared platform in its confirmation dialog and passes it as the optional third `beginRetiredMigration` argument only after confirmation. Main requires an exact declaration match, rejects ambiguous owners, and pins both the source digest and target before granting aliases. Legacy code is never executed to identify or migrate it.
+
 Validation: `npm run test:plugin-migration` and `npm run smoke:package`. The packaged smoke clicks the migration UI against real IndexedDB and verifies the retained playlist and LX resolver.
 
 The user can explicitly remove a retired installation after a failed partial migration. After main confirms removal, the UI calls `releaseSuspendedPluginMigrationForRemoval(targetId)`. It releases only an idle failed operation whose aliases all point to that target. Already migrated records, unmigrated records and the durable before-state snapshots remain available; removal neither rolls data back nor finishes the remaining data migration. An active operation or a different target cannot release the guards.

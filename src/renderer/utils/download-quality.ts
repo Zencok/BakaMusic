@@ -31,8 +31,12 @@ export async function promptDownloadWithQuality(
     const t = i18n.t.bind(i18n);
     const defaultValue = AppConfig.getConfig("download.defaultQuality");
 
-    const declared = validItems.map((item) => PluginManager.getMediaQualityKeys(item)).filter((qualities) => qualities.length);
-    const allowedQualities = declared.length ? declared.reduce((common, qualities) => common.filter((quality) => qualities.includes(quality))) : undefined;
+    // Batch selection expresses a preference. Each track resolves its own
+    // supported tier using the downloader's configured fallback order.
+    const declared = validItems.map((item) => PluginManager.getMediaQualityKeys(item));
+    const allowedQualities = declared.every((qualities) => qualities.length)
+        ? [...new Set(declared.flat())]
+        : undefined;
     let choices = getPreferredQualityChoices(t, undefined, allowedQualities);
     if (validItems.length === 1) {
         const validItem = validItems[0];
@@ -41,6 +45,7 @@ export async function promptDownloadWithQuality(
         }
         const result = await resolveMusicQualityChoices(validItem, t);
         choices = result.choices;
+        validItems[0] = result.detailMusic;
 
         if (!choices.length) {
             toast.warn(t("music_bar.no_music_quality_available"));

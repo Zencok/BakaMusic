@@ -97,6 +97,18 @@ function getRemoteSourceFromUrl(value: string): RemotePluginSource {
     url.hash = "";
     return { url: url.toString(), sha256: parseExpectedSha256(expected) };
 }
+function getSubscriptionSource(value: string, subscriptionUrl?: string): RemotePluginSource {
+    const url = new URL(value, subscriptionUrl);
+    if (subscriptionUrl && url.protocol === "http:") {
+        const parent = new URL(subscriptionUrl);
+        const secure = new URL(url);
+        secure.protocol = "https:";
+        // A secure catalog may retain old absolute links to its own host.
+        // Only upgrade those links; never download a package over HTTP.
+        if (parent.protocol === "https:" && secure.origin === parent.origin) url.protocol = "https:";
+    }
+    return getRemoteSourceFromUrl(url.toString());
+}
 function getIntegrityPath(pluginPath: string) {
     return `${pluginPath}.integrity.json`;
 }
@@ -231,9 +243,9 @@ export class PluginManager {
         ipcMain.handle("@shared/plugin-manager/uninstall-plugin", async (event, id) => {
             assertIpcSender(event, ["main"]); assertString(id, "plugin ID", 128); return this.uninstallPlugin(id);
         });
-        ipcMain.handle("@shared/plugin-manager/begin-retired-migration", async (event, id, targetId) => {
-            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
-            await this.whenReady(); return this.beginRetiredMigration(id, targetId);
+        ipcMain.handle("@shared/plugin-manager/begin-retired-migration", async (event, id, targetId, confirmedPlatform) => {
+            assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId, confirmedPlatform], 1024);
+            await this.whenReady(); return this.beginRetiredMigration(id, targetId, confirmedPlatform);
         });
         ipcMain.handle("@shared/plugin-manager/complete-retired-migration", async (event, id, targetId) => {
             assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
@@ -471,6 +483,7 @@ export class PluginManager {
                     const sidecar = await this.retiredMigrations.readSource(getIntegrityPath(filePath), true, MAX_MANIFEST_BYTES);
                     if (sidecar !== undefined && JSON.parse(sidecar).sha256 !== entry.sourceHash) throw new Error("Retired plugin integrity verification failed");
                     if (metadata.platform && !this.isReservedRetiredIdentity(metadata.platform)) entry.platform = metadata.platform;
+                    if (metadata.declaredPlatform && !this.isReservedRetiredIdentity(metadata.declaredPlatform)) entry.declaredPlatform = metadata.declaredPlatform;
                 } catch (error) {
                     entry.message = toError(error).message;
                 }
@@ -523,7 +536,7 @@ export class PluginManager {
         if ([record.platform, record.sourceHash, record.targetId].some((id) => this.installedMigrations.touches(id))) {
             throw new Error("plugin_migration_busy: A pending installed migration uses this provider");
         }
-        if (entries.some((candidate) => candidate.id !== record.id && candidate.platform === record.platform)
+        if (entries.some((candidate) => candidate.id !== record.id && (candidate.platform === record.platform || candidate.declaredPlatform === record.platform))
             || this.retiredMigrations.pending().some((candidate) => candidate.id !== record.id && candidate.platform === record.platform)) {
             const message = "migration_ambiguous_owner: Multiple retired installations share this platform; remove the extra installations before migrating";
             throw Object.assign(new Error(message), { code: "migration_ambiguous_owner" });
@@ -532,10 +545,17 @@ export class PluginManager {
             if (alias !== record.targetId && this.installed.has(alias)) throw new Error("A legacy migration alias belongs to another installed plugin");
         }
     }
-    beginRetiredMigration(id: string, targetId: string) {
+    beginRetiredMigration(id: string, targetId: string, confirmedPlatform?: string) {
         this.validateRetiredIds(id, targetId);
+        if (confirmedPlatform !== undefined) {
+            assertString(confirmedPlatform, "confirmed retired platform", 128);
+            if (this.isReservedRetiredIdentity(confirmedPlatform)) throw new Error("Confirmed retired platform is reserved or invalid");
+        }
         return this.serialize(async () => {
             const pinned = this.retiredMigrations.get(id);
+            if (pinned && confirmedPlatform !== undefined && confirmedPlatform !== pinned.platform) {
+                throw new Error("migration_identity_unavailable: Confirmed platform does not match the pinned migration");
+            }
             if (pinned && pinned.targetId !== targetId) throw new Error("Migration is pinned to the originally selected target; retry that target");
             if (this.installedMigrations.touches(targetId)) throw new Error("plugin_migration_busy");
             if (pinned?.phase === "complete") {
@@ -544,7 +564,7 @@ export class PluginManager {
                 if (await this.retiredMigrations.readSource(pinned.path, true) === undefined) return this.migrationResult(pinned);
                 const entries = await this.readRetiredDirectories();
                 const entry = entries.find((candidate) => candidate.id === id);
-                if (!entry || entry.message || entry.platform !== pinned.platform || entry.sourceHash !== pinned.sourceHash) {
+                if (!entry || entry.message || (entry.platform !== pinned.platform && entry.declaredPlatform !== pinned.platform) || entry.sourceHash !== pinned.sourceHash) {
                     throw new Error("migration_identity_unavailable: Recreated retired source does not match the completed migration");
                 }
                 this.migrationTarget(targetId, pinned);
@@ -566,13 +586,14 @@ export class PluginManager {
             // Refresh static ownership before granting aliases, without executing legacy code.
             const entries = await this.readRetiredDirectories();
             const entry = entries.find((candidate) => candidate.id === id);
-            if (!entry || entry.reason !== "legacy_format" || !entry.platform || !entry.sourceHash || entry.message
-                || this.isReservedRetiredIdentity(entry.platform)) {
-                const message = "migration_identity_unavailable: The retired plugin has no verified static platform identity";
+            const platform = entry?.platform ?? (confirmedPlatform === entry?.declaredPlatform ? entry?.declaredPlatform : undefined);
+            if (!entry || entry.reason !== "legacy_format" || !platform || !entry.sourceHash || entry.message
+                || this.isReservedRetiredIdentity(platform) || (confirmedPlatform !== undefined && confirmedPlatform !== platform)) {
+                const message = "migration_identity_unavailable: The retired platform must be verified or explicitly confirmed from its declaration";
                 throw Object.assign(new Error(message), { code: "migration_identity_unavailable" });
             }
-            this.assertRetiredAliases({ id, platform: entry.platform, sourceHash: entry.sourceHash, targetId }, entries);
-            const record: RetiredMigrationRecord = { id, path: entry.path, platform: entry.platform, sourceHash: entry.sourceHash,
+            this.assertRetiredAliases({ id, platform, sourceHash: entry.sourceHash, targetId }, entries);
+            const record: RetiredMigrationRecord = { id, path: entry.path, platform, sourceHash: entry.sourceHash,
                 sidecarHash: await this.retiredMigrations.sidecarHash(entry.path), targetId, targetName: target.name,
                 targetSourceId: target.manifest.sourceId, name: entry.name, version: entry.version, author: entry.author, phase: "pinned" };
             const result = this.migrationResult(record);
@@ -889,7 +910,7 @@ export class PluginManager {
                 if (seenIds.has(entry.id)) throw new Error("V2 plugin catalog contains duplicate package IDs");
                 seenIds.add(entry.id);
             }
-            const remote = getRemoteSourceFromUrl(source ? new URL(url, source.url).toString() : url);
+            const remote = getSubscriptionSource(url, source?.url);
             remote.expectedPackageId = entry.id ?? this.plugins.find((plugin) => plugin.sourceUrl === remote.url)?.id;
             remote.sha256 = parseExpectedSha256(entry.sha256 ?? entry.integrity ?? remote.sha256);
             if (entry.signature !== undefined) {

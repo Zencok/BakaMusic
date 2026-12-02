@@ -399,6 +399,7 @@
         "migrate_to": "Migrate to {{name}}?",
         "migration_confirm": "Move favorites, playlists, history and other linked data from “{{source}}” to “{{target}}”. Both plugins must use the same music platform and song/playlist IDs. Affected playback pauses. The old plugin file is removed after success; an incomplete migration keeps it for retry.",
         "migration_target": "Replacement music plugin",
+        "migration_declared_platform_confirm": "This old script declares “{{platform}}”, but its final platform cannot be verified without running it. Confirm that your saved records use this platform and that the replacement uses the same song and playlist IDs before continuing.",
         "choose_migration_target": "Choose a matching music plugin",
         "confirm_migration": "Confirm migration",
         "migration_source_hint": "Choose a replacement for the same music platform. LX resolvers provide playback separately.",

@@ -853,7 +853,7 @@ assert.match(
 );
 assert.match(
     sideBarSource,
-    /useSortedSupportedPlugins\(\s*\["entities\.get", "media\.resolve"\],\s*"any",\s*"provider"/,
+    /useSortedSupportedPlugins\(\s*\["links\.resolve", "entities\.get", "media\.resolve"\],\s*"any",\s*"provider"/,
 );
 assert.match(mySheetsSource, /useSortedSupportedPlugins\([\s\S]*?\["links\.resolve", "collections\.members"\][\s\S]*?"all"[\s\S]*?"provider"/);
 assert.doesNotMatch(mySheetsSource, /PlayMusicById|iconName="identification"/);
@@ -879,7 +879,7 @@ assert.match(pluginInputPanelSource, /className="plugin-input-field"/);
 assert.match(pluginInputPanelSource, /className="plugin-input-hints"/);
 assert.doesNotMatch(pluginInputPanelSource, /plugin-input-intro/);
 assert.match(playMusicByIdSource, /<PluginInputPanel/);
-assert.match(playMusicByIdSource, /hintMethod="entities.get"/);
+assert.match(playMusicByIdSource, /hintMethod="links.resolve"/);
 assert.match(playMusicByIdSource, /playMusicByPluginId\(plugin, id\)/);
 assert.match(playMusicByIdSource, /playByIdPluginHash/);
 assert.match(playMusicByIdSource, /initialPluginHash=\{rememberedPluginHash\}/);

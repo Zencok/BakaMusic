@@ -43,7 +43,7 @@ exposeInMainWorld("@shared/plugin-manager", {
     },
     invoke,
     reloadPlugins,
-    beginRetiredMigration: (id: string, targetId: string): Promise<IPlugin.RetiredMigration> => ipcRenderer.invoke("@shared/plugin-manager/begin-retired-migration", id, targetId),
+    beginRetiredMigration: (id: string, targetId: string, confirmedPlatform?: string): Promise<IPlugin.RetiredMigration> => ipcRenderer.invoke("@shared/plugin-manager/begin-retired-migration", id, targetId, confirmedPlatform),
     completeRetiredMigration: (id: string, targetId: string): Promise<void> => ipcRenderer.invoke("@shared/plugin-manager/complete-retired-migration", id, targetId),
     removeRetiredPlugin: (id: string): Promise<void> => ipcRenderer.invoke("@shared/plugin-manager/remove-retired-plugin", id),
     beginInstalledMigration: (id: string, targetId: string): Promise<IPlugin.RetiredMigration> => ipcRenderer.invoke("@shared/plugin-manager/begin-installed-migration", id, targetId),

@@ -26,16 +26,42 @@ async function main() {
     const entry = (manager, id) => manager.registryState.retiredPlugins.find((value) => value.id === id);
     try {
         const literal = String.raw`module.exports = { "platform": "\u7f51\u6613\u4e91\u97f3\u4e50", name: 'Readable \'name\'', author: "Tos\x6bysun", version: '1.2.3' };`;
-        assert.deepEqual(parse(literal), { platform: "网易云音乐", name: "Readable 'name'", author: "Toskysun", version: "1.2.3" });
+        assert.deepEqual(parse(literal), { platform: "网易云音乐", declaredPlatform: "网易云音乐", name: "Readable 'name'", author: "Toskysun", version: "1.2.3" });
         const compiled = `var factory = function(module, exports) { module.exports = /[{}]/.test('') ? {} : {}; };\nmodule.exports={platform:'Minified provider',version:'2',author:'Author', search:()=>\`https://example.com/\${1}\`};`;
         assert.equal(parse(compiled).name, "Minified provider");
         assert.equal(parse(compiled).platform, "Minified provider");
+        const computed = `const SUFFIX=' (community)'; const VERSION='2.'+'3'; const LABEL='Provider';
+            module.exports={platform:LABEL+(SUFFIX?SUFFIX:''),version:VERSION,author:'Author'};`;
+        assert.deepEqual(parse(computed), { platform: "Provider (community)", declaredPlatform: "Provider (community)", name: "Provider (community)", version: "2.3", author: "Author" });
+        assert.equal(parse(`const LABEL='Provider'; module.exports={platform:LABEL}; (()=>{const plugin=module.exports;plugin.search=()=>[];})();`).name, "Provider");
+        assert.equal(parse(`const LABEL='Provider'; module.exports={platform:LABEL}; (()=>{const plugin=module.exports;plugin.platform='Other';})();`).platform, undefined);
+        assert.equal(parse(`const LABEL='Provider'; module.exports={platform:LABEL}; (()=>{const plugin=module.exports;plugin.platform='Other';})();`).declaredPlatform, "Provider");
+        assert.equal(parse(`const module={};module.exports={platform:'Shadowed'};`).declaredPlatform, undefined);
+        assert.equal(parse(`module.exports={platform:'A',...unknown};`).declaredPlatform, undefined);
+        assert.equal(parse(`module.exports={platform:'literal'+'expression'};`).platform, "literalexpression");
+        for (const expression of [
+            `getName()`, `String('Unsafe')`, `({toString(){throw Error('executed')}})+'unsafe'`,
+            `globalThis.__retiredMetadataExecuted=true`, `(()=>{throw Error('executed')})()`,
+            `unknown ? 'A' : 'B'`, `'A'.constructor('return process')()`,
+        ]) assert.equal(parse(`module.exports={platform:${expression}};`).name, undefined);
+        assert.equal(globalThis.__retiredMetadataExecuted, undefined, "static metadata never executes source expressions");
+        for (const source of [
+            `let LABEL='A';module.exports={platform:LABEL};`,
+            `var LABEL='A';module.exports={platform:LABEL};`,
+            `const LABEL=OTHER;const OTHER='A';module.exports={platform:LABEL};`,
+            `const LABEL=LABEL;module.exports={platform:LABEL};`,
+            `const {LABEL}={LABEL:'A'};module.exports={platform:LABEL};`,
+            `{const LABEL='A';}module.exports={platform:LABEL};`,
+            `const LABEL='A';const module={};module.exports={platform:LABEL};`,
+            `const LABEL='A';module.exports={platform:LABEL};exports.platform='B';`,
+        ]) assert.equal(parse(source).platform, undefined, source);
+        const longChain = Array.from({ length: 40 }, (_, index) => `const V${index}=${index ? `V${index - 1}` : "'A'"};`).join("");
+        assert.equal(parse(`${longChain}module.exports={platform:V39};`).name, undefined, "static resolution has a depth bound");
         for (const source of [
             `// module.exports={platform:'comment'}\nconst unrelated={platform:'nested'};`,
             `const text="module.exports={platform:'string'}";module.exports={nested:{platform:'nested'}};`,
             `module.exports={get platform(){throw new Error('getter ran')}};`,
             "module.exports={platform:`dynamic${1}`};",
-            `module.exports={platform:'literal'+'expression'};`,
             `module.exports={platform:'A',platform:'B'};`,
             `module.exports={platform:'A',get platform(){return 'B'}};`,
             String.raw`module.exports={platform:'A',pl\u0061tform:'B'};`,
@@ -66,6 +92,7 @@ async function main() {
         assert.notEqual(original.id, original.sourceHash, "path ID is never the code identity");
         assert.equal(entry(manager, unknown.id).name, "", "an opaque filename delegates to translated UI fallback");
         assert.equal(entry(manager, badHash.id).platform, undefined);
+        assert.equal(entry(manager, badHash.id).declaredPlatform, undefined, "failed integrity cannot offer a confirmable declaration");
         assert.match(entry(manager, badHash.id).message, /filename does not match/);
         assert.match(entry(manager, hash(oversized)).message, /accepted size/);
         const providerFile = path.join(taskRoot, "provider.js"); fs.writeFileSync(providerFile, provider());
@@ -75,7 +102,7 @@ async function main() {
         await manager.installPluginFromLocalFile(alternate);
         const resolverFile = path.join(taskRoot, "resolver.js"); fs.writeFileSync(resolverFile, resolver);
         await manager.installPluginFromLocalFile(resolverFile);
-        const begin = (id, target = providerId, role = "main") => handlers.get("@shared/plugin-manager/begin-retired-migration")({ role }, id, target);
+        const begin = (id, target = providerId, role = "main", confirmedPlatform) => handlers.get("@shared/plugin-manager/begin-retired-migration")({ role }, id, target, confirmedPlatform);
         const complete = (id, target = providerId) => handlers.get("@shared/plugin-manager/complete-retired-migration")({ role: "main" }, id, target);
         for (const role of ["mv", "lrc", "minimode", "extension"]) {
             await assert.rejects(begin(original.id, providerId, role));
@@ -90,6 +117,30 @@ async function main() {
         await assert.rejects(begin(original.id), /enabled V2 provider/);
         configuration["private.pluginMeta"] = {};
         await assert.rejects(begin(unknown.id), /migration_identity_unavailable/);
+        const wrappedCode = `const LABEL='Wrapped provider'; const VERSION='2.0'; module.exports={platform:LABEL,version:VERSION};
+            (()=>{const plugin=module.exports;plugin.search=()=>[];plugin.qualities=['standard'];})();`;
+        const wrapped = writeLegacy(wrappedCode);
+        await manager.loadAllPlugins();
+        assert.equal(entry(manager, wrapped.id).platform, undefined, "wrappers never grant automatic platform ownership");
+        assert.equal(entry(manager, wrapped.id).declaredPlatform, "Wrapped provider");
+        await assert.rejects(begin(wrapped.id), /migration_identity_unavailable/);
+        await assert.rejects(begin(wrapped.id, providerId, "main", "Other platform"), /migration_identity_unavailable/);
+        const wrappedDuplicate = writeLegacy(wrappedCode, "wrapped-duplicate.js", otherRoot);
+        await assert.rejects(begin(wrapped.id, providerId, "main", "Wrapped provider"), /migration_ambiguous_owner/);
+        await manager.loadAllPlugins(); await manager.removeRetiredPlugin(wrappedDuplicate.id);
+        for (const confirmation of [null, {}, "constructor", "x".repeat(129), "bad\nplatform"]) {
+            await assert.rejects(begin(wrapped.id, providerId, "main", confirmation));
+        }
+        const wrappedTicket = await begin(wrapped.id, providerId, "main", "Wrapped provider");
+        assert.deepEqual(wrappedTicket.aliases, { "Wrapped provider": providerId, [wrapped.sourceHash]: providerId });
+        await assert.rejects(begin(wrapped.id, providerId, "main", "Other platform"), /migration_identity_unavailable/);
+        assert.deepEqual(await begin(wrapped.id), wrappedTicket, "the confirmed platform remains pinned for retries");
+        await complete(wrapped.id);
+        writeLegacy(wrappedCode);
+        await manager.loadAllPlugins();
+        assert.deepEqual(await begin(wrapped.id), wrappedTicket, "unchanged recreated source retains the exact confirmed declaration");
+        await complete(wrapped.id);
+        assert.equal(fs.existsSync(sentinel), false, "all legacy identification and migration remain syntax-only");
         const duplicate = writeLegacy(`module.exports={platform:'网易云音乐'};`, "duplicate.js", otherRoot);
         await assert.rejects(begin(original.id), /migration_ambiguous_owner/);
         await manager.loadAllPlugins(); await manager.removeRetiredPlugin(duplicate.id);

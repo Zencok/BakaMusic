@@ -49,6 +49,30 @@ async function main() {
         const localSubscription = path.join(taskRoot, "flutter-subscription.json");
         fs.writeFileSync(localSubscription, JSON.stringify({ plugins: [{ srcUrl: childUrl }] }));
         await manager.installPluginFromLocalFile(localSubscription);
+        const secureCatalog = "https://plugins.example/secure-subscription?source=fixture";
+        const secureChild = "https://plugins.example/secure-child?source=fixture";
+        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ id: providerId, url: secureChild.replace("https:", "http:") }] }));
+        downloads.set(secureChild, provider("1.0.2"));
+        await manager.installPluginFromRemoteUrl(secureCatalog);
+        assert.equal(manager.plugins[0].manifest.version, "1.0.2", "same-origin HTTP links in HTTPS subscriptions use HTTPS");
+        assert.equal(manager.plugins[0].sourceUrl, secureChild, "updates retain the secure package URL and query");
+        for (const unsafeUrl of ["http://other.example/child", "http://plugins.example:8080/child"]) {
+            downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: unsafeUrl }] }));
+            await assert.rejects(manager.installPluginFromRemoteUrl(secureCatalog));
+        }
+        fs.writeFileSync(localSubscription, JSON.stringify({ plugins: [{ url: "http://plugins.example/child" }] }));
+        await assert.rejects(manager.installPluginFromLocalFile(localSubscription), "local catalogs cannot authorize an HTTP package download");
+        const lxChild = "https://plugins.example/lx-child?source=fixture";
+        const lxSource = `/** @name Subscription LX fixture */
+lx.on('request',()=> 'https://fixture.invalid/song');
+lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});`;
+        downloads.set(secureCatalog, JSON.stringify({ plugins: [{ url: lxChild.replace("https:", "http:") }] }));
+        downloads.set(lxChild, lxSource);
+        await manager.installPluginFromRemoteUrl(secureCatalog);
+        const lxPlugin = manager.plugins.find((plugin) => plugin.sourceUrl === lxChild);
+        assert.equal(lxPlugin.manifest.kind, "resolver", "secure subscription links retain native LX import support");
+        assert.equal(fs.readFileSync(`${lxPlugin.path}.lx-source`, "utf8"), lxSource);
+        await manager.uninstallPlugin(lxPlugin.id);
         // The remaining fixtures intentionally reinstall the original version.
         await manager.uninstallPlugin(providerId);
         await manager.installPluginFromRemoteUrl("https://plugins.example/plugin");

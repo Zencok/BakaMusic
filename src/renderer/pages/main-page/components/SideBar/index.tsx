@@ -91,7 +91,7 @@ export default function SideBar() {
     const routePathMatch = useMatch("/main/:routePath");
     const { t } = useTranslation();
     const playByIdPlugins = useSortedSupportedPlugins(
-        ["entities.get", "media.resolve"],
+        ["links.resolve", "entities.get", "media.resolve"],
         "any",
         "provider",
     );

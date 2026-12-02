@@ -143,6 +143,7 @@ declare namespace IPlugin {
     reason: "legacy_format" | "invalid_v2" | "duplicate_id";
     message?: string;
     platform?: string;
+    declaredPlatform?: string;
     version?: string;
     author?: string;
     sourceHash?: string;

@@ -15,7 +15,7 @@ interface IMod {
     onPlaybackLogAppended(callback: (entry: PluginPlaybackLogEntry) => void): () => void;
     invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capability: T, request: IPlugin.Requests[T]): Promise<PluginInvocationResult<IPlugin.Results[T]>>;
     reloadPlugins(): Promise<void>;
-    beginRetiredMigration(id: string, targetId: string): Promise<IPlugin.RetiredMigration>;
+    beginRetiredMigration(id: string, targetId: string, confirmedPlatform?: string): Promise<IPlugin.RetiredMigration>;
     completeRetiredMigration(id: string, targetId: string): Promise<void>;
     removeRetiredPlugin(id: string): Promise<void>;
     beginInstalledMigration(id: string, targetId: string): Promise<IPlugin.RetiredMigration>;

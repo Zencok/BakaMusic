@@ -40,7 +40,8 @@ function load(relative) {
     const module = { exports: {} };
     cache.set(filename, module);
     const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+        fileName: filename,
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
     }).outputText;
     new Function("require", "module", "exports", output)((name) => {
         if (Object.hasOwn(stubs, name)) return stubs[name];
@@ -127,6 +128,54 @@ async function main() {
         assert.deepEqual(calls.pop(), ["setResolverBinding", providerId, resolverId]);
         await manager.setResolverBinding(providerId, null);
         assert.deepEqual(calls.pop(), ["setResolverBinding", providerId, null], "clearing a selection is explicit");
+        let popover;
+        let download;
+        stubs["@/renderer/components/QualitySelectPopover"] = { showQualitySelectPopover: (value) => { popover = value; } };
+        stubs["@/renderer/core/downloader"] = { isDownloaded: (item) => item.downloaded === true, startDownload: (...args) => { download = args; } };
+        stubs["@/shared/i18n/renderer"] = { i18n: { language: "en", t: translate } };
+        stubs["react-toastify"] = { toast: { warn() {}, success() {} } };
+        const { promptDownloadWithQuality } = load("src/renderer/utils/download-quality.ts");
+        const batch = [track(1, { qualities: { master: {} } }), track(2, { qualities: { "128k": {}, flac: {} } })];
+        await promptDownloadWithQuality(batch);
+        assert.deepEqual(popover.choices.map((choice) => choice.value), ["master", "flac", "128k"], "batch quality preference uses all declared tiers rather than their intersection");
+        popover.onSelect("flac");
+        assert.deepEqual(download, [batch, "flac"], "each original track reaches the downloader for individual fallback");
+        await promptDownloadWithQuality([batch[0], track(3)]);
+        assert.ok(popover.choices.some((choice) => choice.value === "320k"), "unknown metadata must not restrict the whole batch to one track's tier");
+        const previousPopover = popover;
+        await promptDownloadWithQuality([track(4, { platform: localPluginName }), track(5, { downloaded: true })]);
+        assert.equal(popover, previousPopover, "local and downloaded tracks remain excluded");
+
+        let played;
+        let closed = 0;
+        stubs["../.."] = { hideModal: () => { closed++; } };
+        stubs["react-i18next"] = { useTranslation: () => ({ t: translate }) };
+        stubs["@renderer/core/track-player"] = {
+            playMusic: async (item) => { played = item; },
+            playMusicByPluginId: async () => { throw Error("resolved inputs must bypass bare-ID playback"); },
+        };
+        stubs["@/renderer/utils/user-perference"] = { getUserPreference() {}, setUserPreference() {} };
+        stubs["../PluginInputPanel"] = () => null;
+        const modalPath = "src/renderer/components/Modal/templates/PlayMusicById/index.tsx";
+        const PlayMusicById = load(modalPath).default;
+        const plugin = delegate(providerId, ["links.resolve", "entities.get", "media.resolve"]);
+        updatePlugins([plugin]);
+        updateRegistry({ retiredPlugins: [], resolverBindings: [] });
+        invocation = async (_plugin, capability, request) => {
+            assert.equal(capability, "links.resolve");
+            assert.deepEqual(request, { url: "https://music.example/song/42", kind: "music" });
+            return { ...track(42), type: "music", title: "Resolved title", qualities: { flac: {} } };
+        };
+        await PlayMusicById({ plugins: [plugin] }).props.onSubmit(plugin, "https://music.example/song/42");
+        assert.equal(played.id, 42, "link import preserves numeric canonical IDs");
+        assert.equal(played.title, "Resolved title");
+        assert.deepEqual(played.qualities, { flac: {} });
+        assert.equal(closed, 1);
+        for (const invalid of [null, { ...track(42), platform: otherProvider }, { ...track(42), type: "sheet" }]) {
+            invocation = async () => invalid;
+            await assert.rejects(PlayMusicById({ plugins: [plugin] }).props.onSubmit(plugin, "https://music.example/song/42"));
+        }
+        assert.equal(closed, 1, "invalid link results must keep the dialog open");
         console.log("v2-quality: declared tiers, canonical metadata calls, disabled sources, local downloads, typed cache identity and explicit bindings passed");
     } finally { global.window = previousWindow; }
 }

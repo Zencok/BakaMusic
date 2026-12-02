@@ -22,6 +22,7 @@
 
   & .retired-plugin-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
   }
@@ -39,7 +40,7 @@
 
   & .retired-plugin-identity {
     min-width: 0;
-    flex: 1;
+    flex: 1 1 12rem;
 
     & h3 {
       margin: 0;
@@ -136,8 +137,9 @@
   }
 
   & .retired-plugin-remove-button {
-    border-color: transparent;
-    background: transparent;
+    flex-shrink: 0;
+    border-color: var(--appInteractiveBorder);
+    background: var(--appInteractiveSurface);
     color: var(--appTextSecondary);
 
     &:hover:enabled {

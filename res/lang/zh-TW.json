@@ -399,6 +399,7 @@
         "migrate_to": "遷移到 {{name}}？",
         "migration_confirm": "將「{{source}}」的收藏、歌單、播放記錄及其他關聯資料遷移到「{{target}}」。請確認兩個插件使用同一音樂平台的歌曲和歌單編號。遷移時暫停相關播放；成功後移除舊插件檔案，未完成時保留舊檔案並可繼續重試。",
         "migration_target": "新版音樂插件",
+        "migration_declared_platform_confirm": "舊腳本宣告的平台為「{{platform}}」，但無法在不執行腳本的情況下驗證最終平台。繼續前，請確認現有紀錄使用此平台，且替換插件使用相同的歌曲和歌單編號。",
         "choose_migration_target": "請選擇對應的音樂插件",
         "confirm_migration": "確認遷移",
         "migration_source_hint": "請選擇同一音樂平台的新版插件，LX 解析不作為遷移目標。",
