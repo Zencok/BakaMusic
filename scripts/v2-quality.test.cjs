@@ -161,21 +161,122 @@ async function main() {
         const plugin = delegate(providerId, ["links.resolve", "entities.get", "media.resolve"]);
         updatePlugins([plugin]);
         updateRegistry({ retiredPlugins: [], resolverBindings: [] });
+        const submit = (input, selected = plugin, plugins = [plugin]) => PlayMusicById({ plugins }).props.onSubmit(selected, input);
+        const url = "https://music.example/share/track?track_id=6906598789693081602&auto_play_bgm=1";
         invocation = async (_plugin, capability, request) => {
-            assert.equal(capability, "links.resolve");
-            assert.deepEqual(request, { url: "https://music.example/song/42", kind: "music" });
-            return { ...track(42), type: "music", title: "Resolved title", qualities: { flac: {} } };
+            if (capability === "links.resolve") {
+                assert.deepEqual(request, { url, kind: "music" });
+                return { platform: providerId, id: "6906598789693081602", type: "music" };
+            }
+            assert.equal(capability, "entities.get");
+            assert.deepEqual(request.entity, { platform: providerId, id: "6906598789693081602", type: "music" });
+            return track("6906598789693081602", { title: "Hydrated title", qualities: { flac: {} } });
         };
-        await PlayMusicById({ plugins: [plugin] }).props.onSubmit(plugin, "https://music.example/song/42");
-        assert.equal(played.id, 42, "link import preserves numeric canonical IDs");
-        assert.equal(played.title, "Resolved title");
+        await submit(url);
+        assert.equal(played.id, "6906598789693081602");
+        assert.equal(played.title, "Hydrated title", "minimal link references must be hydrated before playback");
         assert.deepEqual(played.qualities, { flac: {} });
         assert.equal(closed, 1);
-        for (const invalid of [null, { ...track(42), platform: otherProvider }, { ...track(42), type: "sheet" }]) {
-            invocation = async () => invalid;
-            await assert.rejects(PlayMusicById({ plugins: [plugin] }).props.onSubmit(plugin, "https://music.example/song/42"));
+        invocation = async (_plugin, capability, request) => {
+            assert.equal(capability, "entities.get", "JSON is already an entity and must bypass links.resolve");
+            assert.equal(request.entity.id, "7458498428407220259");
+            return { platform: providerId, id: request.entity.id, type: "music" };
+        };
+        const jsonSong = JSON.stringify({ platform: providerId, name: "恋曲1990", id: "7458498428407220259" });
+        await submit(jsonSong);
+        assert.equal(played.id, "7458498428407220259");
+        assert.equal(played.title, "恋曲1990", "name is a title fallback when metadata does not provide one");
+        const otherPlugin = delegate(otherProvider, ["links.resolve", "entities.get", "media.resolve"]);
+        updatePlugins([plugin, otherPlugin]);
+        await submit(jsonSong, otherPlugin, [otherPlugin, plugin]);
+        assert.equal(played.platform, providerId, "JSON selects its exact available owner rather than the current default");
+        updatePlugins([plugin]);
+        for (const id of [42, "42"]) {
+            invocation = async (_plugin, capability, request) => {
+                assert.equal(capability, "entities.get");
+                assert.equal(request.entity.id, id);
+                return track(id);
+            };
+            await submit(JSON.stringify({ platform: providerId, id }));
+            assert.equal(played.id, id, "numeric and string entity IDs retain their type");
         }
-        assert.equal(closed, 1, "invalid link results must keep the dialog open");
+        invocation = async (_plugin, capability, request) => {
+            if (capability === "links.resolve") {
+                assert.deepEqual(request, { url: "42", kind: "music" });
+                return { platform: providerId, id: 42, type: "music" };
+            }
+            return track(42);
+        };
+        await submit("42");
+        assert.equal(played.id, 42, "raw IDs use the selected provider's canonical link resolution");
+        const successfulImports = closed;
+        const expectFailure = async (input = url, selected = plugin, plugins = [selected]) => {
+            played = undefined;
+            await assert.rejects(submit(input, selected, plugins));
+            assert.equal(played, undefined, "failed validation must prevent playback");
+            assert.equal(closed, successfulImports, "failed import must keep the dialog open");
+        };
+        calls.length = 0;
+        for (const input of [
+            JSON.stringify({ platform: otherProvider, id: "42" }),
+            JSON.stringify({ platform: providerId, id: null }),
+            JSON.stringify({ platform: providerId, id: {} }),
+            JSON.stringify({ platform: providerId, id: [] }),
+            JSON.stringify({ platform: providerId, id: " " }),
+            JSON.stringify({ platform: providerId, id: 7458498428407220259 }),
+            JSON.stringify({ platform: providerId, id: 42, type: "sheet" }),
+            "[]", "{broken", "",
+        ]) await expectFailure(input);
+        assert.equal(calls.length, 0, "invalid JSON and unknown owners must fail before invoking a provider");
+        for (const invalid of [null, { ...track(42), platform: otherProvider }, { ...track(42), type: "sheet" }, { ...track(null) }]) {
+            invocation = async () => invalid;
+            await expectFailure();
+        }
+        for (const invalid of [null, track(99), track("42"), track(42, { platform: otherProvider }), track(42, { type: "sheet" })]) {
+            invocation = async (_plugin, capability) => capability === "links.resolve" ? track(42) : invalid;
+            await expectFailure();
+        }
+        for (const failureAt of ["links.resolve", "entities.get"]) {
+            invocation = async (_plugin, capability) => {
+                if (capability === failureAt) throw new Error("provider request failed");
+                return track(42);
+            };
+            await expectFailure();
+        }
+        for (const staleAt of ["links.resolve", "entities.get"]) {
+            invocation = async (_plugin, capability) => {
+                if (capability === staleAt) updateRegistry({ retiredPlugins: [], resolverBindings: [] });
+                return track(42);
+            };
+            await expectFailure();
+        }
+        const disabled = delegate(providerId, ["links.resolve", "entities.get", "media.resolve"]);
+        configuration["private.pluginMeta"] = { [providerId]: { disabled: true } };
+        await expectFailure(url, disabled);
+        configuration["private.pluginMeta"] = {};
+        const linksOnly = delegate(providerId, ["links.resolve", "media.resolve"]);
+        updatePlugins([linksOnly]);
+        invocation = async (_plugin, capability) => {
+            assert.equal(capability, "links.resolve");
+            return track(42, { name: "Known name", title: "" });
+        };
+        await submit(url, linksOnly);
+        assert.equal(played.title, "Known name", "sources without entities.get preserve available metadata");
+        await submit(jsonSong, linksOnly);
+        assert.equal(played.title, "恋曲1990");
+        const detailsOnly = delegate(providerId, ["entities.get", "media.resolve"]);
+        updatePlugins([detailsOnly]);
+        invocation = async (_plugin, capability, request) => {
+            assert.equal(capability, "entities.get");
+            assert.equal(request.entity.id, "42");
+            return track("42");
+        };
+        await submit("42", detailsOnly);
+        assert.equal(played.title, "Song");
+        const beforePlaybackFailure = closed;
+        stubs["@renderer/core/track-player"].playMusic = async () => { throw new Error("playback failed"); };
+        await assert.rejects(submit("42", detailsOnly), /playback failed/);
+        assert.equal(closed, beforePlaybackFailure, "playback exceptions must not become import success");
         console.log("v2-quality: declared tiers, canonical metadata calls, disabled sources, local downloads, typed cache identity and explicit bindings passed");
     } finally { global.window = previousWindow; }
 }

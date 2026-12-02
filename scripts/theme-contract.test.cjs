@@ -880,7 +880,7 @@ assert.match(pluginInputPanelSource, /className="plugin-input-hints"/);
 assert.doesNotMatch(pluginInputPanelSource, /plugin-input-intro/);
 assert.match(playMusicByIdSource, /<PluginInputPanel/);
 assert.match(playMusicByIdSource, /hintMethod="links.resolve"/);
-assert.match(playMusicByIdSource, /playMusicByPluginId\(plugin, id\)/);
+assert.match(playMusicByIdSource, /await resolveInput\(/);
 assert.match(playMusicByIdSource, /playByIdPluginHash/);
 assert.match(playMusicByIdSource, /initialPluginHash=\{rememberedPluginHash\}/);
 assert.match(playMusicByIdSource, /onSelectedPluginChange=\{rememberPlayByIdPlugin\}/);
