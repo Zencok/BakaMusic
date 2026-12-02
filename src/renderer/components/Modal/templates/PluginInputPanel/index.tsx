@@ -22,7 +22,7 @@ interface IPluginInputPanelProps {
     hintTitle: string;
     hintMethod: string;
     hints: string[] | ((plugin: IPlugin.IPluginDelegate) => string[]);
-    maxLength: number;
+    maxLength?: number;
     cancelText: string;
     submitText: string;
     loadingText: string;

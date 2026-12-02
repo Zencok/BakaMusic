@@ -135,7 +135,7 @@
         "input_panel_hints": "輸入提示",
         "play_by_id_input_label": "歌曲 ID、分享連結或 JSON",
         "play_by_id_placeholder": "請輸入歌曲 ID、分享連結或歌曲 JSON",
-        "play_by_id_hint": "支援所選音源可識別的歌曲 ID、分享連結，或包含 platform、id 的歌曲 JSON；JSON 會使用與 platform 完全相符的可用音源。",
+        "play_by_id_hint": "支援所選音源可識別的歌曲 ID、分享連結，或新版歌曲引用 JSON：{\"providerId\":\"外掛套件 ID\",\"kind\":\"music\",\"id\":\"歌曲 ID\"}。JSON 依 providerId 選擇可用的來源外掛。",
         "play_by_id_qq_hint": "QQ 音樂通常需要輸入歌曲 mid，例如 001xfb602aGjbM。",
         "play_by_id_submit": "開始播放",
         "play_by_id_loading": "正在獲取歌曲資訊...",

@@ -61,7 +61,7 @@ const { localPluginName } = load("src/common/constant.ts");
 const providerId = "org.fixture.provider";
 const otherProvider = "org.fixture.other";
 const resolverId = "org.fixture.resolver";
-const delegate = (id, capabilities, extra = {}) => ({ id, platform: id, hash: id, name: id, capabilities, ...extra });
+const delegate = (id, capabilities, extra = {}) => ({ id, platform: id, hash: id, name: id, kind: "provider", capabilities, ...extra });
 const track = (id = 42, extra = {}) => ({ platform: providerId, id, title: "Song", artist: "Artist", ...extra });
 const translate = (key) => key;
 
@@ -180,24 +180,29 @@ async function main() {
         invocation = async (_plugin, capability, request) => {
             assert.equal(capability, "entities.get", "JSON is already an entity and must bypass links.resolve");
             assert.equal(request.entity.id, "7458498428407220259");
-            return { platform: providerId, id: request.entity.id, type: "music" };
+            return { platform: providerId, id: request.entity.id, type: "music", title: "恋曲1990" };
         };
-        const jsonSong = JSON.stringify({ platform: providerId, name: "恋曲1990", id: "7458498428407220259" });
+        const identity = load("src/common/music-identity.ts");
+        const jsonSong = identity.buildMusicSongCopyPayload(track("7458498428407220259", { title: "恋曲1990" }));
+        assert.deepEqual(JSON.parse(jsonSong), { providerId, kind: "music", id: "7458498428407220259" },
+            "copy and import must use the same SDK reference contract");
         await submit(jsonSong);
         assert.equal(played.id, "7458498428407220259");
-        assert.equal(played.title, "恋曲1990", "name is a title fallback when metadata does not provide one");
+        assert.equal(played.title, "恋曲1990", "V2 references hydrate display metadata through entities.get");
         const otherPlugin = delegate(otherProvider, ["links.resolve", "entities.get", "media.resolve"]);
         updatePlugins([plugin, otherPlugin]);
         await submit(jsonSong, otherPlugin, [otherPlugin, plugin]);
         assert.equal(played.platform, providerId, "JSON selects its exact available owner rather than the current default");
         updatePlugins([plugin]);
-        for (const id of [42, "42"]) {
+        assert.equal(PlayMusicById({ plugins: [plugin] }).props.maxLength, undefined,
+            "the input must not truncate copied V2 references before submission");
+        for (const id of [0, 42, "42", " ", "  opaque ID  ", "x".repeat(10000)]) {
             invocation = async (_plugin, capability, request) => {
                 assert.equal(capability, "entities.get");
                 assert.equal(request.entity.id, id);
                 return track(id);
             };
-            await submit(JSON.stringify({ platform: providerId, id }));
+            await submit(JSON.stringify({ providerId, kind: "music", id }));
             assert.equal(played.id, id, "numeric and string entity IDs retain their type");
         }
         invocation = async (_plugin, capability, request) => {
@@ -218,13 +223,20 @@ async function main() {
         };
         calls.length = 0;
         for (const input of [
-            JSON.stringify({ platform: otherProvider, id: "42" }),
-            JSON.stringify({ platform: providerId, id: null }),
-            JSON.stringify({ platform: providerId, id: {} }),
-            JSON.stringify({ platform: providerId, id: [] }),
-            JSON.stringify({ platform: providerId, id: " " }),
-            JSON.stringify({ platform: providerId, id: 7458498428407220259 }),
-            JSON.stringify({ platform: providerId, id: 42, type: "sheet" }),
+            JSON.stringify({ providerId: otherProvider, kind: "music", id: "42" }),
+            JSON.stringify({ providerId, kind: "music", id: null }),
+            JSON.stringify({ providerId, kind: "music", id: {} }),
+            JSON.stringify({ providerId, kind: "music", id: [] }),
+            JSON.stringify({ providerId, kind: "music", id: "" }),
+            JSON.stringify({ providerId, kind: "music", id: 7458498428407220259 }),
+            JSON.stringify({ providerId, id: 42, kind: "sheet" }),
+            JSON.stringify({ platform: providerId, id: 42 }),
+            JSON.stringify({ providerId, id: 42 }),
+            JSON.stringify({ providerId, kind: "music", id: 42, platform: otherProvider }),
+            JSON.stringify({ providerId, kind: "music", id: 42, sourceId: "fixture" }),
+            JSON.stringify({ providerId, kind: "music", id: 42, name: "Metadata is not reference identity" }),
+            JSON.stringify({ providerId: "Fixture Display Name", kind: "music", id: 42 }),
+            JSON.stringify({ providerId, kind: "music", id: 1.5 }),
             "[]", "{broken", "",
         ]) await expectFailure(input);
         assert.equal(calls.length, 0, "invalid JSON and unknown owners must fail before invoking a provider");
@@ -254,6 +266,9 @@ async function main() {
         configuration["private.pluginMeta"] = { [providerId]: { disabled: true } };
         await expectFailure(url, disabled);
         configuration["private.pluginMeta"] = {};
+        const resolver = delegate(providerId, ["entities.get", "links.resolve", "media.resolve"], { kind: "resolver" });
+        updatePlugins([resolver]);
+        await expectFailure(jsonSong, resolver);
         const linksOnly = delegate(providerId, ["links.resolve", "media.resolve"]);
         updatePlugins([linksOnly]);
         invocation = async (_plugin, capability) => {
@@ -263,7 +278,7 @@ async function main() {
         await submit(url, linksOnly);
         assert.equal(played.title, "Known name", "sources without entities.get preserve available metadata");
         await submit(jsonSong, linksOnly);
-        assert.equal(played.title, "恋曲1990");
+        assert.equal(played.title, "7458498428407220259", "identity-only references without detail capability use the exact ID as display fallback");
         const detailsOnly = delegate(providerId, ["entities.get", "media.resolve"]);
         updatePlugins([detailsOnly]);
         invocation = async (_plugin, capability, request) => {

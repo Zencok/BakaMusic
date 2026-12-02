@@ -135,7 +135,7 @@
         "input_panel_hints": "Input tips",
         "play_by_id_input_label": "Song ID, share link or JSON",
         "play_by_id_placeholder": "Enter a song ID, share link or song JSON",
-        "play_by_id_hint": "Enter a song ID or share link recognized by the selected source, or song JSON containing platform and id. JSON uses the available source matching its exact platform.",
+        "play_by_id_hint": "Enter a song ID or share link recognized by the selected source, or a V2 entity reference: {\"providerId\":\"provider package ID\",\"kind\":\"music\",\"id\":\"song ID\"}. JSON selects the available provider by its exact package ID.",
         "play_by_id_qq_hint": "QQ Music usually requires a song mid, for example 001xfb602aGjbM.",
         "play_by_id_submit": "Play now",
         "play_by_id_loading": "Fetching song info...",

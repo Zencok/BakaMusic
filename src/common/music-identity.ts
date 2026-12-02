@@ -1,4 +1,5 @@
 import { isV2Media } from "./media-util";
+import { requirePluginEntityRef, type PluginEntityRef } from "./plugin-entity-ref";
 
 /**
  * Helpers for music identity display / copy / share in context menus.
@@ -8,6 +9,15 @@ import { isV2Media } from "./media-util";
 function entityId(value: unknown): string | number | null {
     return typeof value === "number" && Number.isFinite(value) ? value
         : typeof value === "string" && value.length ? value : null;
+}
+
+function buildV2CopyPayload(providerId: unknown, kind: PluginEntityRef["kind"], ids: unknown[]): string {
+    try {
+        const refs = ids.map((id) => requirePluginEntityRef({ providerId, kind, id }));
+        return refs.length ? JSON.stringify(refs.length === 1 ? refs[0] : refs) : "";
+    } catch {
+        return "";
+    }
 }
 
 function nonEmpty(value: unknown): string | null {
@@ -77,6 +87,9 @@ export function formatMusicSongIdTitle(musicItem: IMusic.IMusicItemPartial): str
 }
 
 export function buildMusicSongCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
+    if (isV2Media(musicItem)) {
+        return buildV2CopyPayload(musicItem.platform, "music", [musicItem.id]);
+    }
     const ids = getMusicSongIds(musicItem);
     const payload: Record<string, string | number> = {
         platform: String(musicItem.platform ?? ""),
@@ -419,6 +432,15 @@ function artistEntryToCopyRow(entry: IMusicArtistEntry): Record<string, string |
 }
 
 export function buildMusicArtistCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
+    if (isV2Media(musicItem)) {
+        const item = musicItem as Record<string, unknown>;
+        const artists = Array.isArray(item.artists) ? item.artists : [{ id: item.artistId }];
+        const ids = artists
+            .filter((artist): artist is Record<string, unknown> => Boolean(artist && typeof artist === "object"))
+            .filter((artist) => artist.id !== undefined && artist.id !== null)
+            .map((artist) => artist.id);
+        return buildV2CopyPayload(musicItem.platform, "artist", ids);
+    }
     const artists = getMusicArtists(musicItem);
     if (!artists.length) {
         return "";
@@ -568,6 +590,12 @@ export function formatMusicAlbumTitle(
 }
 
 export function buildMusicAlbumCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
+    if (isV2Media(musicItem)) {
+        const item = musicItem as Record<string, unknown>;
+        const album = item.album && typeof item.album === "object" ? item.album as Record<string, unknown> : null;
+        const id = album?.id ?? item.albumId;
+        return id === undefined || id === null ? "" : buildV2CopyPayload(musicItem.platform, "album", [id]);
+    }
     const { albumId, albumMid, albumName } = getMusicAlbumIds(musicItem);
     if (albumId === null && !albumMid) {
         return albumName || "";

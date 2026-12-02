@@ -37,6 +37,7 @@ const { createIndexMap } = load("src/common/index-map.ts");
 const { createUniqueMap } = load("src/common/unique-map.ts");
 const { default: normalizeComment } = load("src/renderer/utils/normalize-comment.ts");
 const identity = load("src/common/music-identity.ts");
+const { requirePluginEntityRef } = load("src/common/plugin-entity-ref.ts");
 const bindings = load("src/renderer/core/track-player/plugin-media.ts");
 const track = (id, platform = "org.example.music") => ({ id, platform, title: String(id), artist: "Fixture" });
 function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
@@ -130,8 +131,8 @@ async function identityAndImportTests() {
     const linked = { ...track(7), artists: [{ id: 0, name: "Numeric artist" }, { id: "0", name: "String artist" }], album: { id: 0, title: "Numeric album" } };
     assert.deepEqual(identity.getNavigableArtists(linked).map((item) => item.artistItem.id), [0, "0"]);
     assert.equal(identity.buildAlbumItemFromMusic(linked).id, 0);
-    assert.equal(JSON.parse(identity.buildMusicAlbumCopyPayload(linked)).albumId, 0);
-    assert.equal(JSON.parse(identity.buildMusicArtistCopyPayload(linked)).artists[0].artistId, 0);
+    assert.equal(JSON.parse(identity.buildMusicAlbumCopyPayload(linked)).id, 0);
+    assert.deepEqual(JSON.parse(identity.buildMusicArtistCopyPayload(linked)).map((artist) => artist.id), [0, "0"]);
     assert.equal(JSON.parse(identity.buildMusicSongCopyPayload(track(0))).id, 0);
     assert.equal(identity.buildFallbackMusicDetailUrl(track(7, "org.qq.catalog")), "", "V2 routing IDs must not be guessed as platform names");
     assert.equal(identity.buildAlbumItemFromMusic({ ...track(7, "legacy"), albumId: 7, album: "Legacy album" }).id, "7");
@@ -186,6 +187,38 @@ async function identityAndImportTests() {
     assert.equal(bindings.getPrefetchedMediaSource(bound, ["128k"]), null, "in-flight responses from the prior source revision must not repopulate cache");
     assert.equal(bindings.buildPlayByIdMusicItem(plugin.id, "input", { id: 7 }).id, 7);
     assert.deepEqual(bindings.createMusicIdentifierBase(plugin.id, "input"), { platform: plugin.id, id: "input" });
+}
+function canonicalCopyTests() {
+    const providerId = "org.example.music";
+    for (const id of [0, "0", 7, "7", Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "   ", "  opaque/id?x=1&y=2  ", "x".repeat(10000)]) {
+        const copied = identity.buildMusicSongCopyPayload({
+            ...track(id), providerId: "org.example.spoofed", resolverId: "org.example.resolver",
+            songmid: "alias", mid: "alias", hash: "alias", copyrightId: "alias",
+        });
+        const ref = requirePluginEntityRef(JSON.parse(copied));
+        assert.deepEqual(ref, { providerId, kind: "music", id }, "copy must roundtrip the exact typed identity without display or provider fields");
+        const linked = { ...track(1), artists: [{ id, name: "Display artist", mid: "alias" }], album: { id, title: "Display album", mid: "alias" } };
+        assert.deepEqual(requirePluginEntityRef(JSON.parse(identity.buildMusicArtistCopyPayload(linked))), { providerId, kind: "artist", id });
+        assert.deepEqual(requirePluginEntityRef(JSON.parse(identity.buildMusicAlbumCopyPayload(linked))), { providerId, kind: "album", id });
+    }
+    for (const id of [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, 1.5, Infinity, NaN, ""]) {
+        assert.equal(identity.buildMusicSongCopyPayload(track(id)), "", "invalid IDs must not turn into apparently valid copied references");
+        assert.equal(identity.buildMusicArtistCopyPayload({ ...track(1), artists: [{ id }] }), "");
+        assert.equal(identity.buildMusicAlbumCopyPayload({ ...track(1), album: { id } }), "");
+    }
+    assert.equal(identity.buildMusicArtistCopyPayload({ ...track(1), artist: "Display only", singerList: [{ id: "alias" }] }), "");
+    assert.equal(identity.buildMusicAlbumCopyPayload({ ...track(1), album: "Display only", albumMid: "alias" }), "");
+    for (const platform of ["Legacy music", localPluginName]) {
+        assert.deepEqual(JSON.parse(identity.buildMusicSongCopyPayload({ ...track(7, platform), title: "Legacy song", songmid: "mid" })), {
+            platform, name: "Legacy song", id: "7", mid: "mid",
+        });
+        assert.deepEqual(JSON.parse(identity.buildMusicAlbumCopyPayload({ ...track(7, platform), album: "Legacy album", albumId: 0 })), {
+            platform, album: "Legacy album", albumId: "0",
+        });
+        assert.deepEqual(JSON.parse(identity.buildMusicArtistCopyPayload({ ...track(7, platform), artist: "Legacy artist", artistId: 7 })), {
+            platform, artists: [{ name: "Legacy artist", artistId: "7" }],
+        });
+    }
 }
 async function sourcePolicyTests() {
     const provider = { id: "org.example.music", hash: "org.example.music", platform: "org.example.music", capabilities: ["media.resolve", "search"] };
@@ -710,6 +743,7 @@ async function typedAlbumRouteTests() {
     toplistEntityTests();
     await cursorTests();
     await identityAndImportTests();
+    canonicalCopyTests();
     await sourcePolicyTests();
     await pluginImportUiTests();
     await completedSearchRevisionTests();

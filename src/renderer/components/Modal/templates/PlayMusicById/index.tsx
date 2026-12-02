@@ -9,6 +9,7 @@ import {
 import PluginInputPanel from "../PluginInputPanel";
 import PluginManager from "@shared/plugin-manager/renderer";
 import { bindMediaToPlugin } from "@/renderer/core/track-player/plugin-media";
+import { requirePluginEntityRef, type PluginEntityRef } from "@/common/plugin-entity-ref";
 
 interface IProps {
     plugins: IPlugin.IPluginDelegate[];
@@ -30,7 +31,7 @@ function requireMusicEntity(value: unknown, platform: string): MusicEntity {
     const entity = value as Record<string, unknown>;
     if (entity.platform !== platform
         || (typeof entity.id !== "string" && typeof entity.id !== "number")
-        || (typeof entity.id === "string" && !entity.id.trim())
+        || (typeof entity.id === "string" && !entity.id.length)
         || (typeof entity.id === "number" && !Number.isSafeInteger(entity.id))
         || (entity.type !== undefined && entity.type !== "music")) {
         throw new Error("Invalid music track identity or ownership");
@@ -38,12 +39,12 @@ function requireMusicEntity(value: unknown, platform: string): MusicEntity {
     return entity as MusicEntity;
 }
 
-async function resolveInput(plugin: IPlugin.IPluginDelegate, input: string) {
+async function resolveInput(plugin: IPlugin.IPluginDelegate, input: string, reference?: PluginEntityRef) {
     const revision = PluginManager.getRegistryRevision();
     const assertCurrent = () => {
         const current = PluginManager.getPluginByHash(plugin.id);
         if (revision !== PluginManager.getRegistryRevision()
-            || current?.platform !== plugin.platform || current?.hash !== plugin.hash
+            || current?.id !== plugin.id || current?.hash !== plugin.hash || current?.kind !== "provider"
             || !(["links.resolve", "entities.get", "media.resolve"] as const).some((capability) =>
                 PluginManager.isSupportFeatureMethod(plugin.id, capability))) {
             throw new Error("Music source changed during import; retry the import");
@@ -53,8 +54,9 @@ async function resolveInput(plugin: IPlugin.IPluginDelegate, input: string) {
     const text = input.trim();
     if (!text) throw new Error("Missing music track input");
     let entity: MusicEntity;
-    if (/^[{[]/.test(text)) {
-        entity = requireMusicEntity(JSON.parse(text), plugin.platform);
+    if (reference) {
+        // EntityRef is host routing data; provider handlers receive an Entity payload.
+        entity = { platform: reference.providerId, type: "music", id: reference.id };
     } else if (PluginManager.isSupportFeatureMethod(plugin.id, "links.resolve")) {
         const resolved = await PluginManager.invoke(plugin, "links.resolve", { url: text, kind: "music" });
         assertCurrent();
@@ -99,7 +101,6 @@ export default function PlayMusicById(props: IProps) {
             initialPluginHash={rememberedPluginHash}
             inputLabel={t("plugin.play_by_id_input_label")}
             loadingText={t("plugin.play_by_id_loading")}
-            maxLength={8192}
             placeholder={() => t("plugin.play_by_id_placeholder")}
             plugins={plugins}
             selectLabel={t("plugin_management_page.choose_plugin")}
@@ -109,17 +110,17 @@ export default function PlayMusicById(props: IProps) {
             onSelectedPluginChange={rememberPlayByIdPlugin}
             onSubmit={async (plugin, id) => {
                 let owner = plugin;
+                let reference: PluginEntityRef | undefined;
                 if (/^[{[]/.test(id.trim())) {
-                    const input: unknown = JSON.parse(id);
-                    if (!input || typeof input !== "object" || Array.isArray(input)) {
-                        throw new Error("Invalid music track input");
-                    }
-                    const platform = (input as Record<string, unknown>).platform;
-                    const matching = plugins.find((candidate) => candidate.platform === platform);
+                    const parsed = requirePluginEntityRef(JSON.parse(id));
+                    if (parsed.kind !== "music") throw new Error("Expected a music entity reference");
+                    const matching = plugins.find((candidate) =>
+                        candidate.id === parsed.providerId && candidate.kind === "provider");
                     if (!matching) throw new Error("The JSON source is not available");
+                    reference = parsed;
                     owner = matching;
                 }
-                await resolveInput(owner, id);
+                await resolveInput(owner, id, reference);
                 rememberPlayByIdPlugin(owner);
                 hideModal();
                 toast.success(t("plugin.play_by_id_success"));

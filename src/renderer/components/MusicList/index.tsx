@@ -1,4 +1,4 @@
-import { getMediaPrimaryKey, getInternalData, isSameMedia  } from "@/common/media-util";
+import { getMediaPrimaryKey, getInternalData, isSameMedia, isV2Media } from "@/common/media-util";
 import getSourceName from "@renderer/utils/get-source-name";
 import {
     ColumnDef,
@@ -306,6 +306,13 @@ function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuI
                     navigateToArtistPage(artistItem);
                 },
                 onContextMenu() {
+                    if (isV2Media(musicItem)) {
+                        void copyWithToast(buildMusicArtistCopyPayload({
+                            ...musicItem,
+                            artists: [{ id: entry.artistId }],
+                        }));
+                        return;
+                    }
                     void copyWithToast(
                         JSON.stringify({
                             platform: musicItem.platform,
