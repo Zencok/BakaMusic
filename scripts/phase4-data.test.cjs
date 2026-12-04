@@ -280,6 +280,100 @@ function readSource(relativePath) {
     return fs.readFileSync(path.join(__dirname, "..", relativePath), "utf8");
 }
 
+function loadIsolatedModule(relativePath, mocks) {
+    const ts = require("typescript");
+    const filename = path.join(__dirname, "..", relativePath);
+    const localRequire = require("node:module").createRequire(filename);
+    const output = ts.transpileModule(readSource(relativePath), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true, target: ts.ScriptTarget.ES2021 },
+    }).outputText;
+    const mod = { exports: {} };
+    new Function("require", "module", "exports", output)(
+        (id) => Object.hasOwn(mocks, id) ? mocks[id] : localRequire(id), mod, mod.exports,
+    );
+    return mod.exports;
+}
+
+async function testLocalFileTimeSorting() {
+    let stat = { isFile: () => true, size: 123, birthtimeMs: 3000, mtimeMs: 9000 };
+    let failTags = false;
+    const parser = loadIsolatedModule("src/common/file-util.ts", {
+        "fs/promises": { stat: async () => stat },
+        "./taglib-native": { readTags: () => {
+            if (failTags) throw new Error("No tags");
+            return { title: "Fixture" };
+        } },
+    });
+    const first = await parser.parseLocalMusicItem("first.mp3");
+    assert.equal(first.$$addedAt, 3000);
+    assert.equal(first.qualities["128k"].size, 123);
+    failTags = true;
+    stat = { ...stat, birthtimeMs: 1000 };
+    const second = await parser.parseLocalMusicItem("second.mp3");
+    assert.equal(second.$$addedAt, 1000, "tag failures retain file timestamps");
+    stat = { ...stat, birthtimeMs: 0 };
+    assert.equal((await parser.parseLocalMusicItem("fallback.mp3")).$$addedAt, 9000);
+    stat = null;
+    assert.equal((await parser.parseLocalMusicItem("missing.mp3")).$$addedAt, 0);
+
+    // Exercise the same sort key used by MusicList, including persistence and IPC.
+    const ts = require("typescript");
+    const source = readSource("src/renderer/components/MusicList/index.tsx");
+    const ast = ts.createSourceFile("list.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const fn = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "getSortValue");
+    const compiled = ts.transpileModule(fn.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText;
+    const { getInternalData } = require("../src/common/media-util.ts");
+    const { timeStampSymbol, sortIndexSymbol } = require("../src/common/constant.ts");
+    const getSortValue = new Function("getInternalData", "timeStampSymbol", "sortIndexSymbol", `${compiled}; return getSortValue;`)(getInternalData, timeStampSymbol, sortIndexSymbol);
+    const items = structuredClone([first, second]);
+    assert.deepEqual([...items].sort((a, b) => getSortValue(a, "addedTime") - getSortValue(b, "addedTime")).map(item => item.id), [second.id, first.id]);
+    assert.deepEqual([...items].sort((a, b) => getSortValue(b, "addedTime") - getSortValue(a, "addedTime")).map(item => item.id), [first.id, second.id]);
+}
+
+async function testLocalFileTimeBackfill() {
+    const dir = path.resolve("fixture-library");
+    const legacy = { ...fixtureMusic("legacy"), localPath: path.join(dir, "legacy.mp3"), $$localPath: path.join(dir, "legacy.mp3") };
+    const current = { ...fixtureMusic("current"), localPath: path.join(dir, "current.mp3"), $$localPath: path.join(dir, "current.mp3"), $$addedAt: 2000 };
+    let persisted = [legacy, current];
+    let stored = [];
+    let scans = 0;
+    let knownPaths;
+    const worker = {
+        onWatcherAdd() {}, onWatcherRemove() {}, closeWatcher() {},
+        async scanDirectories(dirs, known) {
+            scans++;
+            assert.deepEqual(dirs, [dir]);
+            assert.deepEqual(known, [current.$$localPath]);
+            return { musicItems: [{ ...legacy, $$addedAt: 1000 }], removedFilePaths: [] };
+        },
+        async setupWatcher(_dirs, known) { knownPaths = known; },
+    };
+    const table = {
+        async toArray() { return structuredClone(persisted); },
+        async bulkPut(items) {
+            persisted = persisted.map(item => items.find(next => next.id === item.id) ?? item);
+        },
+    };
+    const local = loadIsolatedModule("src/renderer/core/local-music/index.ts", {
+        "@shared/node-runtime/renderer": worker,
+        "@shared/app-config/renderer": { getConfig: () => [dir] },
+        "@shared/utils/renderer": { fsUtil: {} },
+        "@/renderer/utils/user-preference": {},
+        "@/renderer/utils/optimize-artwork-data-url": { shouldOptimizeArtworkDataUrl: () => false },
+        "../music-sheet/database": { localMusicStore: table, transaction: async (_mode, _table, fn) => fn() },
+        "./store": { getValue: () => stored, setValue: value => { stored = typeof value === "function" ? value(stored) : value; } },
+    }).default;
+    await local.setupLocalMusic();
+    assert.equal(scans, 1);
+    assert.equal(persisted[0].$$addedAt, 1000);
+    assert.equal(stored[0].$$addedAt, 1000);
+    assert.deepEqual(knownPaths, [legacy.$$localPath, current.$$localPath]);
+    local.releaseLocalMusic();
+    await local.setupLocalMusic();
+    assert.equal(scans, 1, "completed backfill is not repeated on reopening");
+    local.releaseLocalMusic();
+}
+
 function testArchitectureGuards() {
     const storeSource = readSource("src/common/store.ts");
     assert.match(storeSource, /useSyncExternalStore/);
@@ -334,6 +428,8 @@ async function main() {
     await testLocalArtworkIsBoundedBeforeRuntimeTransfer();
     testWindowsPathNormalization();
     testLocalEmbeddedLyricsNormalization();
+    await testLocalFileTimeSorting();
+    await testLocalFileTimeBackfill();
     testArchitectureGuards();
     console.log("Phase 4 data architecture tests passed.");
 }

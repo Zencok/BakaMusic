@@ -273,6 +273,22 @@ async function setupLocalMusic() {
         const knownPaths = optimized.optimizedMusicItems
             .filter((item) => isInSelectedDirs(item.$$localPath, selectedDirectories))
             .map((item) => item.$$localPath);
+        const timestampedPaths = optimized.optimizedMusicItems
+            .filter((item) => isInSelectedDirs(item.$$localPath, selectedDirectories)
+                && Number.isFinite(item.$$addedAt))
+            .map((item) => item.$$localPath);
+        if (timestampedPaths.length !== knownPaths.length) {
+            // Reparse legacy entries once, retaining all known paths for watcher
+            // removal detection even when a legacy file no longer exists.
+            const result = await worker.scanDirectories(selectedDirectories, timestampedPaths);
+            if (setupToken !== localMusicSetupToken || !localMusicActive) {
+                return;
+            }
+            await applyAddedLocalMusic(result.musicItems);
+            if (setupToken !== localMusicSetupToken || !localMusicActive) {
+                return;
+            }
+        }
         await worker.setupWatcher(
             selectedDirectories,
             knownPaths,

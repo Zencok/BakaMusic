@@ -98,11 +98,6 @@ function getLocalAudioQuality(format?: {
     return "128k";
 }
 
-async function getLocalFileSize(filePath: string) {
-    const stat = await safeStat(filePath);
-    return stat?.isFile() ? Number(stat.size) : undefined;
-}
-
 function applyLocalQualityInfo(
     musicItem: IMusic.IMusicItem,
     filePath: string,
@@ -132,7 +127,12 @@ export async function parseLocalMusicItem(
 ): Promise<IMusic.IMusicItem> {
     const normalizedFilePath = normalizeLocalFilePath(filePath);
     const hash = CryptoJS.MD5(getLocalPathComparisonKey(normalizedFilePath)).toString();
-    const size = await getLocalFileSize(normalizedFilePath);
+    const stat = await safeStat(normalizedFilePath);
+    const size = stat?.isFile() ? Number(stat.size) : undefined;
+    // File creation time survives rescans; filesystems without it use mtime.
+    const addedAt = [stat?.birthtimeMs, stat?.mtimeMs]
+        .map(Number)
+        .find((time) => Number.isFinite(time) && time > 0) ?? 0;
     try {
         const tags: ITaglibReadResult = readTags(normalizedFilePath);
         const duration =
@@ -209,12 +209,14 @@ export async function parseLocalMusicItem(
             localPath: normalizedFilePath,
             platform: localPluginName,
             id: hash,
+            $$addedAt: addedAt,
             rawLrc: normalizeLocalLyricText(lyrics),
         }, normalizedFilePath, quality, size);
     } catch {
         return applyLocalQualityInfo({
             title: path.parse(normalizedFilePath).name || normalizedFilePath,
             id: hash,
+            $$addedAt: addedAt,
             platform: localPluginName,
             localPath: normalizedFilePath,
             url: addFileScheme(normalizedFilePath),
