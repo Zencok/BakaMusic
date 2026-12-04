@@ -353,8 +353,16 @@
       "sha256": "62bb8425c9be5a4715b0072ff22a28b38e8fd75335c4f7f539607d60aa042fd3"
     },
     {
+      "path": "rust/crates/baka-proxy/DESIGN.md",
+      "sha256": "e29a7e49985d633080a236a43b3509af2a05ed202d07a799e273faf288ab3a3d"
+    },
+    {
       "path": "rust/crates/baka-proxy/README.md",
       "sha256": "6f1f4c97c965e279a9333ad715f5e7e9ba645845884572bbdb3c913ff01083b9"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/DESIGN.md",
+      "sha256": "8389bd3a5a5cd307653d30ef73d5cbdf128ae4aaa48c5477815a2c8a3843a907"
     },
     {
       "path": "rust/crates/baka-proxy/src/apple/KUNYIN_LICENSE",
@@ -675,6 +683,10 @@
     {
       "path": "rust/vendor/rquickjs-sys/wasm-shim/shim.c",
       "sha256": "2230370e7bde19e441a2addfefda894083d9c96a301830275ae16fa47c26286e"
+    },
+    {
+      "path": "rust/vendor/temari/BAKA_PATCHES.md",
+      "sha256": "299986c9add3b45ff31b7a6419f0ed13cdd512933370f83ac395a83abde65676"
     },
     {
       "path": "rust/vendor/temari/Cargo.toml",
@@ -1064,6 +1076,27 @@
       "commit": "efee3b6a92231037369945550c84755cbe184b96",
       "sourceSha256": "5987e86891520461638afefd476ee3743fd892131d3c669e388e1e4ebbff15d9",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/DESIGN.md",
+      "sourcePath": "rust/crates/baka-proxy/DESIGN.md",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "aafbf5abdf67b187881aa49cefeb905aa361bad114d8a92259233614165360b8",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/DESIGN.md",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/DESIGN.md",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "f22333eb75bae959541d054a582fb4f4bdd92cf12d7f537a03ec8aa08910cbb3",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/vendor/temari/BAKA_PATCHES.md",
+      "sourcePath": "rust/vendor/temari/BAKA_PATCHES.md",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "57fcc0064ddac8e5fa90ea7f46b558a83cf273328a30a5edea2b23be3257628b",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
     }
   ]
 }

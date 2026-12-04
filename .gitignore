@@ -126,3 +126,6 @@ UPSTREAM.md
 !README.zh-CN.md
 !changelog.md
 !docs/amll-background.md
+!plugin-runtime/rust/crates/baka-proxy/DESIGN.md
+!plugin-runtime/rust/crates/baka-proxy/src/apple/DESIGN.md
+!plugin-runtime/rust/vendor/temari/BAKA_PATCHES.md
