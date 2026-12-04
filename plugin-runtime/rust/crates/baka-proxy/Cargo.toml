@@ -1,0 +1,23 @@
+[package]
+name = "baka-proxy"
+description = "Bounded native Apple HLS streaming for installed plugins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baka-plugin-host.workspace = true
+temari = { path = "../../vendor/temari" }
+base64 = "0.23.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"
+futures-util = "0.3"
+getrandom = "0.4.3"
+hex = "0.4"
+reqwest = { workspace = true, features = ["stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+
+[dev-dependencies]
+baka-core.workspace = true

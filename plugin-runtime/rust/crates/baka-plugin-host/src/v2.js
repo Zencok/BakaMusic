@@ -32,6 +32,21 @@ globalThis.__baka_v2_install = function (plugin, manifest) {
     return {promise,abort:()=>__baka.http_abort(id)};
   };
   const sdk = Object.freeze({
+    session: Object.freeze({
+      protocolVersion: 1,
+      open: config => __baka.session_open(JSON.stringify(config)),
+      close: handle => __baka.session_close(handle),
+      start(handle, options) {
+        const id = __baka.http_allocate();
+        const promise = __baka.session_start(handle, id, JSON.stringify(options)).then(raw => {
+          const result = JSON.parse(raw);
+          if (!result.ok) throw new Error(result.error || 'session request failed');
+          return result.response;
+        });
+        return {promise, abort: () => __baka.session_abort(handle, id)};
+      },
+      async request(handle, options) { return await sdk.session.start(handle, options).promise; }
+    }),
     limits: Object.freeze({...__baka.limits}),
     http: Object.freeze({start:startHttp,async request(o) { return await startHttp(o).promise; }}),
     bytes: Object.freeze({encode:(value,encoding='utf8')=>__baka.bytes_encode(value,encoding),decode:(hex,encoding='utf8')=>__baka.bytes_decode(hex,encoding),compress:(hex,format='zlib')=>{if(format!=='zlib')throw new Error('unsupported compression');return __baka.deflate_zlib(hex);},decompress:(hex,format='zlib')=>{if(format!=='zlib')throw new Error('unsupported compression');return __baka.inflate_zlib(hex,false);}}),

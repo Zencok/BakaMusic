@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
+import { app } from "electron";
 import path from "path";
 import { randomUUID } from "crypto";
 import getResourcePath from "@/common/get-resource-path";
@@ -68,6 +69,7 @@ export function assertV2Descriptor(value: unknown): asserts value is PluginHostD
 }
 function nativeEnvironment() {
     const environment: NodeJS.ProcessEnv = {};
+    environment.BAKA_APP_VERSION = app.getVersion();
     environment.BAKA_LX_USER_AGENT = `Needle/3.2.0 (Node.js ${process.version}; ${process.platform} ${process.arch})`;
     for (const key of ["SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ",
         "NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"]) {

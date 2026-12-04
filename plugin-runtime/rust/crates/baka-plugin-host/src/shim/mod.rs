@@ -7,6 +7,7 @@ pub(crate) mod qrc;
 pub(crate) mod storage;
 mod timers;
 mod v2_native;
+mod v2_session;
 mod v2_sm3;
 mod web;
 
@@ -38,6 +39,7 @@ pub(crate) fn install_v2_scoped(
         baka.set("limits", limits)?;
         v2_native::install(ctx)?;
         web::install(ctx)?;
+        v2_session::install(ctx, network.clone(), scopes.clone())?;
         HttpShim::with_network(network).install_scoped(ctx, scopes.clone())?;
         timers::install(ctx, scopes)?;
         ctx.eval::<(), _>(include_str!("../v2_bridge.js"))?;

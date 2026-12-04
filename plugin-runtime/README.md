@@ -12,6 +12,19 @@ lines, bounded at 256 MiB; stdout contains only protocol responses. There are at
 most 128 pending requests and four executing calls. Settings are immutable per
 loaded host. Native shutdown retires active calls and background I/O.
 
+The frozen V2 SDK includes authenticated sessions with lazy handshake, explicit
+close and independently abortable requests. The parent application supplies its
+installed version; the native runtime determines the desktop platform. Plugin
+settings cannot override either value. Installing a package or opening a session
+handle performs no session network request.
+
+Apple HLS version 1 descriptors are handled natively after media resolution.
+License and refresh callbacks retain the original provider generation. Supported
+finite, byte-range AAC, ALAC and E-AC-3 tracks become seekable clear MP4 streams
+without changing their encoded audio. Unload, replacement and account changes
+revoke these streams. Session caches and workers are bounded; individual codec
+decoding and device output remain the media player's responsibility.
+
 `prepareImport` accepts `{source,kind?,id?,name?,locator?,variables?,enabled?,installedLx?,proxyUrl?}`.
 `kind` is `auto`, `v2` or `lx`; explicit LX selection permits obfuscated scripts
 without detection hints. Marked V2 documents always return `{source}` for strict

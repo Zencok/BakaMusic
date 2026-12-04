@@ -15,7 +15,8 @@ function runtimeBinary() {
 function client(binary = runtimeBinary()) {
     assert.ok(fs.existsSync(binary), `Native plugin runtime is missing: ${binary}`);
     const child = spawn(binary, [], { stdio: "pipe", shell: false, windowsHide: true,
-        env: { ...process.env, BAKA_LX_USER_AGENT: `Needle/3.2.0 (Node.js ${process.version}; ${process.platform} ${process.arch})` },
+        env: { ...process.env, BAKA_APP_VERSION: process.env.BAKA_APP_VERSION || require("../package.json").version,
+            BAKA_LX_USER_AGENT: `Needle/3.2.0 (Node.js ${process.version}; ${process.platform} ${process.arch})` },
     });
     const pending = new Map();
     let sequence = 0;

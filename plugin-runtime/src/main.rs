@@ -1,6 +1,7 @@
 //! Bounded stdio transport around the shared, strict native V2 package host.
-mod lx_v2_migration;
+mod apple_playback;
 mod lx_adapter_refresh;
+mod lx_v2_migration;
 
 use baka_core::BakaError;
 use baka_plugin_host::{PluginHost, plugin_network::PluginNetwork};
@@ -147,6 +148,7 @@ fn descriptor(id: &str, manifest: Value) -> Value {
 #[derive(Default)]
 struct Registry {
     hosts: HashMap<String, Arc<PluginHost>>,
+    playback: HashMap<String, Arc<apple_playback::PlaybackContext>>,
     loading: HashMap<String, Weak<PluginHost>>,
     generations: HashMap<String, u64>,
     next: u64,
@@ -240,7 +242,13 @@ impl Engine {
         registry.loading.insert(id.into(), Arc::downgrade(host));
         Ok(())
     }
-    fn publish(&self, id: &str, generation: u64, host: Arc<PluginHost>) -> Result<()> {
+    fn publish(
+        &self,
+        id: &str,
+        generation: u64,
+        host: Arc<PluginHost>,
+        playback: Arc<apple_playback::PlaybackContext>,
+    ) -> Result<()> {
         let previous = {
             let mut registry = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             if registry.generations.get(id) != Some(&generation) {
@@ -251,6 +259,9 @@ impl Engine {
                 ));
             }
             registry.loading.remove(id);
+            if let Some(previous) = registry.playback.insert(id.into(), playback) {
+                previous.stop();
+            }
             registry.hosts.insert(id.into(), host)
         };
         if let Some(previous) = previous {
@@ -262,6 +273,9 @@ impl Engine {
         let previous = {
             let mut registry = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             registry.generations.remove(id);
+            if let Some(playback) = registry.playback.remove(id) {
+                playback.stop();
+            }
             if let Some(loading) = registry.loading.remove(id).and_then(|host| host.upgrade()) {
                 loading.shutdown();
             }
@@ -275,6 +289,9 @@ impl Engine {
         let hosts = {
             let mut registry = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             registry.generations.clear();
+            for playback in std::mem::take(&mut registry.playback).into_values() {
+                playback.stop();
+            }
             for scope in std::mem::take(&mut registry.imports)
                 .into_values()
                 .filter_map(|scope| scope.upgrade())
@@ -364,8 +381,13 @@ impl Engine {
                 network
                     .configure(input.proxy_url.as_deref(), false)
                     .map_err(Error::invalid)?;
-                let host =
-                    Arc::new(PluginHost::new_with_network(input.plugin_id.clone(), network).await?);
+                let host = Arc::new(
+                    PluginHost::new_with_network(input.plugin_id.clone(), network.clone()).await?,
+                );
+                let playback = Arc::new(apple_playback::PlaybackContext::new(
+                    network,
+                    input.proxy_url,
+                ));
                 let mut provisional = Provisional(Some(host.clone()));
                 // A loading context is revocable before any source evaluation
                 // or initialization I/O, as well as after registry publication.
@@ -378,7 +400,7 @@ impl Engine {
                 host.load_v2_script(&source).await?;
                 host.eval("delete globalThis.env").await?;
                 let manifest = host.manifest().await?;
-                self.publish(&input.plugin_id, generation, host.clone())?;
+                self.publish(&input.plugin_id, generation, host.clone(), playback)?;
                 provisional.0 = None;
                 tokio::spawn(host.background_driver());
                 Ok(descriptor(&input.plugin_id, manifest))
@@ -394,7 +416,42 @@ impl Engine {
                     .expect("admitted invocation host");
                 let manifest = host.manifest().await?;
                 let budget = if converted_lx(&manifest) { 130 } else { 30 };
-                let result = host.call_entry_with_budget(&input.capability, &[input.request], Duration::from_secs(budget)).await?;
+                let mut result = host
+                    .call_entry_with_budget(
+                        &input.capability,
+                        &[input.request.clone()],
+                        Duration::from_secs(budget),
+                    )
+                    .await?;
+                if input.capability == "media.resolve" && baka_proxy::apple::is_source(&result) {
+                    let playback = {
+                        let registry = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+                        if !registry
+                            .hosts
+                            .get(&input.plugin_id)
+                            .is_some_and(|current| Arc::ptr_eq(current, host))
+                        {
+                            return Err(Error::new(
+                                -32005,
+                                "host_stopped",
+                                "Plugin context was replaced",
+                            ));
+                        }
+                        registry
+                            .playback
+                            .get(&input.plugin_id)
+                            .cloned()
+                            .ok_or_else(|| {
+                                Error::new(-32005, "host_stopped", "Plugin context was retired")
+                            })?
+                    };
+                    result = playback
+                        .resolve(host.clone(), result, input.request)
+                        .await
+                        .map_err(|_| {
+                            Error::new(-32000, "apple_stream", "Apple stream preparation failed")
+                        })?;
+                }
                 // Do not publish a result from a replaced context.
                 if !Arc::ptr_eq(&self.host(&input.plugin_id)?, host) {
                     return Err(Error::new(
@@ -485,6 +542,9 @@ async fn frame(
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 6)]
 async fn main() -> std::io::Result<()> {
+    if let Err(error) = baka_plugin_host::app_identity::initialize_from_environment() {
+        eprintln!("{}", baka_logging::redact(&error));
+    }
     let engine = Arc::new(Engine::default());
     let semaphore = Arc::new(Semaphore::new(WORKERS));
     let (send, mut receive) = mpsc::channel::<Value>(MAX_PENDING);
@@ -640,9 +700,14 @@ async fn main() -> std::io::Result<()> {
             let work = async {
                 let seconds = match request.method.as_str() {
                     "invoke" => {
-                        let manifest = request.invoke_host.as_ref().expect("admitted invocation host").manifest().await?;
+                        let manifest = request
+                            .invoke_host
+                            .as_ref()
+                            .expect("admitted invocation host")
+                            .manifest()
+                            .await?;
                         if converted_lx(&manifest) { 130 } else { 30 }
-                    },
+                    }
                     "prepareImport" => 75,
                     _ => 10,
                 };

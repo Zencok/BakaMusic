@@ -5,6 +5,10 @@
   "license": "Component-specific; see licenses/ and retained component licenses. Original project-owned imported material retains source-available terms.",
   "importedFiles": [
     {
+      "path": "docs/design/plugin-v2/authoring/contract-vectors.json",
+      "sha256": "e887f53059c14654cac7582f6ef5cd8f98336c3ef4f1ccc92f4cf9be13fdb7e5"
+    },
+    {
       "path": "rust/crates/baka-core/Cargo.toml",
       "sha256": "8515c5cae337cf2c150bfd8cf01c22df401d92e65c95f0d42a0aebd5fa8d0c2f"
     },
@@ -85,16 +89,16 @@
       "sha256": "77479bfe83635c1700266ba6ad806c2084f37c477c17622cddaed4be93f1dbb9"
     },
     {
-      "path": "rust/crates/baka-core/src/workspace/download.rs",
-      "sha256": "28b814537391ea0221289d24bfa972a9fdb872f4e42516413b3360e5495fb149"
-    },
-    {
       "path": "rust/crates/baka-core/src/workspace_bootstrap_tests.rs",
       "sha256": "d7010797717eca865ce03fd497ad51069e94a02f7dd3de954ba7b55b85b53a60"
     },
     {
       "path": "rust/crates/baka-core/src/workspace.rs",
       "sha256": "67ddcb20c9498f952c843633150e06220302627dfe1eaa46c395dcce5699e415"
+    },
+    {
+      "path": "rust/crates/baka-core/src/workspace/download.rs",
+      "sha256": "28b814537391ea0221289d24bfa972a9fdb872f4e42516413b3360e5495fb149"
     },
     {
       "path": "rust/crates/baka-logging/Cargo.toml",
@@ -114,7 +118,7 @@
     },
     {
       "path": "rust/crates/baka-plugin-host/Cargo.toml",
-      "sha256": "5703b9cb89bb3df2a2528c5da6f29d0f490f4affb2e11dec2c70a5354d385e1a"
+      "sha256": "6994f3a6b44d8b149aa118b3b625ca45bdec9102f6e835736833806db710eafc"
     },
     {
       "path": "rust/crates/baka-plugin-host/DESIGN.md",
@@ -153,6 +157,10 @@
       "sha256": "f088a41de53275bc9e7041e856ed05895aa88ed0430cebe4c6047f9ccec3ad95"
     },
     {
+      "path": "rust/crates/baka-plugin-host/src/app_identity.rs",
+      "sha256": "5a668f7df3d44e6ace10a5956bb776c6b62153ca956c9dad6c2ec2ecdd20e8c6"
+    },
+    {
       "path": "rust/crates/baka-plugin-host/src/call_scope.rs",
       "sha256": "fe98d598eddcf8da3c4b90b605bbe4ca17b91e042c74a72a69543fecef9af0a9"
     },
@@ -161,8 +169,16 @@
       "sha256": "9c36bba11a3057833907552ed4cd84fb15d340491fdab42cf16823d3f8ee5fe4"
     },
     {
+      "path": "rust/crates/baka-plugin-host/src/lib.rs",
+      "sha256": "5c354afc9d4a6fb665332dd88a948cbba9d493b1c297ffac813e23f499d71ac8"
+    },
+    {
       "path": "rust/crates/baka-plugin-host/src/lifecycle.rs",
       "sha256": "cdb75e528db43112c5967d9fe30dfd366287b2e48c9254e0edf706cc10518b4f"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/lyric_native.rs",
+      "sha256": "cd7b5cd740748aade070ed643640ed963394cbd1600675890039b03ea6954749"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/lyric_native/export.rs",
@@ -193,10 +209,6 @@
       "sha256": "1e433a60ea3f65897a9d12f238fa97b95e6a04823020d3a771edc5d62675a703"
     },
     {
-      "path": "rust/crates/baka-plugin-host/src/lyric_native.rs",
-      "sha256": "cd7b5cd740748aade070ed643640ed963394cbd1600675890039b03ea6954749"
-    },
-    {
       "path": "rust/crates/baka-plugin-host/src/manifest_snapshot.js",
       "sha256": "ea4e8f05ccea6cf0a264f659c9aad00b7ecd75674453edf015ed5cb5ae1c8ca4"
     },
@@ -205,12 +217,20 @@
       "sha256": "1b56ef0ed449c937f8ebb6ce60bd36f0cc9b60d217e82f00f2fabc930911a3e0"
     },
     {
+      "path": "rust/crates/baka-plugin-host/src/session_protocol.rs",
+      "sha256": "f437531d6763663d66e17e48f0318c2f0aef0f18683b2bddfe9d322c54172343"
+    },
+    {
       "path": "rust/crates/baka-plugin-host/src/shim/cancellation.rs",
-      "sha256": "36209442dde9d63d66d93e3cd41172347110cceba21e20806886b24cdcaecf5f"
+      "sha256": "6a77f6627a15b2998b7ee936352ecb2bf2bb1ea62e272003529c33d75f1b142d"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/crypto.rs",
       "sha256": "a8ac6de4854be936b68a521c11ea5c4a4c5dd5077e505673c3f4254291f7ea34"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/mod.rs",
+      "sha256": "e5fd29c47efbf4319e788bb99395536036d55cb09f7e09d941d93aeddc214502"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/namespace.rs",
@@ -223,6 +243,10 @@
     {
       "path": "rust/crates/baka-plugin-host/src/shim/timers.rs",
       "sha256": "fc46334c8fef8593aa6b403ce0accea36c419dd4e37fcf2903c94213075729c3"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/v2_session.rs",
+      "sha256": "8fd5eb7bef8de31ca5876762a5cc5e9ea598ce2e013c5ea9119162f99b4f4cae"
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/v2_sm3.rs",
@@ -241,16 +265,20 @@
       "sha256": "cf6592f936863772f13e1dfd8a807ed5b084d56c4cb2227454a2188bbf494455"
     },
     {
+      "path": "rust/crates/baka-plugin-host/src/v2.js",
+      "sha256": "f26eff6de4e3e34b078b2ed8297592c4662868419f2b95dd6c4c7e16805822a4"
+    },
+    {
       "path": "rust/crates/baka-plugin-host/src/v2.rs",
       "sha256": "2b36bd8e6df57b8b4ef6cd5b6f0ef74eef7cf1d57ffd920a71ae63fe3ec9d220"
     },
     {
-      "path": "rust/crates/baka-plugin-host/src/workspace_transport/download_tests.rs",
-      "sha256": "7a188b901f83d569c98c8bdacc0d9eea2dfdc92c0f7412775fa7e94505f9afe6"
-    },
-    {
       "path": "rust/crates/baka-plugin-host/src/workspace_transport.rs",
       "sha256": "fba69e0216095f56046e55b24cefd20994b49a63d64eb632852a8fe56fc565ca"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/workspace_transport/download_tests.rs",
+      "sha256": "7a188b901f83d569c98c8bdacc0d9eea2dfdc92c0f7412775fa7e94505f9afe6"
     },
     {
       "path": "rust/crates/baka-plugin-host/tests/amll_lyric.rs",
@@ -297,12 +325,96 @@
       "sha256": "8549ca17031ec302b4fabdcc8f209623e261d8f2ea9e1b21b7e73eaf5b3a23e3"
     },
     {
+      "path": "rust/crates/baka-plugin-host/tests/session_protocol.rs",
+      "sha256": "ff6031271d4e6165cf44be85906133461b1839ce2a450efe316868d2b3be7aa6"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/support/session_fixture.rs",
+      "sha256": "27d9bd9acba4b57fd7bfef0e5eabec73d1b4be232fef1a29bdcb9f1b78d4cf79"
+    },
+    {
       "path": "rust/crates/baka-plugin-host/tests/v2_contract.rs",
       "sha256": "801653f60e58f394f444a316a067595f592fc8989a6f029ec61ce2b587a866c0"
     },
     {
       "path": "rust/crates/baka-plugin-host/tests/v2_pilot_sdk.rs",
       "sha256": "a9030eee45aacc3e9bc030b7c07f8e15e070c33b22b67a8519c590da5e984114"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/v2_session_lifecycle.rs",
+      "sha256": "7ad8695d7cda8c19cb16a2ec7c0fc70521b29ff406343d2fe3827841ca12defe"
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/v2_session.rs",
+      "sha256": "a073e44ad9c519161d40064cfdd8ded97edd933f704a4d98331349bb21f4457a"
+    },
+    {
+      "path": "rust/crates/baka-proxy/Cargo.toml",
+      "sha256": "62bb8425c9be5a4715b0072ff22a28b38e8fd75335c4f7f539607d60aa042fd3"
+    },
+    {
+      "path": "rust/crates/baka-proxy/README.md",
+      "sha256": "6f1f4c97c965e279a9333ad715f5e7e9ba645845884572bbdb3c913ff01083b9"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/KUNYIN_LICENSE",
+      "sha256": "c0e8606df6eb80914d3fa2127e3f4eb68ee1759ad3ef24686a3f9de32399f0aa"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mod.rs",
+      "sha256": "15928cea3b1dc1d7b726e11fe1dacd0f336676cc32f2e751f48d3ca61fd3d057"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4.rs",
+      "sha256": "17be85c2a5d80b79c9de92f8f7312f5cfa7dd777d20e730299e708b36803fb57"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4/fragment.rs",
+      "sha256": "f107787ed4dd523f31ffc5021b0de6b6b3c1a8d3435533b2572e997fdca69fd3"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4/header.rs",
+      "sha256": "b1ba0d5bdf46b40fc23b8c03f22f887dc4f62564e67e911c940ae6bdb995015b"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/playlist.rs",
+      "sha256": "19451e28b033d2fa41acf9143fd118d8c1a70a49160c6429ece4e81c25d93d14"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/prepare.rs",
+      "sha256": "b9075ddd9b00c4d1f4cf445bebf7bb088265b1e821aac621402c42f82ecd06e5"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/README.md",
+      "sha256": "fadf6e953dc16712dc34f7e7320285f04518a11a4bee3051a56fe5446a94a4a2"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/session.rs",
+      "sha256": "b3a2cacb28498d69ec8e994dd7198fdcee39fafea4150592175a520d690d69e9"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/tests.rs",
+      "sha256": "6cb811bcbe736ad0672ccbe56d1414ee3b38f6bab925194fa746cb6910501bb1"
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/lib.rs",
+      "sha256": "015c051f7ad2e7851bf79dfd8755006521ef87d8416057352c0a4e70c4c274ed"
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone-aac.m4a",
+      "sha256": "2cbbd5a5d16b36cee7e9248e86ba1f0a3982dd7557289f3ec551f4e713760f48"
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone-eac3.m4a",
+      "sha256": "930cb377c6fdbd63bf3deec4fe89f215f74ac6207388aef92a7b9215632ecd0d"
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone16.m4a",
+      "sha256": "074623ae9faf26c4cb6232df882a3e780220bc0add43ba0d8f423191f0188b22"
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone24.m4a",
+      "sha256": "f7148aa0d652b19eee0193dbcf1d5710369dd357b53ea568207c916f6ab36f74"
     },
     {
       "path": "rust/vendor/rquickjs-sys/BAKA_PATCHES.md",
@@ -319,6 +431,10 @@
     {
       "path": "rust/vendor/rquickjs-sys/Cargo.toml.orig",
       "sha256": "f95c0cce12c4aa0179471abe3490cb6edbdd38033f1710cbdeafcbe36198030b"
+    },
+    {
+      "path": "rust/vendor/rquickjs-sys/quickjs.bind.h",
+      "sha256": "7e59effd2289bb44d82d8a03bbb5861df8e073c099096abdee7c65f60f0531b6"
     },
     {
       "path": "rust/vendor/rquickjs-sys/quickjs/api-test.c",
@@ -445,10 +561,6 @@
       "sha256": "de081ba592861c1ee55556b341c3f2f7c1b195bac3561ac9293d92a8408ee47c"
     },
     {
-      "path": "rust/vendor/rquickjs-sys/quickjs.bind.h",
-      "sha256": "7e59effd2289bb44d82d8a03bbb5861df8e073c099096abdee7c65f60f0531b6"
-    },
-    {
       "path": "rust/vendor/rquickjs-sys/README.md",
       "sha256": "334d0314cfb1e0a743f75bae566ee67c2defc8c498bf8a367e592cdff0c10cf7"
     },
@@ -565,8 +677,40 @@
       "sha256": "2230370e7bde19e441a2addfefda894083d9c96a301830275ae16fa47c26286e"
     },
     {
-      "path": "docs/design/plugin-v2/authoring/contract-vectors.json",
-      "sha256": "e887f53059c14654cac7582f6ef5cd8f98336c3ef4f1ccc92f4cf9be13fdb7e5"
+      "path": "rust/vendor/temari/Cargo.toml",
+      "sha256": "2a0786ac77771de7a98d9450668cdab853e50b0dfe24112961d86cf42b4015b4"
+    },
+    {
+      "path": "rust/vendor/temari/LICENSE",
+      "sha256": "27be39ecc908aaa10421da55fbe5112b95181438151043d87d393b622ae962c5"
+    },
+    {
+      "path": "rust/vendor/temari/src/ffi.rs",
+      "sha256": "467eb0664815bdae2d23ee22d397a6f816fdbf9eff0a9a6fa1d5cdfe7d90513d"
+    },
+    {
+      "path": "rust/vendor/temari/src/lib.rs",
+      "sha256": "97c84c29ffac0e946797d8f2024eaef2ba34c93ef91269baed8e2d642cd17df0"
+    },
+    {
+      "path": "rust/vendor/temari/src/pool.rs",
+      "sha256": "4b9f5333f3045b589e8bbe8d03bd40ca7e7436ebfd1266f86312ebdd8d2edf8a"
+    },
+    {
+      "path": "rust/vendor/temari/src/rounds_gen.rs",
+      "sha256": "9a153cbe229c527b0a294c20b3dce262d236a179bfeafcb383cf1c33d34474e6"
+    },
+    {
+      "path": "rust/vendor/temari/src/rounds.rs",
+      "sha256": "51e9b1eb03aa8f900a02a5bdfea1fdf22b26a3ee5647993a9c3148f4c8493ddb"
+    },
+    {
+      "path": "rust/vendor/temari/src/stream.rs",
+      "sha256": "78a863c0700938be781834fc01a8ff68bdc6e8d751433f52dfc25b933c2eb44d"
+    },
+    {
+      "path": "rust/vendor/temari/src/template.rs",
+      "sha256": "e00f5ec5a744427e4b09c60e40d43626f237854e62a354149430a1beed38ce04"
     },
     {
       "path": "test/fixtures/track_duration.json",
@@ -623,23 +767,23 @@
     {
       "path": "rust/crates/baka-plugin-host/src/v2.js",
       "sourcePath": "rust/crates/baka-plugin-host/src/v2.js",
-      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
-      "sourceSha256": "1350a91302b4c5cc7c972320f47c29fecfd6f6ad92eed24b8f8bf6a9969b57dc",
-      "adaptation": "Expose frozen SDK limits and cancellable native HTTP handles."
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "4710125ca4f672482f6bbde9dbcdfe30f39aa4b2f06df09d138497a7fc4983f6",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
     },
     {
       "path": "rust/crates/baka-plugin-host/src/lib.rs",
       "sourcePath": "rust/crates/baka-plugin-host/src/lib.rs",
-      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
-      "sourceSha256": "86c827dd99c0f7cbc6c7efd05a10b2817b2971cc069e61c02d96e7f4e5a04c96",
-      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs."
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "fc09cc79d1fb2e2ea28c8c9f190d99083e38dd19cf0989eb01b4b3f806464f81",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/mod.rs",
       "sourcePath": "rust/crates/baka-plugin-host/src/shim/mod.rs",
-      "commit": "f0bc759b34049e44b2610c1fc2015dc0a69348d2",
-      "sourceSha256": "a47c6f2927ebdef184c04973ea2ed808877e0b6cc6f33535e06243f4b83c4900",
-      "adaptation": "Synchronized shared SDK capacity enforcement; no application-specific provider APIs. Supplies the embedding desktop runtime identity to the LX adapter."
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "0d4c60b94676752f7a4338f3390f4ef1245bc92dbf27696b30f6decb42c4fbf8",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
     },
     {
       "path": "rust/crates/baka-plugin-host/src/shim/storage.rs",
@@ -675,6 +819,251 @@
       "commit": "236e46302cfb4334bd964bde38991fbbeb339d07",
       "sourceSha256": "5bad1a333c7f98cbf59ea6d72b0fa2e41644581f806cfab5c521bfc6ce32c22a",
       "adaptation": "Storage capacity regression verifies larger desktop payload persistence while shared quota unit tests use a small injected capacity."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/app_identity.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/app_identity.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "6b9cb5281515092b6017a4e3b9e1d7758ad561cf23dce166f57c506ba7f91163",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/session_protocol.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/session_protocol.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "a542f3d1edda30dc8d6ce703f938d487c4b1cc89c0781ef5323de0fc38524925",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/v2_session.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/v2_session.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "8fd5eb7bef8de31ca5876762a5cc5e9ea598ce2e013c5ea9119162f99b4f4cae",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/session_protocol.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/tests/session_protocol.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "ff6031271d4e6165cf44be85906133461b1839ce2a450efe316868d2b3be7aa6",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/support/session_fixture.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/tests/support/session_fixture.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "28dc193e7426f4ac3bf0e88a20c302a8ee968d5c687b381fc9761a1634be0833",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/v2_session.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/tests/v2_session.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "005a84c9dfba53c5064a3351eb2b81bf4394f1c59dc871f89d5f544fac489fb4",
+      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/tests/v2_session_lifecycle.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/tests/v2_session_lifecycle.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "7ad8695d7cda8c19cb16a2ec7c0fc70521b29ff406343d2fe3827841ca12defe",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/Cargo.toml",
+      "sourcePath": "rust/crates/baka-proxy/Cargo.toml",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "8a3baa11b617cec6081173ca5ffaa149ecc55c5f4e4ba9732184101b73c1d3dc",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/KUNYIN_LICENSE",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/KUNYIN_LICENSE",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "c0e8606df6eb80914d3fa2127e3f4eb68ee1759ad3ef24686a3f9de32399f0aa",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/README.md",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/README.md",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "5a0bd1c28ddff8f2e3ad3ddaa0aed3529d9a2246b50a2b7b31fdd8bf5f4b0809",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mod.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/mod.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "e8f0beacb66ff4a1557a312594363181d45aa989c7dc458ede6fcc2aea1c5c33",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/mp4.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "7b41b9311387fadb6c671ad634470afe1706191a07b6b2f42a473d0153139970",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4/fragment.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/mp4/fragment.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "f107787ed4dd523f31ffc5021b0de6b6b3c1a8d3435533b2572e997fdca69fd3",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/mp4/header.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/mp4/header.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "b1ba0d5bdf46b40fc23b8c03f22f887dc4f62564e67e911c940ae6bdb995015b",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/playlist.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/playlist.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "19451e28b033d2fa41acf9143fd118d8c1a70a49160c6429ece4e81c25d93d14",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/prepare.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/prepare.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "b9075ddd9b00c4d1f4cf445bebf7bb088265b1e821aac621402c42f82ecd06e5",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/session.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/session.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "843c2037841d80fdea67faee173d042fbf8f1b6b136eb8e079d336e8c83f6399",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/apple/tests.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/apple/tests.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "3903a1943852bf285aa222dc58fd1bef5e6b1ac10970af149f8ed32fc5fb2d31",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/src/lib.rs",
+      "sourcePath": "rust/crates/baka-proxy/src/lib.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "78cc690d622a08f63156049e92d4479b8d4ea0ec7028cf59e4a695988419e1c5",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone-aac.m4a",
+      "sourcePath": "rust/crates/baka-proxy/tests/fixtures/alac/tone-aac.m4a",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "2cbbd5a5d16b36cee7e9248e86ba1f0a3982dd7557289f3ec551f4e713760f48",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone-eac3.m4a",
+      "sourcePath": "rust/crates/baka-proxy/tests/fixtures/alac/tone-eac3.m4a",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "930cb377c6fdbd63bf3deec4fe89f215f74ac6207388aef92a7b9215632ecd0d",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone16.m4a",
+      "sourcePath": "rust/crates/baka-proxy/tests/fixtures/alac/tone16.m4a",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "074623ae9faf26c4cb6232df882a3e780220bc0add43ba0d8f423191f0188b22",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/tests/fixtures/alac/tone24.m4a",
+      "sourcePath": "rust/crates/baka-proxy/tests/fixtures/alac/tone24.m4a",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "f7148aa0d652b19eee0193dbcf1d5710369dd357b53ea568207c916f6ab36f74",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/Cargo.toml",
+      "sourcePath": "rust/vendor/temari/Cargo.toml",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "2a0786ac77771de7a98d9450668cdab853e50b0dfe24112961d86cf42b4015b4",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/LICENSE",
+      "sourcePath": "rust/vendor/temari/LICENSE",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "27be39ecc908aaa10421da55fbe5112b95181438151043d87d393b622ae962c5",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/ffi.rs",
+      "sourcePath": "rust/vendor/temari/src/ffi.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "467eb0664815bdae2d23ee22d397a6f816fdbf9eff0a9a6fa1d5cdfe7d90513d",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/lib.rs",
+      "sourcePath": "rust/vendor/temari/src/lib.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "97c84c29ffac0e946797d8f2024eaef2ba34c93ef91269baed8e2d642cd17df0",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/pool.rs",
+      "sourcePath": "rust/vendor/temari/src/pool.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "4b9f5333f3045b589e8bbe8d03bd40ca7e7436ebfd1266f86312ebdd8d2edf8a",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/rounds.rs",
+      "sourcePath": "rust/vendor/temari/src/rounds.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "51e9b1eb03aa8f900a02a5bdfea1fdf22b26a3ee5647993a9c3148f4c8493ddb",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/rounds_gen.rs",
+      "sourcePath": "rust/vendor/temari/src/rounds_gen.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "9a153cbe229c527b0a294c20b3dce262d236a179bfeafcb383cf1c33d34474e6",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/stream.rs",
+      "sourcePath": "rust/vendor/temari/src/stream.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "78a863c0700938be781834fc01a8ff68bdc6e8d751433f52dfc25b933c2eb44d",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/vendor/temari/src/template.rs",
+      "sourcePath": "rust/vendor/temari/src/template.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "e00f5ec5a744427e4b09c60e40d43626f237854e62a354149430a1beed38ce04",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/Cargo.toml",
+      "sourcePath": "rust/crates/baka-plugin-host/Cargo.toml",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "6994f3a6b44d8b149aa118b3b625ca45bdec9102f6e835736833806db710eafc",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-plugin-host/src/shim/cancellation.rs",
+      "sourcePath": "rust/crates/baka-plugin-host/src/shim/cancellation.rs",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "6a77f6627a15b2998b7ee936352ecb2bf2bb1ea62e272003529c33d75f1b142d",
+      "adaptation": "Imported unchanged for native media/session parity."
+    },
+    {
+      "path": "rust/crates/baka-proxy/README.md",
+      "sourcePath": "rust/crates/baka-proxy/README.md",
+      "commit": "efee3b6a92231037369945550c84755cbe184b96",
+      "sourceSha256": "5987e86891520461638afefd476ee3743fd892131d3c669e388e1e4ebbff15d9",
+      "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     }
   ]
 }

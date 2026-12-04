@@ -68,7 +68,7 @@
     "test:macos-sign": "node scripts/sign-macos-bundle.test.cjs",
     "test:toolchain": "node scripts/toolchain.test.cjs",
     "build:plugin-runtime": "node scripts/build-plugin-runtime.cjs",
-    "test:plugin-runtime": "npm run build:plugin-runtime && node scripts/plugin-runtime-native.test.cjs && node scripts/plugin-protocol-limits.test.cjs && node scripts/lx-mobile-adapter-semantics.test.cjs && node scripts/lx-mobile-parity.test.cjs && node scripts/lx-import-native.test.cjs && node scripts/plugin-runtime-packaging.test.cjs",
+    "test:plugin-runtime": "npm run build:plugin-runtime && node scripts/plugin-runtime-native.test.cjs && node scripts/native-session.test.cjs && node scripts/native-apple.test.cjs && node scripts/plugin-protocol-limits.test.cjs && node scripts/lx-mobile-adapter-semantics.test.cjs && node scripts/lx-mobile-parity.test.cjs && node scripts/lx-import-native.test.cjs && node scripts/plugin-runtime-packaging.test.cjs",
     "smoke:plugin-runtime": "node scripts/plugin-runtime-smoke.cjs",
     "test:plugin-migration": "node -r ts-node/register/transpile-only scripts/plugin-migration.test.cjs && node -r ts-node/register/transpile-only scripts/flutter-backup-identity.test.cjs && node scripts/backup-plugin-restore.test.cjs && node scripts/plugin-hints.test.cjs && node scripts/installed-migration-registry.test.cjs && node scripts/plugin-manager-batch.test.cjs && node scripts/retired-plugin-ui.test.cjs",
     "test:song-recognition": "node scripts/song-recognition.test.cjs && node scripts/song-recognition-native.test.cjs"

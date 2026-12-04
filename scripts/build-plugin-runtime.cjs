@@ -104,6 +104,8 @@ function main() {
     for (const [source, filename] of [
         ["rust/vendor/rquickjs-sys/quickjs/LICENSE", "QuickJS-MIT.txt"],
         ["rust/crates/baka-core/data/OpenCC-LICENSE", "OpenCC-LICENSE.txt"],
+        ["rust/vendor/temari/LICENSE", "Temari-MIT.txt"],
+        ["rust/crates/baka-proxy/src/apple/KUNYIN_LICENSE", "Apple-HLS-MIT.txt"],
     ]) fs.copyFileSync(path.join(workspace, source), path.join(licenseDirectory, filename));
     fs.cpSync(path.join(workspace, "rust/crates/baka-plugin-host/licenses/lyrics"),
         path.join(licenseDirectory, "lyrics"), { recursive: true });

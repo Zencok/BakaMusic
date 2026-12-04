@@ -52,6 +52,7 @@ const shared = "src/shared/plugin-manager/";
 const rpc = load(shared + "rpc.ts");
 const logTypes = load(shared + "playback-log.ts");
 const { default: Host } = load(shared + "main/plugin-host-client.ts", {
+    electron: { app },
     "@/common/get-resource-path": (relative) => path.join(root, "res", relative),
     "@shared/logger/main": logger, "@/common/error-util": { toError: (error) => error instanceof Error ? error : new Error(String(error)) },
 });
@@ -100,6 +101,7 @@ const { PluginManager } = load(shared + "main/index.ts", {
     "./installed-migration-store": load(shared + "main/installed-migration-store.ts"),
     "../binding-policy": load(shared + "binding-policy.ts"),
     "./plugin-host-client": { default: Host, ...load(shared + "main/plugin-host-client.ts", {
+        electron: { app },
         "@/common/get-resource-path": (relative) => path.join(root, "res", relative), "@shared/logger/main": logger,
         "@/common/error-util": { toError: (error) => error },
     }), __esModule: true }, "./playback-log-store": LogStore,
