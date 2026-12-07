@@ -1,0 +1,17 @@
+[package]
+name = "baka-local-music"
+description = "Pure-Rust desktop local music directory scanner and audio metadata reader."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lofty = "0.22"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

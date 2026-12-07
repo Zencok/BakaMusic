@@ -3,12 +3,15 @@ resolver = "3"
 members = [
     "src-tauri",
     "rust/crates/baka-core",
+    "rust/crates/baka-crypto",
     "rust/crates/baka-logging",
     "rust/crates/baka-plugin-host",
     "rust/crates/baka-proxy",
     "rust/crates/baka-plugin-service",
     "rust/crates/baka-storage",
+    "rust/crates/baka-local-music",
     "rust/crates/baka-playback",
+    "rust/crates/baka-mpv-worker",
 ]
 
 [patch.crates-io]
@@ -22,12 +25,15 @@ publish = false
 
 [workspace.dependencies]
 baka-core = { path = "rust/crates/baka-core" }
+baka-crypto = { path = "rust/crates/baka-crypto" }
 baka-logging = { path = "rust/crates/baka-logging" }
 baka-plugin-host = { path = "rust/crates/baka-plugin-host" }
 baka-proxy = { path = "rust/crates/baka-proxy" }
 baka-plugin-service = { path = "rust/crates/baka-plugin-service" }
 baka-storage = { path = "rust/crates/baka-storage" }
+baka-local-music = { path = "rust/crates/baka-local-music" }
 baka-playback = { path = "rust/crates/baka-playback" }
+baka-mpv-worker = { path = "rust/crates/baka-mpv-worker" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 
 [profile.release]

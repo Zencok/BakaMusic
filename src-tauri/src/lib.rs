@@ -79,7 +79,8 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| std::io::Error::other(format!("failed to resolve app data dir: {e}")))?;
-            let state = AppState::initialize(data_dir).map_err(std::io::Error::other)?;
+            let state = AppState::initialize(data_dir, app.handle().clone())
+                .map_err(std::io::Error::other)?;
             app.manage(state);
 
             let handle = app.handle().clone();
@@ -96,15 +97,42 @@ pub fn run() {
             commands::config_get_all,
             commands::config_set,
             commands::plugins_list,
+            commands::plugins_list_installed,
             commands::plugins_inspect,
             commands::plugins_install,
+            commands::plugins_install_remote,
+            commands::plugins_set_enabled,
+            commands::plugins_update_settings,
             commands::plugins_uninstall,
+            commands::plugins_list_bindings,
+            commands::plugins_set_binding,
             commands::plugins_invoke,
             commands::plugins_search,
+            commands::plugins_resolve_media,
+            commands::playlists_list,
+            commands::playlists_create,
+            commands::playlists_rename,
+            commands::playlists_delete,
+            commands::playlists_tracks,
+            commands::playlists_add_tracks,
+            commands::playlists_remove_track,
+            commands::favorites_toggle,
+            commands::history_record,
+            commands::history_list,
+            commands::history_clear,
+            commands::local_folders_list,
+            commands::local_folders_add,
+            commands::local_folders_remove,
+            commands::local_tracks_scan,
+            commands::local_tracks_list,
+            commands::backup_export,
+            commands::backup_import,
             commands::playback_capabilities,
             commands::playback_snapshot,
             commands::playback_devices,
             commands::playback_command,
+            commands::playback_get_now_playing,
+            commands::playback_publish_now_playing,
             commands::window_toggle,
             commands::window_set_lyrics_click_through,
         ])

@@ -1,0 +1,54 @@
+//! Phase 1 crash-isolated `libmpv` playback worker and backend client.
+
+pub mod client;
+pub mod mpv_ffi;
+pub mod protocol;
+
+pub use client::MpvProcessBackend;
+pub use mpv_ffi::{MpvEngine, discover_mpv_library};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use baka_playback::{EngineKind, PlaybackCommand, PlaybackState};
+
+    #[test]
+    fn real_libmpv_opens_lists_devices_and_accepts_commands_when_installed() {
+        let Some(lib_path) = discover_mpv_library() else {
+            // CI environments without downloaded libmpv runtime skip gracefully.
+            return;
+        };
+        let mut engine = MpvEngine::open(&lib_path).expect("open real libmpv");
+        let caps = engine.capabilities();
+        assert!(caps.available);
+        assert_eq!(caps.engine, EngineKind::Libmpv);
+        assert!(caps.version.is_some());
+
+        let devices = engine.list_audio_devices();
+        assert!(devices.iter().any(|d| d.id == "auto"));
+
+        let snap = engine
+            .execute(
+                1,
+                PlaybackCommand::Volume {
+                    source_id: String::new(),
+                    volume: 0.75,
+                },
+            )
+            .unwrap();
+        assert_eq!(snap.generation, 1);
+        assert_eq!(snap.state, PlaybackState::None);
+        assert!((snap.volume - 0.75).abs() < 1e-6);
+
+        let snap2 = engine
+            .execute(
+                1,
+                PlaybackCommand::Pitch {
+                    source_id: String::new(),
+                    semitones: 2.0,
+                },
+            )
+            .unwrap();
+        assert!((snap2.pitch_semitones - 2.0).abs() < 1e-6);
+    }
+}

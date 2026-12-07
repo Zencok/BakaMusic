@@ -309,6 +309,14 @@ impl PlaybackCoordinator {
         self.snapshots.subscribe()
     }
 
+    /// Publish an asynchronous snapshot emitted by the active backend (e.g. time progress, EOF, device hot-swap).
+    /// Stale snapshots from older load generations are rejected automatically.
+    pub fn publish_snapshot(&self, snapshot: PlaybackSnapshot) {
+        if snapshot.generation >= self.generation.load(Ordering::Acquire) {
+            let _ = self.snapshots.send(snapshot);
+        }
+    }
+
     pub async fn list_audio_devices(&self) -> Result<Vec<AudioOutputDevice>> {
         self.backend.list_audio_devices().await
     }

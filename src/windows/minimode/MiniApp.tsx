@@ -1,37 +1,47 @@
 import { useEffect, useState } from "react";
-import { hostApi, type PlaybackSnapshot } from "@host/index";
+import { hostApi, type NowPlayingState, type PlaybackSnapshot } from "@host/index";
 
 export default function MiniApp() {
+    const [nowPlaying, setNowPlaying] = useState<NowPlayingState>({});
     const [snapshot, setSnapshot] = useState<PlaybackSnapshot | null>(null);
 
     useEffect(() => {
+        void hostApi.playbackGetNowPlaying().then(setNowPlaying).catch(() => undefined);
         void hostApi.playbackSnapshot().then(setSnapshot).catch(() => undefined);
-        const unlisten = hostApi.onPlaybackSnapshot(setSnapshot);
+        const unlistenNow = hostApi.onNowPlaying(setNowPlaying);
+        const unlistenSnap = hostApi.onPlaybackSnapshot(setSnapshot);
         return () => {
-            void unlisten.then((fn) => fn());
+            void unlistenNow.then((fn) => fn());
+            void unlistenSnap.then((fn) => fn());
         };
     }, []);
 
+    const track = nowPlaying.track;
+    const isPlaying = snapshot?.state === "playing";
+
     return (
         <div className="baka-mini-window" data-tauri-drag-region>
+            <div className="baka-mini-window__cover">
+                {track?.artwork ? <img src={track.artwork} alt={track.title} /> : <span>♪</span>}
+            </div>
             <div className="baka-mini-window__meta">
-                <strong>BakaMusic Mini</strong>
-                <span>{snapshot?.state ?? "none"}</span>
+                <strong>{track?.title ?? "BakaMusic"}</strong>
+                <span>{track?.artist ?? snapshot?.state ?? "idle"}</span>
             </div>
             <div className="baka-mini-window__controls">
                 <button
                     type="button"
                     onClick={() =>
                         void hostApi.playbackCommand({
-                            operation: snapshot?.state === "playing" ? "pause" : "play",
+                            operation: isPlaying ? "pause" : "play",
                             sourceId: snapshot?.sourceId ?? "",
                         })
                     }
                 >
-                    {snapshot?.state === "playing" ? "暂停" : "播放"}
+                    {isPlaying ? "⏸" : "▶"}
                 </button>
                 <button type="button" onClick={() => void hostApi.windowToggle("main")}>
-                    主窗口
+                    主窗
                 </button>
             </div>
         </div>

@@ -21,6 +21,6 @@
       "@amll/*": ["./src/amll-core/*"]
     }
   },
-  "include": ["src/vite-env.d.ts", "src/host-api", "src/windows", "src/shared", "vite.config.ts"],
+  "include": ["src/vite-env.d.ts", "src/host-api", "src/stores", "src/windows", "src/shared", "vite.config.ts"],
   "exclude": ["node_modules", "dist", "target", "src-tauri", "rust", "src/amll-core"]
 }

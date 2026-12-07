@@ -1,20 +1,29 @@
 //! Domain-scoped Tauri v2 commands with explicit per-window caller checks.
 
-use crate::{platform, state::AppState};
+use crate::{
+    platform,
+    state::{AppState, EVENT_NOW_PLAYING, EVENT_PLAYBACK_SNAPSHOT, NowPlayingState},
+};
+use baka_local_music::scan_directory;
 use baka_playback::{
     AudioOutputDevice, PlaybackCapabilities, PlaybackCommand, PlaybackSnapshot,
 };
-use baka_plugin_service::{LoadPluginRequest, PluginDescriptor, SearchRequest};
-use baka_storage::StoredPlugin;
+use baka_plugin_service::{
+    LoadPluginRequest, PluginDescriptor, SearchRequest, remote_fetch::fetch_remote_plugins,
+};
+use baka_storage::{BackupDocument, HistoryEntry, ResolverBinding, StoredPlaylist, StoredPlugin};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 pub const EVENT_PLUGINS_UPDATED: &str = "baka://plugins/updated";
-pub const EVENT_PLAYBACK_SNAPSHOT: &str = "baka://playback/snapshot";
 pub const EVENT_CONFIG_UPDATED: &str = "baka://config/updated";
+pub const EVENT_LIBRARY_UPDATED: &str = "baka://library/updated";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +57,20 @@ fn assert_window(window: &WebviewWindow, allowed: &[&str]) -> CmdResult<()> {
     } else {
         Err(CommandError::forbidden(label))
     }
+}
+
+fn sha256_hex(input: &str) -> String {
+    Sha256::digest(input.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,10 +124,61 @@ pub fn config_set(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Plugins & V2 capability invocation
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledPluginSummary {
+    pub id: String,
+    pub manifest: Value,
+    pub source_url: Option<String>,
+    pub enabled: bool,
+    pub loaded: bool,
+    pub sort_order: i64,
+    pub settings: Value,
+    pub installed_at: i64,
+}
+
 #[tauri::command]
-pub fn plugins_list(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<Vec<PluginDescriptor>> {
+pub fn plugins_list(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<PluginDescriptor>> {
     assert_window(&window, &["main"])?;
     Ok(state.plugins.list_loaded())
+}
+
+#[tauri::command]
+pub fn plugins_list_installed(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<InstalledPluginSummary>> {
+    assert_window(&window, &["main"])?;
+    let loaded_ids: std::collections::HashSet<String> = state
+        .plugins
+        .list_loaded()
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    let stored = state
+        .storage
+        .list_plugins()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    Ok(stored
+        .into_iter()
+        .map(|p| InstalledPluginSummary {
+            loaded: loaded_ids.contains(&p.id),
+            id: p.id,
+            manifest: p.manifest,
+            source_url: p.source_url,
+            enabled: p.enabled,
+            sort_order: p.sort_order,
+            settings: p.settings,
+            installed_at: p.installed_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -130,6 +204,68 @@ pub struct InstallPluginInput {
     pub source_url: Option<String>,
     #[serde(default)]
     pub settings: Option<Value>,
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+async fn install_single_source(
+    state: &AppState,
+    raw_code: String,
+    source_url: Option<String>,
+    settings: Value,
+    kind: Option<String>,
+) -> CmdResult<PluginDescriptor> {
+    let prepared = state
+        .plugins
+        .prepare_import(&json!({
+            "source": raw_code,
+            "kind": kind.unwrap_or_else(|| "auto".into()),
+            "locator": source_url,
+            "proxyUrl": state.configured_proxy_url(),
+        }))
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))?;
+
+    let final_code = prepared
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommandError::new("plugin_import", "Import returned invalid source"))?
+        .to_owned();
+
+    let inspected = state
+        .plugins
+        .inspect(&final_code, settings.clone())
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))?;
+
+    let descriptor = state
+        .plugins
+        .load(LoadPluginRequest {
+            plugin_id: inspected.id.clone(),
+            code: final_code.clone(),
+            settings: settings.clone(),
+            storage_root: state.plugin_storage_root.clone(),
+            proxy_url: state.configured_proxy_url(),
+        })
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))?;
+
+    state
+        .storage
+        .upsert_plugin(&StoredPlugin {
+            id: descriptor.id.clone(),
+            source_code: final_code.clone(),
+            manifest: descriptor.manifest.clone(),
+            source_url,
+            sha256: sha256_hex(&final_code),
+            enabled: true,
+            sort_order: 0,
+            settings,
+            installed_at: now_ms(),
+        })
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+
+    Ok(descriptor)
 }
 
 #[tauri::command]
@@ -140,51 +276,120 @@ pub async fn plugins_install(
     input: InstallPluginInput,
 ) -> CmdResult<PluginDescriptor> {
     assert_window(&window, &["main"])?;
-    let settings = input.settings.unwrap_or_else(|| json!({}));
-    let inspected = state
-        .plugins
-        .inspect(&input.code, settings.clone())
-        .await
-        .map_err(|e| CommandError::new(e.code, e.message))?;
-
-    let descriptor = state
-        .plugins
-        .load(LoadPluginRequest {
-            plugin_id: inspected.id.clone(),
-            code: input.code.clone(),
-            settings: settings.clone(),
-            storage_root: state.plugin_storage_root.clone(),
-            proxy_url: None,
-        })
-        .await
-        .map_err(|e| CommandError::new(e.code, e.message))?;
-
-    let digest: String = Sha256::digest(input.code.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-
-    state
-        .storage
-        .upsert_plugin(&StoredPlugin {
-            id: descriptor.id.clone(),
-            source_code: input.code,
-            manifest: descriptor.manifest.clone(),
-            source_url: input.source_url,
-            sha256: digest,
-            enabled: true,
-            sort_order: 0,
-            settings,
-            installed_at: now_ms,
-        })
-        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
-
+    let descriptor = install_single_source(
+        &state,
+        input.code,
+        input.source_url,
+        input.settings.unwrap_or_else(|| json!({})),
+        input.kind,
+    )
+    .await?;
     let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
     Ok(descriptor)
+}
+
+#[tauri::command]
+pub async fn plugins_install_remote(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+    kind: Option<String>,
+) -> CmdResult<Vec<PluginDescriptor>> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    let sources = fetch_remote_plugins(&url, proxy.as_deref())
+        .await
+        .map_err(|msg| CommandError::new("remote_fetch", msg))?;
+    let mut installed = Vec::new();
+    let mut last_err = None;
+    for src in sources {
+        match install_single_source(&state, src.code, Some(src.url), json!({}), kind.clone()).await {
+            Ok(desc) => installed.push(desc),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    if installed.is_empty() {
+        return Err(last_err.unwrap_or_else(|| {
+            CommandError::new("remote_fetch", "No valid plugins found at remote URL")
+        }));
+    }
+    Ok(installed)
+}
+
+#[tauri::command]
+pub async fn plugins_set_enabled(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    plugin_id: String,
+    enabled: bool,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .set_plugin_enabled(&plugin_id, enabled)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    if enabled {
+        if let Some(stored) = state
+            .storage
+            .get_plugin(&plugin_id)
+            .map_err(|e| CommandError::new("storage_error", e.to_string()))?
+        {
+            state
+                .plugins
+                .load(LoadPluginRequest {
+                    plugin_id: stored.id,
+                    code: stored.source_code,
+                    settings: stored.settings,
+                    storage_root: state.plugin_storage_root.clone(),
+                    proxy_url: state.configured_proxy_url(),
+                })
+                .await
+                .map_err(|e| CommandError::new(e.code, e.message))?;
+        }
+    } else {
+        state.plugins.unload(&plugin_id);
+    }
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn plugins_update_settings(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    plugin_id: String,
+    settings: Value,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .update_plugin_settings(&plugin_id, &settings)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    if let Some(stored) = state
+        .storage
+        .get_plugin(&plugin_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?
+    {
+        if stored.enabled {
+            state
+                .plugins
+                .load(LoadPluginRequest {
+                    plugin_id: stored.id,
+                    code: stored.source_code,
+                    settings: stored.settings,
+                    storage_root: state.plugin_storage_root.clone(),
+                    proxy_url: state.configured_proxy_url(),
+                })
+                .await
+                .map_err(|e| CommandError::new(e.code, e.message))?;
+        }
+    }
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(())
 }
 
 #[tauri::command]
@@ -199,6 +404,35 @@ pub fn plugins_uninstall(
     state
         .storage
         .delete_plugin(&plugin_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn plugins_list_bindings(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<ResolverBinding>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .list_resolver_bindings()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn plugins_set_binding(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    provider_id: String,
+    resolver_id: Option<String>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .set_resolver_binding(&provider_id, resolver_id.as_deref())
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
     let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
     Ok(())
@@ -233,6 +467,308 @@ pub async fn plugins_search(
         .await
         .map_err(|e| CommandError::new(e.code, e.message))
 }
+
+#[tauri::command]
+pub async fn plugins_resolve_media(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    provider_id: String,
+    entity: Value,
+    quality: String,
+) -> CmdResult<Value> {
+    assert_window(&window, &["main"])?;
+    let binding = state
+        .storage
+        .get_resolver_binding(&provider_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    state
+        .plugins
+        .resolve_media(&provider_id, binding.as_deref(), entity, quality)
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))
+}
+
+// ---------------------------------------------------------------------------
+// Playlists, favorites, play history, local music, backup v3
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn playlists_list(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<StoredPlaylist>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .list_playlists()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn playlists_create(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    title: String,
+    description: Option<String>,
+) -> CmdResult<StoredPlaylist> {
+    assert_window(&window, &["main"])?;
+    let trimmed = title.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Err(CommandError::new("invalid_params", "Invalid playlist title"));
+    }
+    let id = format!("pl-{}", now_ms());
+    let created = state
+        .storage
+        .create_playlist(&id, trimmed, description.as_deref(), None)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "playlists" }));
+    Ok(created)
+}
+
+#[tauri::command]
+pub fn playlists_rename(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    playlist_id: String,
+    title: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .rename_playlist(&playlist_id, title.trim())
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "playlists" }));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn playlists_delete(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .delete_playlist(&playlist_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "playlists" }));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn playlists_tracks(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .get_playlist_tracks(&playlist_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn playlists_add_tracks(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    playlist_id: String,
+    tracks: Vec<Value>,
+) -> CmdResult<usize> {
+    assert_window(&window, &["main"])?;
+    let count = state
+        .storage
+        .add_tracks_to_playlist(&playlist_id, &tracks)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "playlists", "playlistId": playlist_id }));
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn playlists_remove_track(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    playlist_id: String,
+    provider_id: String,
+    track_id: Value,
+) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    let removed = state
+        .storage
+        .remove_track_from_playlist(&playlist_id, &provider_id, &track_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "playlists", "playlistId": playlist_id }));
+    Ok(removed)
+}
+
+#[tauri::command]
+pub fn favorites_toggle(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    track: Value,
+) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    let added = state
+        .storage
+        .toggle_favorite(&track)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "favorites" }));
+    Ok(added)
+}
+
+#[tauri::command]
+pub fn history_record(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    track: Value,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .record_play_history(&track, 200)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn history_list(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> CmdResult<Vec<HistoryEntry>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .list_play_history(limit.unwrap_or(100))
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn history_clear(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .clear_play_history()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn local_folders_list(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .list_local_folders()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn local_folders_add(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    let path = PathBuf::from(folder_path.trim());
+    if !path.is_dir() {
+        return Err(CommandError::new("invalid_params", "Directory does not exist"));
+    }
+    state
+        .storage
+        .add_local_folder(&path.to_string_lossy())
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn local_folders_remove(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .remove_local_folder(&folder_path)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub async fn local_tracks_scan(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    let folders = state
+        .storage
+        .list_local_folders()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let scanned = tokio::task::spawn_blocking(move || {
+        let mut all = Vec::new();
+        for dir in folders {
+            if let Ok(items) = scan_directory(&PathBuf::from(dir), 50_000) {
+                for item in items {
+                    if let Ok(v) = serde_json::to_value(item) {
+                        all.push(v);
+                    }
+                }
+            }
+        }
+        all
+    })
+    .await
+    .map_err(|e| CommandError::new("scan_error", e.to_string()))?;
+
+    state
+        .storage
+        .replace_local_tracks(&scanned)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "local" }));
+    Ok(scanned)
+}
+
+#[tauri::command]
+pub fn local_tracks_list(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .list_local_tracks()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn backup_export(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<BackupDocument> {
+    assert_window(&window, &["main"])?;
+    state
+        .storage
+        .export_backup()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn backup_import(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    document: BackupDocument,
+) -> CmdResult<Value> {
+    assert_window(&window, &["main"])?;
+    let summary = state
+        .storage
+        .import_backup(&document)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let _ = app.emit(EVENT_LIBRARY_UPDATED, json!({ "kind": "backup" }));
+    Ok(summary)
+}
+
+// ---------------------------------------------------------------------------
+// Playback & cross-window now-playing sync
+// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub fn playback_capabilities(state: State<'_, AppState>) -> PlaybackCapabilities {
@@ -273,6 +809,32 @@ pub async fn playback_command(
     let _ = app.emit(EVENT_PLAYBACK_SNAPSHOT, &snapshot);
     Ok(snapshot)
 }
+
+#[tauri::command]
+pub fn playback_get_now_playing(state: State<'_, AppState>) -> NowPlayingState {
+    state
+        .now_playing
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+pub fn playback_publish_now_playing(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    payload: NowPlayingState,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    *state.now_playing.lock().unwrap_or_else(|p| p.into_inner()) = payload.clone();
+    let _ = app.emit(EVENT_NOW_PLAYING, &payload);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Window controls
+// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub fn window_toggle(app: AppHandle, window: WebviewWindow, label: String) -> CmdResult<bool> {

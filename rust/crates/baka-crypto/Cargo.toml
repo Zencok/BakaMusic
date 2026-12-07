@@ -1,0 +1,15 @@
+[package]
+name = "baka-crypto"
+description = "QMC2 (ekey/TEA/RC4) and CENC (AES-CTR + MP4 moov rewrite) decryption, byte-for-byte ported from BakaMusic native modules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Pure computation, no I/O, no platform code. The HTTP streaming proxy that drives
+# these decoders lives in baka-proxy; this crate is testable in isolation against
+# the golden vectors emitted by the reference qmc2.node / ence.node.
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

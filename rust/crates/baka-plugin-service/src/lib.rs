@@ -2,8 +2,10 @@
 //! and provider-owned Apple HLS loopback streams.
 
 mod apple_playback;
+mod encrypted_proxy;
 mod lx_adapter_refresh;
 mod lx_v2_migration;
+pub mod remote_fetch;
 
 use baka_core::BakaError;
 use baka_plugin_host::{PluginHost, plugin_network::PluginNetwork};
@@ -16,6 +18,7 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
+use tokio::sync::OnceCell;
 
 pub const RUNTIME_NAME: &str = "rust-quickjs-v2";
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -187,6 +190,7 @@ struct Registry {
 #[derive(Default)]
 pub struct PluginService {
     registry: Mutex<Registry>,
+    encrypted_proxy: OnceCell<Arc<encrypted_proxy::EncryptedStreamProxy>>,
 }
 
 impl PluginService {
@@ -359,6 +363,118 @@ impl PluginService {
             payload["context"] = ctx;
         }
         self.invoke(&req.plugin_id, "search", payload).await
+    }
+
+    /// Resolve a playable media source for a track, honoring bound resolvers,
+    /// Apple HLS proxy, and pure-Rust QMC2/CENC decryption loopback proxy.
+    pub async fn resolve_media(
+        &self,
+        provider_id: &str,
+        resolver_id: Option<&str>,
+        entity: Value,
+        quality: String,
+    ) -> Result<Value> {
+        let mut resolved = if let Some(res_id) = resolver_id {
+            let provider_desc = self
+                .registry
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .descriptors
+                .get(provider_id)
+                .cloned()
+                .ok_or_else(|| PluginServiceError::not_loaded(provider_id))?;
+            let source_id = provider_desc
+                .manifest
+                .get("sourceId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| PluginServiceError::invalid("Provider missing sourceId"))?
+                .to_owned();
+            let prepared = self
+                .invoke(
+                    provider_id,
+                    "media.prepare",
+                    json!({ "entity": entity.clone(), "quality": quality.clone() }),
+                )
+                .await?;
+            let prepared_entity = prepared
+                .get("entity")
+                .cloned()
+                .unwrap_or_else(|| entity.clone());
+            let context = prepared.get("context").cloned().unwrap_or(prepared);
+            self.invoke(
+                res_id,
+                "media.resolve",
+                json!({
+                    "providerId": provider_id,
+                    "sourceId": source_id,
+                    "entity": prepared_entity,
+                    "quality": quality,
+                    "context": context,
+                }),
+            )
+            .await?
+        } else {
+            self.invoke(
+                provider_id,
+                "media.resolve",
+                json!({ "entity": entity, "quality": quality }),
+            )
+            .await?
+        };
+
+        if let Some(obj) = resolved.as_object_mut() {
+            let upstream_url = obj
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let headers: HashMap<String, String> = obj
+                .get("headers")
+                .and_then(Value::as_object)
+                .map(|map| {
+                    map.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if let Some(ekey) = obj.get("ekey").and_then(Value::as_str).map(str::to_owned) {
+                if !upstream_url.is_empty() && !ekey.trim().is_empty() {
+                    let proxy = self.ensure_encrypted_proxy().await?;
+                    let local_url = proxy
+                        .register_qmc2(upstream_url, &ekey, headers)
+                        .map_err(|msg| PluginServiceError::new("qmc_proxy", msg))?;
+                    obj.insert("url".into(), Value::String(local_url));
+                    obj.remove("ekey");
+                    obj.remove("headers");
+                }
+            } else if let Some(cek) = obj.get("cek").and_then(Value::as_str).map(str::to_owned) {
+                if !upstream_url.is_empty() && !cek.trim().is_empty() {
+                    let proxy = self.ensure_encrypted_proxy().await?;
+                    let local_url = proxy
+                        .register_cenc(upstream_url, &cek, headers)
+                        .map_err(|msg| PluginServiceError::new("cenc_proxy", msg))?;
+                    obj.insert("url".into(), Value::String(local_url));
+                    obj.remove("cek");
+                    obj.remove("headers");
+                }
+            }
+        }
+
+        Ok(resolved)
+    }
+
+    async fn ensure_encrypted_proxy(&self) -> Result<Arc<encrypted_proxy::EncryptedStreamProxy>> {
+        self.encrypted_proxy
+            .get_or_try_init(|| async {
+                encrypted_proxy::EncryptedStreamProxy::start()
+                    .await
+                    .map(Arc::new)
+                    .map_err(|msg| PluginServiceError::new("encrypted_proxy", msg))
+            })
+            .await
+            .cloned()
     }
 
     pub fn unload(&self, plugin_id: &str) {

@@ -15,7 +15,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 baka-core.workspace = true
+baka-local-music.workspace = true
 baka-logging.workspace = true
+baka-mpv-worker.workspace = true
 baka-playback.workspace = true
 baka-plugin-service.workspace = true
 baka-storage.workspace = true

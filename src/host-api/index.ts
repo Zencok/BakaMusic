@@ -12,6 +12,12 @@ export interface AppInfo {
 
 export type SearchKind = "music" | "album" | "artist" | "sheet" | "lyric";
 
+export interface PluginUserVariable {
+    key: string;
+    name?: string;
+    hint?: string;
+}
+
 export interface PluginManifest {
     apiVersion: number;
     kind: "provider" | "resolver";
@@ -23,6 +29,8 @@ export interface PluginManifest {
     sources?: string[];
     capabilities: string[];
     supportedSearchType?: SearchKind[];
+    supportedQualities?: string[];
+    userVariables?: PluginUserVariable[];
     [key: string]: unknown;
 }
 
@@ -31,6 +39,22 @@ export interface PluginDescriptor {
     manifest: PluginManifest;
     protocolVersion: number;
     runtime: string;
+}
+
+export interface InstalledPluginSummary {
+    id: string;
+    manifest: PluginManifest;
+    sourceUrl?: string | null;
+    enabled: boolean;
+    loaded: boolean;
+    sortOrder: number;
+    settings: Record<string, string>;
+    installedAt: number;
+}
+
+export interface ResolverBinding {
+    providerId: string;
+    resolverId: string;
 }
 
 export interface SearchRequest {
@@ -42,10 +66,107 @@ export interface SearchRequest {
     context?: Record<string, unknown>;
 }
 
-export interface SearchPage<T = Record<string, unknown>> {
+export interface MediaTrack {
+    id: string | number;
+    platform: string;
+    title: string;
+    artist?: string;
+    album?: string;
+    artwork?: string;
+    duration?: number;
+    localPath?: string;
+    qualities?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+
+export interface MediaCollection {
+    id: string | number;
+    platform: string;
+    type?: string;
+    kind?: string;
+    title?: string;
+    name?: string;
+    artist?: string;
+    artwork?: string;
+    avatar?: string;
+    description?: string;
+    worksNum?: number;
+    playCount?: number;
+    date?: string;
+    [key: string]: unknown;
+}
+
+export interface PageResult<T = Record<string, unknown>> {
     items: T[];
     nextCursor: string | null;
     total?: number;
+    entity?: MediaCollection;
+    pinned?: Record<string, unknown>[];
+}
+
+export interface ResolvedMediaSource {
+    url: string;
+    headers?: Record<string, string>;
+    quality?: string;
+    userAgent?: string;
+    [key: string]: unknown;
+}
+
+export interface LyricWord {
+    startTime: number;
+    endTime: number;
+    word: string;
+}
+
+export interface LyricLine {
+    startTime: number;
+    endTime?: number;
+    text: string;
+    translation?: string;
+    romanization?: string;
+    isBackground?: boolean;
+    isDuet?: boolean;
+    words?: LyricWord[];
+}
+
+export interface ParsedLyricPayload {
+    rawLrc?: string;
+    translation?: string;
+    romanization?: string;
+    lines?: LyricLine[];
+    parserBackend?: string;
+    [key: string]: unknown;
+}
+
+export interface StoredPlaylist {
+    id: string;
+    title: string;
+    description?: string | null;
+    artwork?: string | null;
+    trackCount: number;
+    createdAt: number;
+    updatedAt: number;
+}
+
+export interface HistoryEntry {
+    id: number;
+    providerId: string;
+    track: MediaTrack;
+    playedAt: number;
+}
+
+export interface BackupDocument {
+    version: number;
+    exportedAt: number;
+    config: Record<string, unknown>;
+    resolverBindings: ResolverBinding[];
+    playlists: Array<{
+        id: string;
+        title: string;
+        description?: string | null;
+        artwork?: string | null;
+        tracks: MediaTrack[];
+    }>;
 }
 
 export type EngineKind = "libmpv" | "rust-native" | "stub";
@@ -75,6 +196,13 @@ export interface PlaybackSnapshot {
     errorKind?: "playback" | "audio-device";
     audioDeviceRemoved: boolean;
     audioDeviceAdded: boolean;
+}
+
+export interface NowPlayingState {
+    track?: MediaTrack | null;
+    lyrics?: ParsedLyricPayload | null;
+    currentLyricLine?: string | null;
+    currentLyricTranslation?: string | null;
 }
 
 export type PlaybackCommand =
@@ -118,7 +246,9 @@ export function normalizeHostError(error: unknown): HostCommandError {
 export const HOST_EVENTS = {
     pluginsUpdated: "baka://plugins/updated",
     playbackSnapshot: "baka://playback/snapshot",
+    nowPlaying: "baka://playback/now-playing",
     configUpdated: "baka://config/updated",
+    libraryUpdated: "baka://library/updated",
 } as const;
 
 export const hostApi = {
@@ -127,19 +257,66 @@ export const hostApi = {
     configSet: (key: string, value: unknown) => invoke<void>("config_set", { key, value }),
 
     pluginsList: () => invoke<PluginDescriptor[]>("plugins_list"),
+    pluginsListInstalled: () => invoke<InstalledPluginSummary[]>("plugins_list_installed"),
     pluginsInspect: (code: string, settings?: Record<string, unknown>) =>
         invoke<PluginDescriptor>("plugins_inspect", { code, settings }),
-    pluginsInstall: (input: { code: string; sourceUrl?: string; settings?: Record<string, unknown> }) =>
-        invoke<PluginDescriptor>("plugins_install", { input }),
+    pluginsInstall: (input: {
+        code: string;
+        sourceUrl?: string;
+        settings?: Record<string, unknown>;
+        kind?: "auto" | "v2" | "lx";
+    }) => invoke<PluginDescriptor>("plugins_install", { input }),
+    pluginsInstallRemote: (url: string, kind?: "auto" | "v2" | "lx") =>
+        invoke<PluginDescriptor[]>("plugins_install_remote", { url, kind }),
+    pluginsSetEnabled: (pluginId: string, enabled: boolean) =>
+        invoke<void>("plugins_set_enabled", { pluginId, enabled }),
+    pluginsUpdateSettings: (pluginId: string, settings: Record<string, string>) =>
+        invoke<void>("plugins_update_settings", { pluginId, settings }),
     pluginsUninstall: (pluginId: string) => invoke<void>("plugins_uninstall", { pluginId }),
+    pluginsListBindings: () => invoke<ResolverBinding[]>("plugins_list_bindings"),
+    pluginsSetBinding: (providerId: string, resolverId: string | null) =>
+        invoke<void>("plugins_set_binding", { providerId, resolverId }),
     pluginsInvoke: <T = unknown>(pluginId: string, capability: string, request: Record<string, unknown>) =>
         invoke<T>("plugins_invoke", { pluginId, capability, request }),
-    pluginsSearch: (request: SearchRequest) => invoke<SearchPage>("plugins_search", { request }),
+    pluginsSearch: <T = Record<string, unknown>>(request: SearchRequest) =>
+        invoke<PageResult<T>>("plugins_search", { request }),
+    pluginsResolveMedia: (providerId: string, entity: MediaTrack, quality: string) =>
+        invoke<ResolvedMediaSource>("plugins_resolve_media", { providerId, entity, quality }),
+
+    playlistsList: () => invoke<StoredPlaylist[]>("playlists_list"),
+    playlistsCreate: (title: string, description?: string) =>
+        invoke<StoredPlaylist>("playlists_create", { title, description }),
+    playlistsRename: (playlistId: string, title: string) =>
+        invoke<void>("playlists_rename", { playlistId, title }),
+    playlistsDelete: (playlistId: string) => invoke<void>("playlists_delete", { playlistId }),
+    playlistsTracks: (playlistId: string) => invoke<MediaTrack[]>("playlists_tracks", { playlistId }),
+    playlistsAddTracks: (playlistId: string, tracks: MediaTrack[]) =>
+        invoke<number>("playlists_add_tracks", { playlistId, tracks }),
+    playlistsRemoveTrack: (playlistId: string, providerId: string, trackId: string | number) =>
+        invoke<boolean>("playlists_remove_track", { playlistId, providerId, trackId }),
+    favoritesToggle: (track: MediaTrack) => invoke<boolean>("favorites_toggle", { track }),
+
+    historyRecord: (track: MediaTrack) => invoke<void>("history_record", { track }),
+    historyList: (limit?: number) => invoke<HistoryEntry[]>("history_list", { limit }),
+    historyClear: () => invoke<void>("history_clear"),
+
+    localFoldersList: () => invoke<string[]>("local_folders_list"),
+    localFoldersAdd: (folderPath: string) => invoke<void>("local_folders_add", { folderPath }),
+    localFoldersRemove: (folderPath: string) => invoke<void>("local_folders_remove", { folderPath }),
+    localTracksScan: () => invoke<MediaTrack[]>("local_tracks_scan"),
+    localTracksList: () => invoke<MediaTrack[]>("local_tracks_list"),
+
+    backupExport: () => invoke<BackupDocument>("backup_export"),
+    backupImport: (document: BackupDocument) =>
+        invoke<{ playlists: number; tracks: number }>("backup_import", { document }),
 
     playbackCapabilities: () => invoke<PlaybackCapabilities>("playback_capabilities"),
     playbackSnapshot: () => invoke<PlaybackSnapshot>("playback_snapshot"),
     playbackDevices: () => invoke<AudioOutputDevice[]>("playback_devices"),
     playbackCommand: (command: PlaybackCommand) => invoke<PlaybackSnapshot>("playback_command", { command }),
+    playbackGetNowPlaying: () => invoke<NowPlayingState>("playback_get_now_playing"),
+    playbackPublishNowPlaying: (payload: NowPlayingState) =>
+        invoke<void>("playback_publish_now_playing", { payload }),
 
     windowToggle: (label: "main" | "lyrics" | "minimode") => invoke<boolean>("window_toggle", { label }),
     setLyricsClickThrough: (ignore: boolean) => invoke<void>("window_set_lyrics_click_through", { ignore }),
@@ -148,6 +325,10 @@ export const hostApi = {
         listen<PluginDescriptor[]>(HOST_EVENTS.pluginsUpdated, (event) => cb(event.payload)),
     onPlaybackSnapshot: (cb: (snapshot: PlaybackSnapshot) => void): Promise<UnlistenFn> =>
         listen<PlaybackSnapshot>(HOST_EVENTS.playbackSnapshot, (event) => cb(event.payload)),
+    onNowPlaying: (cb: (state: NowPlayingState) => void): Promise<UnlistenFn> =>
+        listen<NowPlayingState>(HOST_EVENTS.nowPlaying, (event) => cb(event.payload)),
     onConfigUpdated: (cb: (patch: { key: string; value: unknown }) => void): Promise<UnlistenFn> =>
         listen<{ key: string; value: unknown }>(HOST_EVENTS.configUpdated, (event) => cb(event.payload)),
+    onLibraryUpdated: (cb: (payload: Record<string, unknown>) => void): Promise<UnlistenFn> =>
+        listen<Record<string, unknown>>(HOST_EVENTS.libraryUpdated, (event) => cb(event.payload)),
 };
