@@ -1,9 +1,13 @@
 //! Domain-scoped Tauri v2 commands with explicit per-window caller checks.
 
 use crate::{
+    downloader::{self, DownloadFileRequest, FetchedCoverImage, PostprocessPayload},
     platform,
     state::{AppState, EVENT_NOW_PLAYING, EVENT_PLAYBACK_SNAPSHOT, NowPlayingState},
+    themepack::{self, ThemeContents},
+    webdav::{self, WebdavConnection},
 };
+use std::collections::HashMap;
 use baka_local_music::scan_directory;
 use baka_playback::{
     AudioOutputDevice, PlaybackCapabilities, PlaybackCommand, PlaybackSnapshot,
@@ -121,6 +125,19 @@ pub fn config_set(
         .set_config(&key, &value)
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
     let _ = app.emit(EVENT_CONFIG_UPDATED, json!({ "key": key, "value": value }));
+
+    if key == "shortCut.enableGlobal" && value == Value::Bool(false) {
+        state.shortcuts.unregister_all(&app);
+    }
+
+    if key == "private.pluginMeta" || key.starts_with("network.proxy.") {
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let app_state = app_clone.state::<AppState>();
+            let _ = app_state.restore_enabled_plugins().await;
+            let _ = app_clone.emit(EVENT_PLUGINS_UPDATED, app_state.plugins.list_loaded());
+        });
+    }
     Ok(())
 }
 
@@ -470,6 +487,7 @@ pub async fn plugins_search(
 
 #[tauri::command]
 pub async fn plugins_resolve_media(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
     provider_id: String,
@@ -481,11 +499,114 @@ pub async fn plugins_resolve_media(
         .storage
         .get_resolver_binding(&provider_id)
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
-    state
+    let plugin_name = state
         .plugins
-        .resolve_media(&provider_id, binding.as_deref(), entity, quality)
-        .await
-        .map_err(|e| CommandError::new(e.code, e.message))
+        .list_loaded()
+        .into_iter()
+        .find(|d| d.id == provider_id)
+        .and_then(|d| {
+            d.manifest
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| provider_id.clone());
+    let started = std::time::Instant::now();
+    let call_id = format!("resolve-{}-{}", provider_id, now_ms());
+
+    state.append_playback_log(
+        &app,
+        json!({
+            "id": format!("{call_id}-req"),
+            "callId": call_id,
+            "timestamp": now_ms(),
+            "kind": "plugin",
+            "pluginHash": provider_id,
+            "pluginName": plugin_name,
+            "platform": provider_id,
+            "level": "info",
+            "phase": "request",
+            "quality": quality,
+            "message": format!("media.resolve ({quality})"),
+        }),
+    );
+
+    let res = state
+        .plugins
+        .resolve_media(&provider_id, binding.as_deref(), entity, quality.clone())
+        .await;
+    let duration_ms = started.elapsed().as_millis() as u64;
+
+    match res {
+        Ok(val) => {
+            state.append_playback_log(
+                &app,
+                json!({
+                    "id": format!("{call_id}-ok"),
+                    "callId": call_id,
+                    "timestamp": now_ms(),
+                    "kind": "plugin",
+                    "pluginHash": provider_id,
+                    "pluginName": plugin_name,
+                    "platform": provider_id,
+                    "level": "info",
+                    "phase": "success",
+                    "quality": quality,
+                    "durationMs": duration_ms,
+                    "message": "Resolved media source",
+                }),
+            );
+            Ok(val)
+        }
+        Err(e) => {
+            let safe_msg = baka_logging::redact(&e.message);
+            state.append_playback_log(
+                &app,
+                json!({
+                    "id": format!("{call_id}-err"),
+                    "callId": call_id,
+                    "timestamp": now_ms(),
+                    "kind": "plugin",
+                    "pluginHash": provider_id,
+                    "pluginName": plugin_name,
+                    "platform": provider_id,
+                    "level": "error",
+                    "phase": "error",
+                    "quality": quality,
+                    "durationMs": duration_ms,
+                    "message": safe_msg,
+                }),
+            );
+            Err(CommandError::new(e.code, e.message))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn plugins_playback_logs_list(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    Ok(state
+        .playback_logs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone())
+}
+
+#[tauri::command]
+pub fn plugins_playback_logs_clear(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .playback_logs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clear();
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1341,4 +1462,252 @@ pub async fn local_scan_paths(
     })
     .await
     .map_err(|e| CommandError::new("scan_error", e.to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// Native Downloader, Cover Fetch, Audio Tagging (lofty)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn download_file(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    request: DownloadFileRequest,
+) -> CmdResult<String> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    downloader::download_file(app, &state.downloads, proxy, request)
+        .await
+        .map_err(|e| CommandError::new("download_error", e))
+}
+
+#[tauri::command]
+pub fn download_abort(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    Ok(state.downloads.cancel(&task_id))
+}
+
+#[tauri::command]
+pub async fn download_probe_size(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+    user_agent: Option<String>,
+) -> CmdResult<Option<u64>> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    downloader::probe_media_size(proxy, url, headers, user_agent)
+        .await
+        .map_err(|e| CommandError::new("download_error", e))
+}
+
+#[tauri::command]
+pub async fn download_fetch_cover(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+) -> CmdResult<FetchedCoverImage> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    downloader::fetch_cover_image(proxy, url)
+        .await
+        .map_err(|e| CommandError::new("cover_error", e))
+}
+
+#[tauri::command]
+pub async fn download_postprocess(
+    window: WebviewWindow,
+    payload: PostprocessPayload,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || downloader::postprocess_downloaded_file(payload))
+        .await
+        .map_err(|e| CommandError::new("tag_error", e.to_string()))?
+        .map_err(|e| CommandError::new("tag_error", e))
+}
+
+#[tauri::command]
+pub async fn download_overwrite_lyric(
+    window: WebviewWindow,
+    file_path: String,
+    lyric_content: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        downloader::overwrite_embedded_lyric(&file_path, &lyric_content)
+    })
+    .await
+    .map_err(|e| CommandError::new("tag_error", e.to_string()))?
+    .map_err(|e| CommandError::new("tag_error", e))
+}
+
+// ---------------------------------------------------------------------------
+// ThemePacks (.mftheme)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn themepack_list(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    themepack::load_theme_packs(&state.themepacks_dir)
+        .map_err(|e| CommandError::new("themepack_error", e))
+}
+
+#[tauri::command]
+pub fn themepack_read_contents(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    theme_path: String,
+) -> CmdResult<ThemeContents> {
+    assert_window(&window, &["main"])?;
+    themepack::read_theme_contents(&state.themepacks_dir, &theme_path)
+        .map_err(|e| CommandError::new("themepack_error", e))
+}
+
+#[tauri::command]
+pub async fn themepack_install_local(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    archive_path: String,
+) -> CmdResult<Value> {
+    assert_window(&window, &["main"])?;
+    let root = state.themepacks_dir.clone();
+    tokio::task::spawn_blocking(move || themepack::install_theme_pack_local(&root, &archive_path))
+        .await
+        .map_err(|e| CommandError::new("themepack_error", e.to_string()))?
+        .map_err(|e| CommandError::new("themepack_error", e))
+}
+
+#[tauri::command]
+pub async fn themepack_install_remote(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    remote_url: String,
+) -> CmdResult<Value> {
+    assert_window(&window, &["main"])?;
+    let root = state.themepacks_dir.clone();
+    let proxy = state.configured_proxy_url();
+    themepack::install_theme_pack_remote(root, proxy, remote_url)
+        .await
+        .map_err(|e| CommandError::new("themepack_error", e))
+}
+
+#[tauri::command]
+pub fn themepack_uninstall(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    theme_path: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    themepack::uninstall_theme_pack(&state.themepacks_dir, &theme_path)
+        .map_err(|e| CommandError::new("themepack_error", e))
+}
+
+// ---------------------------------------------------------------------------
+// WebDAV Backup & Restore
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn webdav_backup(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    connection: WebdavConnection,
+    data: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    webdav::backup_to_webdav(proxy, connection, data)
+        .await
+        .map_err(|e| CommandError::new("webdav_error", e))
+}
+
+#[tauri::command]
+pub async fn webdav_restore(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    connection: WebdavConnection,
+) -> CmdResult<Option<String>> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    webdav::restore_from_webdav(proxy, connection)
+        .await
+        .map_err(|e| CommandError::new("webdav_error", e))
+}
+
+// ---------------------------------------------------------------------------
+// Global Shortcuts & Windows SMTC
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn shortcut_register(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    key: String,
+    keys: Vec<String>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .shortcuts
+        .register(&app, &key, &keys)
+        .map_err(|e| CommandError::new("shortcut_error", e))
+}
+
+#[tauri::command]
+pub fn shortcut_unregister(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    key: String,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state.shortcuts.unregister(&app, &key);
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmtcUpdateInput {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration: Option<f64>,
+    pub state: Option<String>,
+    pub progress: Option<f64>,
+}
+
+#[tauri::command]
+pub fn smtc_update(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    payload: SmtcUpdateInput,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    if payload.title.is_some()
+        || payload.artist.is_some()
+        || payload.album.is_some()
+        || payload.cover_url.is_some()
+        || payload.duration.is_some()
+    {
+        state.smtc.set_metadata(
+            payload.title.as_deref(),
+            payload.artist.as_deref(),
+            payload.album.as_deref(),
+            payload.cover_url.as_deref(),
+            payload.duration,
+        );
+    }
+    if let Some(playback_state) = payload.state.as_deref() {
+        state.smtc.set_playback(playback_state, payload.progress);
+    }
+    Ok(())
 }

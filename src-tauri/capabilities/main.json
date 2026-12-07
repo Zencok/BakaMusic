@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "core:event:default",
+    "global-shortcut:default",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-minimize",

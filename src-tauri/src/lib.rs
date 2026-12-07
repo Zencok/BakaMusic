@@ -1,12 +1,17 @@
 //! BakaMusic PC desktop host library (Tauri v2).
 
 pub mod commands;
+pub mod downloader;
 pub mod platform;
+pub mod shortcuts;
+pub mod smtc;
 pub mod state;
+pub mod themepack;
+pub mod webdav;
 
 use state::AppState;
 use tauri::{
-    Manager,
+    Manager, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -25,6 +30,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "show" => {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
+                    let _ = win.unminimize();
                     let _ = win.set_focus();
                 }
             }
@@ -60,6 +66,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             {
                 if let Some(win) = tray.app_handle().get_webview_window("main") {
                     let _ = win.show();
+                    let _ = win.unminimize();
                     let _ = win.set_focus();
                 }
             }
@@ -74,6 +81,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -81,6 +89,11 @@ pub fn run() {
                 .map_err(|e| std::io::Error::other(format!("failed to resolve app data dir: {e}")))?;
             let state = AppState::initialize(data_dir, app.handle().clone())
                 .map_err(std::io::Error::other)?;
+
+            if let Some(main_win) = app.get_webview_window("main") {
+                state.smtc.attach(app.handle().clone(), &main_win);
+            }
+
             app.manage(state);
 
             let handle = app.handle().clone();
@@ -91,6 +104,25 @@ pub fn run() {
 
             setup_tray(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let close_behavior = window
+                        .app_handle()
+                        .state::<AppState>()
+                        .storage
+                        .get_config("normal.closeBehavior")
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "minimize".into());
+                    if close_behavior != "exit_app" {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
@@ -109,6 +141,8 @@ pub fn run() {
             commands::plugins_invoke,
             commands::plugins_search,
             commands::plugins_resolve_media,
+            commands::plugins_playback_logs_list,
+            commands::plugins_playback_logs_clear,
             commands::playlists_list,
             commands::playlists_create,
             commands::playlists_rename,
@@ -151,6 +185,22 @@ pub fn run() {
             commands::plugins_uninstall_all,
             commands::plugins_update_all,
             commands::local_scan_paths,
+            commands::download_file,
+            commands::download_abort,
+            commands::download_probe_size,
+            commands::download_fetch_cover,
+            commands::download_postprocess,
+            commands::download_overwrite_lyric,
+            commands::themepack_list,
+            commands::themepack_read_contents,
+            commands::themepack_install_local,
+            commands::themepack_install_remote,
+            commands::themepack_uninstall,
+            commands::webdav_backup,
+            commands::webdav_restore,
+            commands::shortcut_register,
+            commands::shortcut_unregister,
+            commands::smtc_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");

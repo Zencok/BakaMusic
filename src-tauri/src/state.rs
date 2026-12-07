@@ -1,11 +1,16 @@
 //! Single-source-of-truth desktop application state owned by Rust.
 
+use crate::{
+    downloader::DownloadManager,
+    shortcuts::ShortcutManager,
+    smtc::MediaControlsBridge,
+};
 use baka_mpv_worker::MpvProcessBackend;
 use baka_playback::{PlaybackBackend, PlaybackCoordinator, PlaybackSnapshot, StubPlaybackBackend};
 use baka_plugin_service::{LoadPluginRequest, PluginService};
 use baka_storage::BakaStorage;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -14,6 +19,8 @@ use tauri::{AppHandle, Emitter};
 
 pub const EVENT_PLAYBACK_SNAPSHOT: &str = "baka://playback/snapshot";
 pub const EVENT_NOW_PLAYING: &str = "baka://playback/now-playing";
+pub const EVENT_PLAYBACK_LOG: &str = "baka://plugins/playback-log";
+const PLAYBACK_LOG_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,18 +34,26 @@ pub struct NowPlayingState {
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugin_storage_root: PathBuf,
+    pub themepacks_dir: PathBuf,
     pub storage: Arc<BakaStorage>,
     pub plugins: Arc<PluginService>,
     pub playback: Arc<PlaybackCoordinator>,
+    pub downloads: DownloadManager,
+    pub smtc: MediaControlsBridge,
+    pub shortcuts: ShortcutManager,
     pub now_playing: Mutex<NowPlayingState>,
+    pub playback_logs: Mutex<Vec<Value>>,
 }
 
 impl AppState {
     pub fn initialize(data_dir: PathBuf, app_handle: AppHandle) -> Result<Self, String> {
         let db_path = data_dir.join("bakamusic.sqlite3");
         let plugin_storage_root = data_dir.join("plugin-storage-v2");
+        let themepacks_dir = data_dir.join("themepacks");
         std::fs::create_dir_all(&plugin_storage_root)
             .map_err(|e| format!("failed to prepare plugin storage dir: {e}"))?;
+        std::fs::create_dir_all(&themepacks_dir)
+            .map_err(|e| format!("failed to prepare themepacks dir: {e}"))?;
 
         let storage = Arc::new(
             BakaStorage::open(&db_path)
@@ -74,11 +89,45 @@ impl AppState {
         Ok(Self {
             data_dir,
             plugin_storage_root,
+            themepacks_dir,
             storage,
             plugins,
             playback,
+            downloads: DownloadManager::default(),
+            smtc: MediaControlsBridge::default(),
+            shortcuts: ShortcutManager::default(),
             now_playing: Mutex::new(NowPlayingState::default()),
+            playback_logs: Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn append_playback_log(&self, app: &AppHandle, entry: Value) {
+        {
+            let mut logs = self.playback_logs.lock().unwrap_or_else(|p| p.into_inner());
+            logs.push(entry.clone());
+            if logs.len() > PLAYBACK_LOG_LIMIT {
+                let overflow = logs.len() - PLAYBACK_LOG_LIMIT;
+                logs.drain(0..overflow);
+            }
+        }
+        let _ = app.emit(EVENT_PLAYBACK_LOG, entry);
+    }
+
+    pub fn get_plugin_user_variables(&self, plugin_id: &str) -> Value {
+        let meta = self
+            .storage
+            .get_config("private.pluginMeta")
+            .ok()
+            .flatten();
+        if let Some(vars) = meta
+            .as_ref()
+            .and_then(|m| m.get(plugin_id))
+            .and_then(|p| p.get("userVariables"))
+            .filter(|v| v.is_object())
+        {
+            return vars.clone();
+        }
+        json!({})
     }
 
     pub async fn restore_enabled_plugins(&self) -> Result<usize, String> {
@@ -88,12 +137,22 @@ impl AppState {
             .map_err(|e| format!("failed to list installed plugins: {e}"))?;
         let mut loaded = 0usize;
         for plugin in stored.into_iter().filter(|p| p.enabled) {
+            let meta_vars = self.get_plugin_user_variables(&plugin.id);
+            let settings = if meta_vars
+                .as_object()
+                .map(|m| !m.is_empty())
+                .unwrap_or(false)
+            {
+                meta_vars
+            } else {
+                plugin.settings
+            };
             let result = self
                 .plugins
                 .load(LoadPluginRequest {
                     plugin_id: plugin.id.clone(),
                     code: plugin.source_code,
-                    settings: plugin.settings,
+                    settings,
                     storage_root: self.plugin_storage_root.clone(),
                     proxy_url: self.configured_proxy_url(),
                 })
@@ -116,11 +175,62 @@ impl AppState {
         if !enabled {
             return None;
         }
-        self.storage
+        if let Some(url) = self
+            .storage
             .get_config("network.proxy.url")
             .ok()
             .flatten()
             .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
             .filter(|s| !s.is_empty())
+        {
+            return Some(url);
+        }
+        let host = self
+            .storage
+            .get_config("network.proxy.host")
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+            .filter(|s| !s.is_empty())?;
+        let port = self
+            .storage
+            .get_config("network.proxy.port")
+            .ok()
+            .flatten()
+            .and_then(|v| match v {
+                Value::String(s) => Some(s.trim().to_owned()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty());
+        let user = self
+            .storage
+            .get_config("network.proxy.username")
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+            .filter(|s| !s.is_empty());
+        let pass = self
+            .storage
+            .get_config("network.proxy.password")
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+            .unwrap_or_default();
+
+        let (scheme, clean_host) = if let Some((s, rest)) = host.split_once("://") {
+            (s.to_owned(), rest.to_owned())
+        } else {
+            ("http".to_owned(), host)
+        };
+        let auth = match user {
+            Some(u) => format!("{u}:{pass}@"),
+            None => String::new(),
+        };
+        let host_port = match port {
+            Some(p) if !clean_host.contains(':') => format!("{clean_host}:{p}"),
+            _ => clean_host,
+        };
+        Some(format!("{scheme}://{auth}{host_port}"))
     }
 }

@@ -21,9 +21,17 @@ baka-mpv-worker.workspace = true
 baka-playback.workspace = true
 baka-plugin-service.workspace = true
 baka-storage.workspace = true
+base64 = "0.23"
+futures-util = "0.3"
+lofty = "0.22"
+reqwest.workspace = true
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+souvlaki = "0.8"
 tauri = { version = "2", features = ["tray-icon"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+tauri-plugin-global-shortcut = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "io-util"] }
+tokio-util = "0.7"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -249,6 +249,8 @@ export const HOST_EVENTS = {
     nowPlaying: "baka://playback/now-playing",
     configUpdated: "baka://config/updated",
     libraryUpdated: "baka://library/updated",
+    downloadProgress: "baka://download/progress",
+    playbackLog: "baka://plugins/playback-log",
 } as const;
 
 export const hostApi = {
@@ -365,7 +367,70 @@ export const hostApi = {
         invoke<PluginDescriptor>("plugins_install_local_file", { filePath, kind }),
     pluginsUninstallAll: () => invoke<void>("plugins_uninstall_all"),
     pluginsUpdateAll: () => invoke<PluginDescriptor[]>("plugins_update_all"),
+    pluginsPlaybackLogsList: () => invoke<Record<string, unknown>[]>("plugins_playback_logs_list"),
+    pluginsPlaybackLogsClear: () => invoke<void>("plugins_playback_logs_clear"),
     localScanPaths: (dirs: string[]) => invoke<MediaTrack[]>("local_scan_paths", { dirs }),
+
+    downloadFile: (request: {
+        taskId: string;
+        url: string;
+        headers?: Record<string, string>;
+        userAgent?: string;
+        filePath: string;
+    }) => invoke<string>("download_file", { request }),
+    downloadAbort: (taskId: string) => invoke<boolean>("download_abort", { taskId }),
+    downloadProbeSize: (url: string, headers?: Record<string, string>, userAgent?: string) =>
+        invoke<number | null>("download_probe_size", { url, headers, userAgent }),
+    downloadFetchCover: (url: string) =>
+        invoke<{ dataBase64: string; mimeType: string }>("download_fetch_cover", { url }),
+    downloadPostprocess: (payload: Record<string, unknown>) =>
+        invoke<void>("download_postprocess", { payload }),
+    downloadOverwriteLyric: (filePath: string, lyricContent: string) =>
+        invoke<void>("download_overwrite_lyric", { filePath, lyricContent }),
+
+    themepackList: () => invoke<Record<string, unknown>[]>("themepack_list"),
+    themepackReadContents: (themePath: string) =>
+        invoke<{ rawCss: string; iframeHtml: string | null }>("themepack_read_contents", { themePath }),
+    themepackInstallLocal: (archivePath: string) =>
+        invoke<Record<string, unknown>>("themepack_install_local", { archivePath }),
+    themepackInstallRemote: (remoteUrl: string) =>
+        invoke<Record<string, unknown>>("themepack_install_remote", { remoteUrl }),
+    themepackUninstall: (themePath: string) =>
+        invoke<void>("themepack_uninstall", { themePath }),
+
+    webdavBackup: (connection: { url: string; username: string; password: string }, data: string) =>
+        invoke<void>("webdav_backup", { connection, data }),
+    webdavRestore: (connection: { url: string; username: string; password: string }) =>
+        invoke<string | null>("webdav_restore", { connection }),
+
+    shortcutRegister: (key: string, keys: string[]) =>
+        invoke<void>("shortcut_register", { key, keys }),
+    shortcutUnregister: (key: string) =>
+        invoke<void>("shortcut_unregister", { key }),
+
+    smtcUpdate: (payload: {
+        title?: string;
+        artist?: string;
+        album?: string;
+        coverUrl?: string;
+        duration?: number;
+        state?: string;
+        progress?: number;
+    }) => invoke<void>("smtc_update", { payload }),
+
+    onDownloadProgress: (
+        cb: (payload: {
+            taskId: string;
+            state: string;
+            downloaded?: number;
+            total?: number;
+            msg?: string;
+            filePath?: string;
+        }) => void,
+    ): Promise<UnlistenFn> =>
+        listen(HOST_EVENTS.downloadProgress, (event) => cb(event.payload as never)),
+    onPlaybackLog: (cb: (entry: Record<string, unknown>) => void): Promise<UnlistenFn> =>
+        listen<Record<string, unknown>>(HOST_EVENTS.playbackLog, (event) => cb(event.payload)),
 
     onPluginsUpdated: (cb: (plugins: PluginDescriptor[]) => void): Promise<UnlistenFn> =>
         listen<PluginDescriptor[]>(HOST_EVENTS.pluginsUpdated, (event) => cb(event.payload)),

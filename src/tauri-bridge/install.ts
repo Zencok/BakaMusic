@@ -6,7 +6,7 @@ import {
     availableMonitors,
     getCurrentWindow,
 } from "@tauri-apps/api/window";
-import { localPluginHash } from "@/common/constant";
+import { DownloadState, localPluginHash, PlayerState } from "@/common/constant";
 import { hostApi, normalizeHostError, type PluginDescriptor } from "@/host-api";
 import type { IAppConfig } from "@/types/app-config";
 import type { IAppConfigUpdate } from "@shared/app-config/config-utils";
@@ -440,6 +440,15 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
 
     if (windowLabel === "main" && isTauriRuntime()) {
         try {
+            void hostApi.onPlaybackLog((entry) => {
+                for (const cb of playbackLogListeners) {
+                    try {
+                        cb(entry);
+                    } catch {
+                        // ignore
+                    }
+                }
+            }).catch(() => undefined);
             void hostApi.onPluginsUpdated((descriptors) => {
                 const delegates = descriptors.map(descriptorToDelegate);
                 for (const cb of pluginUpdatedListeners) {
@@ -594,10 +603,12 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             await emitPluginsAndRegistry();
         },
         async loadPlaybackLogs() {
-            return [];
+            if (!isTauriRuntime()) return [];
+            return hostApi.pluginsPlaybackLogsList().catch(() => []);
         },
         async clearPlaybackLogs() {
-            return;
+            if (!isTauriRuntime()) return;
+            await hostApi.pluginsPlaybackLogsClear().catch(() => undefined);
         },
     };
 
@@ -644,6 +655,8 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 return {
                     available: caps.available,
                     engine: "libmpv",
+                    systemMediaControls: true,
+                    systemMediaControlsActive: true,
                     version: caps.version ?? undefined,
                     decoders: caps.decoders,
                 };
@@ -951,10 +964,71 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         });
     }
 
+    let lastSmtcTrackKey = "";
+    let lastSmtcState = "";
+    let lastSmtcProgressSync = 0;
+
+    const mapPlayerStateForSmtc = (state?: PlayerState): string | undefined => {
+        if (state === PlayerState.Playing) return "playing";
+        if (state === PlayerState.Buffering) return "buffering";
+        if (state === PlayerState.Paused) return "paused";
+        if (state === PlayerState.None) return "none";
+        return undefined;
+    };
+
     w["@shared/message-bus/main"] = {
         syncAppState: (appState: IAppState) => {
             sharedAppState = { ...sharedAppState, ...appState };
             void safeEmit(BUS_STATE_EVENT, appState);
+
+            if (isTauriRuntime()) {
+                const payload: Parameters<typeof hostApi.smtcUpdate>[0] = {};
+                let shouldSend = false;
+
+                if ("musicItem" in appState && appState.musicItem) {
+                    const item = appState.musicItem;
+                    const key = `${item.platform}:${item.id}:${item.title ?? ""}:${item.artist ?? ""}`;
+                    if (key !== lastSmtcTrackKey) {
+                        lastSmtcTrackKey = key;
+                        payload.title = item.title || "BakaMusic";
+                        payload.artist = item.artist || "";
+                        payload.album = item.album || "";
+                        if (typeof item.artwork === "string" && /^https?:\/\//i.test(item.artwork)) {
+                            payload.coverUrl = item.artwork;
+                        }
+                        if (typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0) {
+                            payload.duration = item.duration;
+                        }
+                        shouldSend = true;
+                    }
+                }
+                if ("duration" in appState && typeof appState.duration === "number" && Number.isFinite(appState.duration) && appState.duration > 0) {
+                    payload.duration = appState.duration;
+                }
+                if ("playerState" in appState) {
+                    const mapped = mapPlayerStateForSmtc(appState.playerState);
+                    if (mapped && mapped !== lastSmtcState) {
+                        lastSmtcState = mapped;
+                        payload.state = mapped;
+                        if (typeof sharedAppState.progress === "number") {
+                            payload.progress = sharedAppState.progress;
+                        }
+                        shouldSend = true;
+                    }
+                }
+                if ("progress" in appState && typeof appState.progress === "number" && lastSmtcState === "playing") {
+                    const now = Date.now();
+                    if (now - lastSmtcProgressSync >= 2000) {
+                        lastSmtcProgressSync = now;
+                        payload.state = lastSmtcState;
+                        payload.progress = appState.progress;
+                        shouldSend = true;
+                    }
+                }
+                if (shouldSend) {
+                    void hostApi.smtcUpdate(payload).catch(() => undefined);
+                }
+            }
         },
         onCommand: <K extends keyof ICommand>(
             command: K,
@@ -997,15 +1071,35 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // 8. @shared/themepack
     // -----------------------------------------------------------------------
     w["@shared/themepack"] = {
-        initCurrentTheme: async () => createBuiltinDefaultThemePack(),
-        loadThemePacks: async () => [],
-        readThemeContents: async () => ({ rawCss: "", iframeHtml: null }),
-        installThemePack: async () => {
-            throw new Error("Theme pack import is not yet enabled in this Tauri build");
+        initCurrentTheme: async (selection: string | null) => {
+            if (!selection || !isTauriRuntime()) {
+                return createBuiltinDefaultThemePack();
+            }
+            try {
+                const packs = await hostApi.themepackList() as unknown as ICommon.IThemePack[];
+                const matched = packs.find((p) => p?.path === selection || p?.hash === selection);
+                return matched ?? createBuiltinDefaultThemePack();
+            } catch {
+                return createBuiltinDefaultThemePack();
+            }
         },
-        uninstallThemePack: async () => undefined,
-        installRemoteThemePack: async () => {
-            throw new Error("Remote theme pack import is not yet enabled in this Tauri build");
+        loadThemePacks: async () => {
+            if (!isTauriRuntime()) return [];
+            return (await hostApi.themepackList().catch(() => [])) as unknown as ICommon.IThemePack[];
+        },
+        readThemeContents: async (themeUrl: string) => {
+            if (!isTauriRuntime()) return { rawCss: "", iframeHtml: null };
+            return hostApi.themepackReadContents(themeUrl);
+        },
+        installThemePack: async (themePackPath: string) => {
+            return (await hostApi.themepackInstallLocal(themePackPath)) as unknown as ICommon.IThemePack;
+        },
+        uninstallThemePack: async (themePack: ICommon.IThemePack) => {
+            if (!isTauriRuntime() || !themePack?.path) return;
+            await hostApi.themepackUninstall(themePack.path);
+        },
+        installRemoteThemePack: async (remoteUrl: string) => {
+            return (await hostApi.themepackInstallRemote(remoteUrl)) as unknown as ICommon.IThemePack;
         },
         setWindowMaterial: async () => false,
     };
@@ -1014,19 +1108,45 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // 9. @shared/short-cut
     // -----------------------------------------------------------------------
     w["@shared/short-cut"] = {
-        registerGlobalShortCut: () => undefined,
-        unregisterGlobalShortCut: () => undefined,
+        registerGlobalShortCut: (key: string, shortCut: string[]) => {
+            if (!isTauriRuntime() || !shortCut?.length) return;
+            void hostApi.shortcutRegister(key, shortCut).catch(() => undefined);
+        },
+        unregisterGlobalShortCut: (key: string) => {
+            if (!isTauriRuntime()) return;
+            void hostApi.shortcutUnregister(key).catch(() => undefined);
+        },
     };
+
+    if (windowLabel === "main" && isTauriRuntime()) {
+        void hostApi.configGetAll().then((cfg) => {
+            if (cfg["shortCut.enableGlobal"] === true) {
+                const shortcuts = cfg["shortCut.shortcuts"] as Record<string, { global?: string[] | null }> | undefined;
+                if (shortcuts && typeof shortcuts === "object") {
+                    for (const [key, entry] of Object.entries(shortcuts)) {
+                        if (entry?.global?.length) {
+                            void hostApi.shortcutRegister(key, entry.global).catch(() => undefined);
+                        }
+                    }
+                }
+            }
+        }).catch(() => undefined);
+    }
 
     // -----------------------------------------------------------------------
     // 10. @shared/backup
     // -----------------------------------------------------------------------
     w["@shared/backup"] = {
-        backupToWebdav: async () => {
-            throw new Error("WebDAV backup will be wired in M4");
+        backupToWebdav: async (
+            connection: { url: string; username: string; password: string },
+            data: string,
+        ) => {
+            await hostApi.webdavBackup(connection, data);
         },
-        restoreFromWebdav: async () => {
-            throw new Error("WebDAV restore will be wired in M4");
+        restoreFromWebdav: async (
+            connection: { url: string; username: string; password: string },
+        ) => {
+            return hostApi.webdavRestore(connection);
         },
     };
 
@@ -1044,31 +1164,152 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // -----------------------------------------------------------------------
     // 12. @shared/node-runtime
     // -----------------------------------------------------------------------
+    type DownloadStateCb = (state: {
+        state: DownloadState;
+        downloaded?: number;
+        total?: number;
+        msg?: string;
+        filePath?: string;
+    }) => void;
+    const downloadCallbacks = new Map<string, DownloadStateCb>();
+    const watcherAddListeners = new Set<(items: unknown[]) => void>();
+    const watcherRemoveListeners = new Set<(paths: string[]) => void>();
+    let watchedDirectories: string[] = [];
+
+    if (windowLabel === "main" && isTauriRuntime()) {
+        try {
+            void hostApi.onDownloadProgress((evt) => {
+                const cb = downloadCallbacks.get(evt.taskId);
+                if (!cb) return;
+                const mappedState = (DownloadState as Record<string, DownloadState>)[evt.state] ?? DownloadState.DOWNLOADING;
+                cb({
+                    state: mappedState,
+                    downloaded: evt.downloaded,
+                    total: evt.total,
+                    msg: evt.msg,
+                    filePath: evt.filePath,
+                });
+            }).catch(() => undefined);
+        } catch {
+            // ignore outside Tauri
+        }
+    }
+
     w["@shared/node-runtime"] = {
-        downloadFile: async () => {
-            throw new Error("Native Rust downloader will be wired in M4");
+        downloadFile: async (
+            taskId: string,
+            mediaSource: IMusic.IMusicSource,
+            filePath: string,
+            onStateChange: DownloadStateCb,
+        ) => {
+            if (!mediaSource?.url) {
+                onStateChange({ state: DownloadState.ERROR, msg: "Missing download URL" });
+                return;
+            }
+            downloadCallbacks.set(taskId, onStateChange);
+            try {
+                const finalPath = await hostApi.downloadFile({
+                    taskId,
+                    url: mediaSource.url,
+                    headers: mediaSource.headers,
+                    userAgent: mediaSource.userAgent,
+                    filePath,
+                });
+                onStateChange({ state: DownloadState.DONE, filePath: finalPath });
+            } catch (error) {
+                const normalized = normalizeHostError(error);
+                const state = normalized.message.includes("canceled")
+                    ? DownloadState.PAUSED
+                    : DownloadState.ERROR;
+                onStateChange({ state, msg: normalized.message });
+            } finally {
+                downloadCallbacks.delete(taskId);
+            }
         },
-        probeMediaSize: async () => null,
-        abortDownload: async () => undefined,
-        postprocessDownloadedFile: async () => undefined,
+        probeMediaSize: async (mediaSource: IMusic.IMusicSource) => {
+            if (!isTauriRuntime() || !mediaSource?.url) return null;
+            return hostApi.downloadProbeSize(
+                mediaSource.url,
+                mediaSource.headers,
+                mediaSource.userAgent,
+            ).catch(() => null);
+        },
+        abortDownload: async (taskId: string) => {
+            if (!isTauriRuntime()) return;
+            await hostApi.downloadAbort(taskId).catch(() => undefined);
+        },
+        postprocessDownloadedFile: async (
+            filePathOrPayload: string | Record<string, unknown>,
+            maybePayload?: Record<string, unknown> | null,
+        ) => {
+            if (!isTauriRuntime()) return;
+            if (typeof filePathOrPayload === "string") {
+                if (!maybePayload) return;
+                await hostApi.downloadPostprocess({
+                    ...maybePayload,
+                    filePath: filePathOrPayload,
+                });
+            } else if (filePathOrPayload && typeof filePathOrPayload === "object") {
+                await hostApi.downloadPostprocess(filePathOrPayload);
+            }
+        },
         transcodeDownloadedFile: async () => {
             throw new Error("Audio transcoding is not enabled yet");
         },
-        fetchCoverImage: async () => {
-            throw new Error("Cover image proxy fetch unavailable");
+        fetchCoverImage: async (url: string) => {
+            if (!isTauriRuntime()) {
+                throw new Error("Cover image proxy requires desktop runtime");
+            }
+            return hostApi.downloadFetchCover(url);
         },
-        overwriteEmbeddedLyric: async () => undefined,
+        overwriteEmbeddedLyric: async (filePath: string, lyricContent: string) => {
+            if (!isTauriRuntime()) return;
+            await hostApi.downloadOverwriteLyric(filePath, lyricContent);
+        },
         warmUp: async () => undefined,
-        setupWatcher: async () => undefined,
-        closeWatcher: async () => undefined,
-        changeWatchPath: async () => undefined,
+        setupWatcher: async (initPaths?: string[]) => {
+            watchedDirectories = [...(initPaths ?? [])];
+        },
+        closeWatcher: async () => {
+            watchedDirectories = [];
+        },
+        changeWatchPath: async (addPaths?: string[], removePaths?: string[]) => {
+            if (addPaths?.length && isTauriRuntime()) {
+                watchedDirectories = Array.from(new Set([...watchedDirectories, ...addPaths]));
+                const scanned = await hostApi.localScanPaths(addPaths).catch(() => []);
+                if (scanned.length) {
+                    for (const cb of watcherAddListeners) {
+                        try {
+                            cb(scanned);
+                        } catch {
+                            // ignore
+                        }
+                    }
+                }
+            }
+            if (removePaths?.length) {
+                const removedSet = new Set(removePaths);
+                watchedDirectories = watchedDirectories.filter((d) => !removedSet.has(d));
+                for (const cb of watcherRemoveListeners) {
+                    try {
+                        cb(removePaths);
+                    } catch {
+                        // ignore
+                    }
+                }
+            }
+        },
         scanDirectories: async (initPaths?: string[]) => {
-            if (!initPaths?.length) return [];
+            if (!initPaths?.length || !isTauriRuntime()) return [];
             const tracks = await hostApi.localScanPaths(initPaths);
             return tracks as unknown as IMusic.IMusicItem[];
         },
-        onWatcherAdd: () => undefined,
-        onWatcherRemove: () => undefined,
+        onWatcherAdd: (cb: (items: unknown[]) => void) => {
+            watcherAddListeners.add(cb);
+        },
+        onWatcherRemove: (cb: (paths: string[]) => void) => {
+            watcherRemoveListeners.add(cb);
+        },
     };
 
     // -----------------------------------------------------------------------
