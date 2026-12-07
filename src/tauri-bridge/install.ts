@@ -156,7 +156,8 @@ function normalizePluginResult(capability: string, providerId: string, raw: unkn
 }
 
 function setupFramelessWindowDrag(windowLabel: WindowLabel) {
-    if (typeof document === "undefined") {
+    if (typeof document === "undefined" || windowLabel === "lyrics") {
+        // Lyrics window manages its own pointer drag, edge resize, and work-area snapping.
         return;
     }
     const interactiveSelector = [
@@ -180,9 +181,7 @@ function setupFramelessWindowDrag(windowLabel: WindowLabel) {
 
     const dragContainerSelector = windowLabel === "main"
         ? ".header-container"
-        : windowLabel === "minimode"
-            ? ".minimode-container"
-            : ".lyric-window-container, .lyric-window-operation-bar";
+        : ".minimode-container";
 
     document.addEventListener("mousedown", (event) => {
         if (event.button !== 0 || event.detail !== 1) {
@@ -790,7 +789,12 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 };
                 return map[pathName] ?? paths.userData;
             },
-            checkUpdate: async () => ({ needUpdate: false, data: null }),
+            checkUpdate: async () => {
+                if (!isTauriRuntime()) {
+                    return { version: globalContext.appVersion };
+                }
+                return hostApi.appCheckUpdate().catch(() => ({ version: globalContext.appVersion }));
+            },
             downloadUpdate: async () => undefined,
             onUpdateDownloadProgress: () => () => undefined,
             installUpdate: async () => undefined,
@@ -1176,9 +1180,14 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     w["@shared/service-manager"] = {
         setup: async () => undefined,
         getServiceHost: () => null,
-        // QMC2 (ekey) & CENC (cek) are transparently proxied inside Rust PluginService::resolve_media.
-        registerMflacStream: async (src: string) => src,
-        registerLunaStream: async (src: string) => src,
+        registerMflacStream: async (src: string, ekey: string, headers?: Record<string, string>) => {
+            if (!isTauriRuntime() || !ekey) return src;
+            return hostApi.proxyRegisterQmc2(src, ekey, headers).catch(() => src);
+        },
+        registerLunaStream: async (src: string, cek: string, headers?: Record<string, string>) => {
+            if (!isTauriRuntime() || !cek) return src;
+            return hostApi.proxyRegisterCenc(src, cek, headers).catch(() => src);
+        },
     };
 
     // -----------------------------------------------------------------------
@@ -1254,10 +1263,28 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             }
             downloadCallbacks.set(taskId, onStateChange);
             try {
+                let effectiveUrl = mediaSource.url;
+                let effectiveHeaders = mediaSource.headers;
+                const extSource = mediaSource as IMusic.IMusicSource & { ekey?: string; cek?: string };
+                if (isTauriRuntime() && extSource.ekey) {
+                    effectiveUrl = await hostApi.proxyRegisterQmc2(
+                        effectiveUrl,
+                        extSource.ekey,
+                        effectiveHeaders,
+                    );
+                    effectiveHeaders = undefined;
+                } else if (isTauriRuntime() && extSource.cek) {
+                    effectiveUrl = await hostApi.proxyRegisterCenc(
+                        effectiveUrl,
+                        extSource.cek,
+                        effectiveHeaders,
+                    );
+                    effectiveHeaders = undefined;
+                }
                 const finalPath = await hostApi.downloadFile({
                     taskId,
-                    url: mediaSource.url,
-                    headers: mediaSource.headers,
+                    url: effectiveUrl,
+                    headers: effectiveHeaders,
                     userAgent: mediaSource.userAgent,
                     filePath,
                 });
@@ -1388,9 +1415,36 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // -----------------------------------------------------------------------
     // 14. @shared/mv-overlay
     // -----------------------------------------------------------------------
+    const mvAudioListeners = new Set<(op: "suspend" | "restore") => void | Promise<void>>();
+    if (windowLabel === "main" && typeof window !== "undefined") {
+        window.addEventListener("baka-mv-overlay:closed", () => {
+            for (const cb of mvAudioListeners) {
+                try {
+                    void cb("restore");
+                } catch {
+                    // ignore
+                }
+            }
+        });
+    }
     w["@shared/mv-overlay"] = {
-        open: async () => false,
-        onAudioRequest: () => () => undefined,
+        open: async (session: unknown) => {
+            for (const cb of mvAudioListeners) {
+                try {
+                    await cb("suspend");
+                } catch {
+                    // ignore
+                }
+            }
+            window.dispatchEvent(new CustomEvent("baka-mv-overlay:open", { detail: session }));
+            return true;
+        },
+        onAudioRequest: (cb: (op: "suspend" | "restore") => void | Promise<void>) => {
+            mvAudioListeners.add(cb);
+            return () => {
+                mvAudioListeners.delete(cb);
+            };
+        },
     };
 
     // Enable frameless window dragging (replacing Electron's -webkit-app-region: drag)

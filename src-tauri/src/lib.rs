@@ -8,15 +8,52 @@ pub mod shortcuts;
 pub mod smtc;
 pub mod state;
 pub mod themepack;
+pub mod updater;
 pub mod watcher;
 pub mod webdav;
 
+use serde_json::json;
 use state::AppState;
 use tauri::{
-    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+
+fn dispatch_cli_args(app: &AppHandle, args: &[String]) {
+    for raw in args.iter().skip(1) {
+        let arg = raw.trim();
+        if arg.is_empty() || arg.starts_with('-') {
+            continue;
+        }
+        if arg.starts_with("bakamusic://") {
+            if let Ok(url) = reqwest::Url::parse(arg) {
+                let mut platform = None;
+                let mut id = None;
+                let mut quality = None;
+                for (k, v) in url.query_pairs() {
+                    match k.as_ref() {
+                        "platform" => platform = Some(v.into_owned()),
+                        "id" => id = Some(v.into_owned()),
+                        "quality" => quality = Some(v.into_owned()),
+                        _ => {}
+                    }
+                }
+                if let (Some(p), Some(i)) = (platform, id) {
+                    let _ = app.emit(
+                        "baka://bus/command",
+                        json!({
+                            "command": "PlayMusicById",
+                            "data": { "platform": p, "id": i, "quality": quality },
+                        }),
+                    );
+                }
+            }
+        } else if std::path::Path::new(arg).exists() {
+            let _ = app.emit("baka://app/open-file", json!({ "path": arg }));
+        }
+    }
+}
 
 /// Create `lyrics` or `minimode` windows lazily on first use instead of spawning
 /// three WebView2 processes at cold start.
@@ -124,12 +161,13 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.unminimize();
                 let _ = win.set_focus();
             }
+            dispatch_cli_args(app, &args);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -262,6 +300,9 @@ pub fn run() {
             commands::dlna_command,
             commands::app_cache_size,
             commands::app_clear_cache,
+            commands::app_check_update,
+            commands::proxy_register_qmc2,
+            commands::proxy_register_cenc,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");

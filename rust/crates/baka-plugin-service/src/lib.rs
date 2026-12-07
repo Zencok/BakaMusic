@@ -465,6 +465,30 @@ impl PluginService {
         Ok(resolved)
     }
 
+    pub async fn register_qmc2_stream(
+        &self,
+        upstream_url: String,
+        ekey: &str,
+        headers: HashMap<String, String>,
+    ) -> Result<String> {
+        let proxy = self.ensure_encrypted_proxy().await?;
+        proxy
+            .register_qmc2(upstream_url, ekey, headers)
+            .map_err(|msg| PluginServiceError::new("qmc_proxy", msg))
+    }
+
+    pub async fn register_cenc_stream(
+        &self,
+        upstream_url: String,
+        cek: &str,
+        headers: HashMap<String, String>,
+    ) -> Result<String> {
+        let proxy = self.ensure_encrypted_proxy().await?;
+        proxy
+            .register_cenc(upstream_url, cek, headers)
+            .map_err(|msg| PluginServiceError::new("cenc_proxy", msg))
+    }
+
     async fn ensure_encrypted_proxy(&self) -> Result<Arc<encrypted_proxy::EncryptedStreamProxy>> {
         self.encrypted_proxy
             .get_or_try_init(|| async {

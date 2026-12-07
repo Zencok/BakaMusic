@@ -6,6 +6,7 @@ use crate::{
     platform,
     state::{AppState, EVENT_NOW_PLAYING, EVENT_PLAYBACK_SNAPSHOT, NowPlayingState},
     themepack::{self, ThemeContents},
+    updater::{self, UpdateCheckResult},
     webdav::{self, WebdavConnection},
 };
 use std::collections::HashMap;
@@ -1878,4 +1879,46 @@ pub fn app_clear_cache(window: WebviewWindow, state: State<'_, AppState>) -> Cmd
         let _ = std::fs::create_dir_all(&state.cache_dir);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn app_check_update(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<UpdateCheckResult> {
+    assert_window(&window, &["main"])?;
+    let proxy = state.configured_proxy_url();
+    Ok(updater::check_github_update(proxy).await)
+}
+
+#[tauri::command]
+pub async fn proxy_register_qmc2(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+    ekey: String,
+    headers: Option<HashMap<String, String>>,
+) -> CmdResult<String> {
+    assert_window(&window, &["main"])?;
+    state
+        .plugins
+        .register_qmc2_stream(url, &ekey, headers.unwrap_or_default())
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))
+}
+
+#[tauri::command]
+pub async fn proxy_register_cenc(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+    cek: String,
+    headers: Option<HashMap<String, String>>,
+) -> CmdResult<String> {
+    assert_window(&window, &["main"])?;
+    state
+        .plugins
+        .register_cenc_stream(url, &cek, headers.unwrap_or_default())
+        .await
+        .map_err(|e| CommandError::new(e.code, e.message))
 }

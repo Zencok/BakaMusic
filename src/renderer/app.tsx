@@ -5,8 +5,10 @@ import "./app.scss";
 import MusicBar from "./components/MusicBar";
 import { Outlet } from "react-router-dom";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
+import type { IMvOverlaySession } from "@shared/mv-overlay/common";
 
 const LazyMusicDetail = lazy(() => import("@renderer/components/MusicDetail"));
+const LazyMvOverlay = lazy(() => import("@renderer/components/MvOverlay"));
 
 const APP_CONTAINER_STYLE: CSSProperties = {
     width: "100%",
@@ -61,6 +63,34 @@ function DeferredMusicDetail() {
     );
 }
 
+function DeferredMvOverlay() {
+    const [mounted, setMounted] = useState(false);
+
+    useEffect(() => {
+        const onOpen = (evt: Event) => {
+            const detail = (evt as CustomEvent<IMvOverlaySession>).detail;
+            setMounted(true);
+            void import("@renderer/components/MvOverlay").then((mod) => {
+                mod.registerMvOverlayCloseHook(() => {
+                    window.dispatchEvent(new CustomEvent("baka-mv-overlay:closed"));
+                });
+                mod.mvOverlaySessionStore.setValue(detail);
+            });
+        };
+        window.addEventListener("baka-mv-overlay:open", onOpen);
+        return () => window.removeEventListener("baka-mv-overlay:open", onOpen);
+    }, []);
+
+    if (!mounted) {
+        return null;
+    }
+    return (
+        <Suspense fallback={null}>
+            <LazyMvOverlay></LazyMvOverlay>
+        </Suspense>
+    );
+}
+
 export default function App() {
     return (
         <div className="app-container" style={APP_CONTAINER_STYLE}>
@@ -69,6 +99,7 @@ export default function App() {
                 <Outlet></Outlet>
             </div>
             <DeferredMusicDetail></DeferredMusicDetail>
+            <DeferredMvOverlay></DeferredMvOverlay>
             <MusicBar></MusicBar>
         </div>
     );

@@ -435,6 +435,20 @@ export const hostApi = {
 
     appCacheSize: () => invoke<number>("app_cache_size"),
     appClearCache: () => invoke<void>("app_clear_cache"),
+    appCheckUpdate: () =>
+        invoke<{
+            version: string;
+            update?: {
+                version: string;
+                changeLog: string[];
+                download: string[];
+            };
+        }>("app_check_update"),
+
+    proxyRegisterQmc2: (url: string, ekey: string, headers?: Record<string, string>) =>
+        invoke<string>("proxy_register_qmc2", { url, ekey, headers }),
+    proxyRegisterCenc: (url: string, cek: string, headers?: Record<string, string>) =>
+        invoke<string>("proxy_register_cenc", { url, cek, headers }),
 
     onDownloadProgress: (
         cb: (payload: {
