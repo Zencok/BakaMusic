@@ -112,7 +112,7 @@ pub fn config_set(
     key: String,
     value: Value,
 ) -> CmdResult<()> {
-    assert_window(&window, &["main"])?;
+    assert_window(&window, &["main", "lyrics", "minimode"])?;
     if key.trim().is_empty() || key.len() > 256 {
         return Err(CommandError::new("invalid_params", "Invalid config key"));
     }
@@ -876,4 +876,469 @@ pub fn window_set_lyrics_click_through(
         .ok_or_else(|| CommandError::new("window_missing", "Lyrics window not found"))?;
     platform::set_lyrics_click_through(&lyrics, ignore)
         .map_err(|e| CommandError::new("window_error", e))
+}
+
+#[tauri::command]
+pub fn window_set_visible(
+    app: AppHandle,
+    window: WebviewWindow,
+    label: String,
+    visible: bool,
+) -> CmdResult<bool> {
+    assert_window(&window, &["main", "lyrics", "minimode"])?;
+    if !matches!(label.as_str(), "lyrics" | "minimode" | "main") {
+        return Err(CommandError::new("invalid_params", "Unknown window label"));
+    }
+    let target = app
+        .get_webview_window(&label)
+        .ok_or_else(|| CommandError::new("window_missing", format!("Window '{label}' not found")))?;
+    if visible {
+        target
+            .show()
+            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
+        let _ = target.unminimize();
+        if label == "main" {
+            let _ = target.set_focus();
+        }
+        Ok(true)
+    } else {
+        target
+            .hide()
+            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub fn app_exit(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    app.exit(0);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPaths {
+    pub user_data: String,
+    pub temp: String,
+    pub downloads: String,
+    pub res: String,
+    pub home: String,
+    pub music: String,
+    pub documents: String,
+    pub desktop: String,
+    pub pictures: String,
+    pub videos: String,
+    pub logs: String,
+}
+
+#[tauri::command]
+pub fn app_paths(app: AppHandle) -> AppPaths {
+    let resolver = app.path();
+    let p = |r: tauri::Result<PathBuf>| {
+        r.ok()
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let user_data = p(resolver.app_data_dir());
+    let temp = std::env::temp_dir().to_string_lossy().into_owned();
+    let downloads = p(resolver.download_dir());
+    let res = p(resolver.resource_dir());
+    let home = p(resolver.home_dir());
+    let music = p(resolver.audio_dir());
+    let documents = p(resolver.document_dir());
+    let desktop = p(resolver.desktop_dir());
+    let pictures = p(resolver.picture_dir());
+    let videos = p(resolver.video_dir());
+    let logs = p(resolver.app_log_dir());
+    AppPaths {
+        user_data,
+        temp,
+        downloads,
+        res,
+        home,
+        music,
+        documents,
+        desktop,
+        pictures,
+        videos,
+        logs,
+    }
+}
+
+#[tauri::command]
+pub fn shell_open_external(window: WebviewWindow, url: String) -> CmdResult<()> {
+    assert_window(&window, &["main", "lyrics", "minimode"])?;
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(CommandError::new(
+            "invalid_params",
+            "Only http:// and https:// URLs may be opened externally",
+        ));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", trimmed]);
+        cmd.spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn shell_open_path(window: WebviewWindow, path: String) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    let target = PathBuf::from(path.trim());
+    if !target.exists() {
+        return Err(CommandError::new("not_found", "Target path does not exist"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn shell_show_in_folder(window: WebviewWindow, path: String) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    let target = PathBuf::from(path.trim());
+    if !target.exists() {
+        return Ok(false);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", target.to_string_lossy()))
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &target.to_string_lossy()])
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let parent = target.parent().unwrap_or(&target);
+        std::process::Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| CommandError::new("shell_error", e.to_string()))?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn fs_read_text(window: WebviewWindow, path: String) -> CmdResult<String> {
+    assert_window(&window, &["main"])?;
+    std::fs::read_to_string(&path).map_err(|e| CommandError::new("fs_error", e.to_string()))
+}
+
+#[tauri::command]
+pub fn fs_write_text(window: WebviewWindow, path: String, content: String) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    let p = PathBuf::from(&path);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&p, content).map_err(|e| CommandError::new("fs_error", e.to_string()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsStatResult {
+    pub exists: bool,
+    pub is_file: bool,
+    pub is_dir: bool,
+}
+
+#[tauri::command]
+pub fn fs_stat(window: WebviewWindow, path: String) -> CmdResult<FsStatResult> {
+    assert_window(&window, &["main"])?;
+    let p = PathBuf::from(&path);
+    Ok(FsStatResult {
+        exists: p.exists(),
+        is_file: p.is_file(),
+        is_dir: p.is_dir(),
+    })
+}
+
+#[tauri::command]
+pub fn fs_remove(window: WebviewWindow, path: String) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Ok(false);
+    }
+    let res = if p.is_dir() {
+        std::fs::remove_dir_all(&p)
+    } else {
+        std::fs::remove_file(&p)
+    };
+    res.map(|_| true)
+        .map_err(|e| CommandError::new("fs_error", e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogFilterInput {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogOpenInput {
+    pub title: Option<String>,
+    pub default_path: Option<String>,
+    #[serde(default)]
+    pub filters: Vec<DialogFilterInput>,
+    #[serde(default)]
+    pub directory: bool,
+    #[serde(default)]
+    pub multiple: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogOpenResult {
+    pub canceled: bool,
+    pub file_paths: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn dialog_open(
+    window: WebviewWindow,
+    options: DialogOpenInput,
+) -> CmdResult<DialogOpenResult> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(title) = options.title.as_deref() {
+            dialog = dialog.set_title(title);
+        }
+        if let Some(path) = options.default_path.as_deref() {
+            let p = PathBuf::from(path);
+            if p.is_dir() {
+                dialog = dialog.set_directory(p);
+            } else if let Some(parent) = p.parent() {
+                if parent.is_dir() {
+                    dialog = dialog.set_directory(parent);
+                }
+            }
+        }
+        for filter in &options.filters {
+            let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+            if !exts.is_empty() && !exts.contains(&"*") {
+                dialog = dialog.add_filter(&filter.name, &exts);
+            }
+        }
+        let paths: Vec<PathBuf> = if options.directory {
+            if options.multiple {
+                dialog.pick_folders().unwrap_or_default()
+            } else {
+                dialog.pick_folder().into_iter().collect()
+            }
+        } else if options.multiple {
+            dialog.pick_files().unwrap_or_default()
+        } else {
+            dialog.pick_file().into_iter().collect()
+        };
+        let file_paths: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        DialogOpenResult {
+            canceled: file_paths.is_empty(),
+            file_paths,
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("dialog_error", e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogSaveInput {
+    pub title: Option<String>,
+    pub default_path: Option<String>,
+    #[serde(default)]
+    pub filters: Vec<DialogFilterInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogSaveResult {
+    pub canceled: bool,
+    pub file_path: Option<String>,
+}
+
+#[tauri::command]
+pub async fn dialog_save(
+    window: WebviewWindow,
+    options: DialogSaveInput,
+) -> CmdResult<DialogSaveResult> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(title) = options.title.as_deref() {
+            dialog = dialog.set_title(title);
+        }
+        if let Some(path) = options.default_path.as_deref() {
+            let p = PathBuf::from(path);
+            if let Some(parent) = p.parent() {
+                if parent.is_dir() {
+                    dialog = dialog.set_directory(parent);
+                }
+            }
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                dialog = dialog.set_file_name(name);
+            }
+        }
+        for filter in &options.filters {
+            let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+            if !exts.is_empty() && !exts.contains(&"*") {
+                dialog = dialog.add_filter(&filter.name, &exts);
+            }
+        }
+        match dialog.save_file() {
+            Some(path) => DialogSaveResult {
+                canceled: false,
+                file_path: Some(path.to_string_lossy().into_owned()),
+            },
+            None => DialogSaveResult {
+                canceled: true,
+                file_path: None,
+            },
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("dialog_error", e.to_string()))
+}
+
+#[tauri::command]
+pub async fn plugins_install_local_file(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    file_path: String,
+    kind: Option<String>,
+) -> CmdResult<PluginDescriptor> {
+    assert_window(&window, &["main"])?;
+    let code = std::fs::read_to_string(&file_path)
+        .map_err(|e| CommandError::new("fs_error", e.to_string()))?;
+    let descriptor = install_single_source(&state, code, Some(file_path), json!({}), kind).await?;
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(descriptor)
+}
+
+#[tauri::command]
+pub fn plugins_uninstall_all(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    let stored = state
+        .storage
+        .list_plugins()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    for plugin in stored {
+        state.plugins.unload(&plugin.id);
+        let _ = state.storage.delete_plugin(&plugin.id);
+    }
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn plugins_update_all(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<PluginDescriptor>> {
+    assert_window(&window, &["main"])?;
+    let stored = state
+        .storage
+        .list_plugins()
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    let proxy = state.configured_proxy_url();
+    let mut updated = Vec::new();
+    for plugin in stored {
+        let Some(url) = plugin.source_url.as_deref() else {
+            continue;
+        };
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            continue;
+        }
+        if let Ok(sources) = fetch_remote_plugins(url, proxy.as_deref()).await {
+            for src in sources {
+                if let Ok(desc) =
+                    install_single_source(&state, src.code, Some(src.url), plugin.settings.clone(), None).await
+                {
+                    updated.push(desc);
+                }
+            }
+        }
+    }
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn local_scan_paths(
+    window: WebviewWindow,
+    dirs: Vec<String>,
+) -> CmdResult<Vec<Value>> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        let mut all = Vec::new();
+        for dir in dirs {
+            if let Ok(items) = scan_directory(&PathBuf::from(dir), 50_000) {
+                for item in items {
+                    if let Ok(v) = serde_json::to_value(item) {
+                        all.push(v);
+                    }
+                }
+            }
+        }
+        all
+    })
+    .await
+    .map_err(|e| CommandError::new("scan_error", e.to_string()))
 }

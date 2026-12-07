@@ -1,0 +1,517 @@
+.desktop-lyric-page {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 0 18px;
+    box-sizing: border-box;
+    overflow: hidden;
+    color: var(--desktop-lyric-color, #fff);
+    background: transparent;
+    border-radius: 18px;
+    user-select: none;
+    transition: background-color 120ms ease-out;
+
+    &.hovered:not(.locked) {
+        background: rgba(0, 0, 0, 0.62);
+    }
+
+    &.locked {
+        pointer-events: none;
+    }
+
+    & .desktop-lyric-page--header {
+        position: absolute;
+        top: 8px;
+        right: 18px;
+        left: 18px;
+        z-index: 2;
+        min-height: 34px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
+        justify-content: stretch;
+        gap: 12px;
+        opacity: 0;
+        transition: opacity 100ms ease-out;
+        pointer-events: none;
+        -webkit-app-region: no-drag;
+    }
+
+    &.hovered:not(.locked) .desktop-lyric-page--header {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    & .desktop-lyric-page--info {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        justify-self: start;
+        max-width: min(280px, 100%);
+        padding: 0 10px;
+        color: rgba(255, 255, 255, 0.88);
+        font-size: 0.86rem;
+        font-weight: 650;
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+
+        & span {
+            min-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        & svg {
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+        }
+    }
+
+    & .desktop-lyric-page--controls {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        justify-self: center;
+        gap: 8px;
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 10px 22px rgba(0, 0, 0, 0.2);
+        backdrop-filter: blur(12px) saturate(120%);
+        -webkit-app-region: no-drag;
+    }
+
+    & .desktop-lyric-page--platform-container {
+        min-width: 0;
+        display: flex;
+        justify-content: flex-end;
+        justify-self: end;
+        pointer-events: none;
+    }
+
+    & .desktop-lyric-page--platform {
+        max-width: min(170px, 100%);
+        padding: 4px 10px;
+        border-radius: 999px;
+        color: rgba(255, 255, 255, 0.92);
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 0.78rem;
+        font-weight: 700;
+        line-height: 1.2;
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    & .desktop-lyric-page--action {
+        padding: 0;
+        font: inherit;
+        width: 30px;
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        position: relative;
+        appearance: none;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.16);
+        color: rgba(255, 255, 255, 0.94);
+        cursor: pointer;
+        transition: transform 140ms ease, background-color 140ms ease, opacity 140ms ease;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.18);
+        }
+
+        &:active {
+            transform: scale(0.96);
+        }
+
+        &[data-emphasis="true"] {
+            width: 34px;
+            height: 34px;
+            border-color: transparent;
+        }
+
+        & > svg:not(.desktop-lyric-page--action-progress) {
+            position: relative;
+            z-index: 1;
+            width: 17px;
+            height: 17px;
+        }
+
+        & .desktop-lyric-page--action-progress {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 34px;
+            height: 34px;
+            overflow: visible;
+            pointer-events: none;
+            transform: translate(-50%, -50%) rotate(-90deg);
+        }
+
+        & .desktop-lyric-page--action-progress-track,
+        & .desktop-lyric-page--action-progress-value {
+            fill: none;
+            stroke-width: 2;
+        }
+
+        & .desktop-lyric-page--action-progress-track {
+            stroke: rgba(255, 255, 255, 0.22);
+        }
+
+        & .desktop-lyric-page--action-progress-value {
+            stroke: rgba(255, 255, 255, 0.96);
+            stroke-linecap: round;
+            stroke-dasharray: 100;
+            transition: stroke-dashoffset 250ms linear;
+        }
+    }
+
+    & .desktop-lyric-page--content {
+        position: absolute;
+        inset: -12px 18px;
+        z-index: 1;
+        min-height: 0;
+        overflow: hidden;
+        cursor: move;
+        -webkit-app-region: no-drag;
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+        mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+    }
+
+    &.locked .desktop-lyric-page--content {
+        cursor: default;
+    }
+
+    &.locked .desktop-lyric-page--resize-handle {
+        display: none;
+    }
+
+    & .apple-music-lyric-player {
+        width: 100%;
+        height: calc(100% - 24px);
+        margin-block: 12px;
+        pointer-events: none;
+        font-family: var(--desktop-lyric-font-family, inherit);
+
+        & .amll-lyric-player {
+            color: var(--desktop-lyric-color, #fff);
+            font-size: var(--desktop-lyric-font-size, 24px);
+            font-family: var(--desktop-lyric-font-family, inherit);
+            font-weight: 700;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(0, 0, 0, 0.45);
+        }
+
+        & .amll-lyric-player *,
+        & .amll-lyric-player *::before,
+        & .amll-lyric-player *::after {
+            font-family: var(--desktop-lyric-font-family, inherit);
+        }
+
+        // Shared geometry: full-width lines so wrap measurement never shrink-wraps to 1 glyph.
+        & .amll-lyric-player [class*="lyricLineWrapper"] {
+            align-items: stretch !important;
+            padding-left: 0.4em !important;
+            padding-right: 0.4em !important;
+        }
+
+        // Exclude lyricLineWrapper (also contains "lyricLine" in the hashed class name).
+        & .amll-lyric-player [class*="lyricLine"]:not([class*="lyricLineWrapper"]),
+        & .amll-lyric-player [class*="lyricBgLine"],
+        & .amll-lyric-player [class*="lyricDuetLine"] {
+            align-self: stretch !important;
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            padding-left: 0.2em !important;
+            padding-right: 0.2em !important;
+            align-items: stretch;
+            box-sizing: border-box;
+        }
+
+        & .amll-lyric-player [class*="lyricMainLine"],
+        & .amll-lyric-player [class*="lyricSubLine"] {
+            width: 100% !important;
+            max-width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            padding-left: 0 !important;
+            padding-right: 0 !important;
+            box-sizing: border-box;
+        }
+
+        // Drop AMLL word horizontal inflation so 原文 / 罗马 / 翻译 share one edge axis.
+        & .amll-lyric-player [class*="lyricMainLine"] {
+            & > span,
+            & [class*="emphasizeWrapper"],
+            & [class*="emphasize"],
+            & [class*="emphasize"] > span {
+                margin-left: 0 !important;
+                margin-right: 0 !important;
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+            }
+
+            & [class*="romanWord"] {
+                padding-inline-end: 0 !important;
+                width: 100%;
+            }
+
+            & [class*="wordWithRoman"],
+            & [class*="wordWithRuby"],
+            & [class*="wordBody"] {
+                align-items: center !important;
+            }
+        }
+
+        & .amll-lyric-player [class*="lyricLine"]:not([class*="lyricLineWrapper"]),
+        & .amll-lyric-player [class*="lyricBgLine"],
+        & .amll-lyric-player [class*="lyricMainLine"],
+        & .amll-lyric-player [class*="lyricSubLine"],
+        & .amll-lyric-player [class*="word"],
+        & .amll-lyric-player [class*="roman"],
+        & .amll-lyric-player [class*="ruby"] {
+            color: var(--desktop-lyric-color, #fff) !important;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(0, 0, 0, 0.45) !important;
+        }
+
+        // emphasize 强调字（时长 ≥1s 的逐字）会被 amll 拆成无 class 的字符 span，并通过 Web Animations API
+        // 注入硬编码白色辉光 text-shadow（rgba(255,255,255,...)），普通字无此辉光，导致长字与普通字视觉不一致。
+        // 上方 [class*="word"] 选择器匹配不到这些无 class 的字符 span，且 text-shadow 不可继承，故必须用
+        // 「后代 span + !important」下探到字符元素：!important 优先级高于 WAAPI 动画值，可稳定压制白光、
+        // 统一为与普通字相同的黑色描边（缩放/浮动等强调动感由 transform 实现，不受影响，保留）。
+        & .amll-lyric-player [class*="lyricLine"]:not([class*="lyricLineWrapper"]) span,
+        & .amll-lyric-player [class*="lyricBgLine"] span {
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(0, 0, 0, 0.45) !important;
+        }
+
+        & .amll-lyric-player [class*="lyricMainLine"],
+        & .amll-lyric-player [class*="lyricMainLine"] [class*="word"],
+        & .amll-lyric-player [class*="lyricMainLine"] span {
+            opacity: 1 !important;
+            text-shadow:
+                0 1px 2px rgba(0, 0, 0, 0.62),
+                0 1px 1px rgba(0, 0, 0, 0.52) !important;
+        }
+
+        & .amll-lyric-player [class*="lyricSubLine"] *,
+        & .amll-lyric-player [class*="roman"] *,
+        & .amll-lyric-player [class*="ruby"] * {
+            opacity: 1 !important;
+            filter: none !important;
+        }
+
+        & .amll-lyric-player [class*="lyricSubLine"] {
+            opacity: 0.82 !important;
+            filter: none !important;
+            font-size: clamp(15px, 0.8em, 32px) !important;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+
+        & .amll-lyric-player [class*="roman"],
+        & .amll-lyric-player [class*="ruby"] {
+            opacity: 0.76 !important;
+            filter: none !important;
+            font-size: clamp(12px, 0.68em, 24px) !important;
+            font-weight: 700;
+            line-height: 1.16;
+        }
+
+        & .amll-lyric-player [class*="interludeDots"] {
+            filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+        }
+
+        & .amll-lyric-player.dom {
+            --amll-lp-line-padding-x: 0.08em;
+            --amll-lp-bg-line-scale: 0.82;
+            line-height: 1.16em;
+        }
+
+        // AMLL applies an inline 0.2 opacity to non-dynamic group wrappers.
+        // Normalize that wrapper so the desktop lyric opacity below is applied only once.
+        & .amll-lyric-player [class*="lyricLineWrapper"]:has([data-lyric-timing="line"]) {
+            opacity: 1 !important;
+        }
+
+        & .amll-lyric-player [data-lyric-timing="line"][data-lyric-play-state="played"],
+        & .amll-lyric-player [data-lyric-timing="line"][data-lyric-play-state="future"] {
+            opacity: var(--desktop-lyric-line-inactive-opacity, 0.62) !important;
+        }
+
+        & .amll-lyric-player [data-lyric-timing="line"][data-lyric-play-state="current"] {
+            opacity: 1 !important;
+        }
+    }
+
+    // Center layout: used for non-duet tracks, or when the force-center setting is on.
+    &.desktop-align-center .apple-music-lyric-player {
+        & .amll-lyric-player.dom {
+            text-align: center;
+        }
+
+        & .amll-lyric-player [class*="lyricLine"]:not([class*="lyricLineWrapper"]),
+        & .amll-lyric-player [class*="lyricBgLine"],
+        & .amll-lyric-player [class*="lyricDuetLine"] {
+            text-align: center !important;
+            transform-origin: center center !important;
+        }
+
+        & .amll-lyric-player [class*="lyricMainLine"],
+        & .amll-lyric-player [class*="lyricSubLine"] {
+            text-align: center !important;
+        }
+
+        & .amll-lyric-player [class*="lyricMainLine"] {
+            & > span,
+            & [class*="emphasizeWrapper"],
+            & [class*="emphasize"],
+            & [class*="emphasize"] > span,
+            & span {
+                text-align: center !important;
+                transform-origin: center bottom !important;
+            }
+
+            & [class*="romanWord"] {
+                justify-content: center;
+            }
+        }
+    }
+
+    // Duet layout (only when the track has duet lines and force-center is off):
+    // pure left for lead, pure right for partner; original / roman / translation same side.
+    &.desktop-align-duet .apple-music-lyric-player {
+        & .amll-lyric-player.dom {
+            text-align: left;
+        }
+
+        // Kill AMLL hasDuetLine 15% side padding so edges are pure left / pure right.
+        & .amll-lyric-player[class*="hasDuetLine"] [class*="lyricLine"]:not([class*="lyricLineWrapper"]),
+        & .amll-lyric-player[class*="hasDuetLine"] [class*="lyricDuetLine"] {
+            padding-left: 0.2em !important;
+            padding-right: 0.2em !important;
+        }
+
+        & .amll-lyric-player [class*="lyricLineWrapper"] {
+            align-items: stretch !important;
+        }
+
+        // Lead / non-duet: pure left. Main + sublines share text-align.
+        & .amll-lyric-player [class*="lyricLine"]:not([class*="lyricLineWrapper"]):not([class*="lyricDuetLine"]) {
+            text-align: left !important;
+            transform-origin: left center !important;
+
+            & [class*="lyricMainLine"],
+            & [class*="lyricSubLine"] {
+                text-align: left !important;
+            }
+
+            & [class*="lyricMainLine"] {
+                & > span,
+                & [class*="emphasizeWrapper"],
+                & [class*="emphasize"],
+                & [class*="emphasize"] > span,
+                & span {
+                    text-align: left !important;
+                    transform-origin: left bottom !important;
+                }
+
+                & [class*="romanWord"] {
+                    justify-content: flex-start;
+                }
+            }
+        }
+
+        // Partner / duet: pure right.
+        & .amll-lyric-player [class*="lyricDuetLine"] {
+            text-align: right !important;
+            transform-origin: right center !important;
+
+            & [class*="lyricMainLine"],
+            & [class*="lyricSubLine"] {
+                text-align: right !important;
+            }
+
+            & [class*="lyricMainLine"] {
+                & > span,
+                & [class*="emphasizeWrapper"],
+                & [class*="emphasize"],
+                & [class*="emphasize"] > span,
+                & span {
+                    text-align: right !important;
+                    transform-origin: right bottom !important;
+                }
+
+                & [class*="romanWord"] {
+                    justify-content: flex-end;
+                }
+            }
+        }
+
+        // Background vocal wrappers under a duet main line.
+        & .amll-lyric-player [class*="lyricLineWrapper"]:has([class*="lyricDuetLine"]) {
+            & [class*="bgWrapper"] {
+                transform-origin: right top !important;
+            }
+
+            & [class*="bgWrapperTop"] {
+                transform-origin: right bottom !important;
+            }
+        }
+    }
+
+    &[data-font-color-scope="played"] {
+        & .amll-lyric-player [data-lyric-play-state="future"],
+        & .amll-lyric-player [data-lyric-play-state="future"] [class*="lyricMainLine"],
+        & .amll-lyric-player [data-lyric-play-state="future"] [class*="lyricSubLine"],
+        & .amll-lyric-player [data-lyric-play-state="future"] [class*="word"],
+        & .amll-lyric-player [data-lyric-play-state="future"] [class*="roman"],
+        & .amll-lyric-player [data-lyric-play-state="future"] [class*="ruby"],
+        & .amll-lyric-player [data-lyric-play-state="future"] span {
+            color: var(--desktop-lyric-unplayed-color, #fff) !important;
+        }
+    }
+
+    // 缩放热区：全程完全透明，仅靠光标形状（↔ ↕ ⤡）提示可拉伸，绝不绘制任何可见背景/边线
+    & .desktop-lyric-page--resize-handle {
+        position: absolute;
+        z-index: 5;
+        pointer-events: auto;
+        background: transparent;
+        touch-action: none;
+        -webkit-app-region: no-drag;
+    }
+
+    & .desktop-lyric-page--resize-handle[data-axis="x"] {
+        top: 32px;
+        right: 0;
+        bottom: 14px;
+        width: 14px;
+        cursor: ew-resize;
+    }
+
+    & .desktop-lyric-page--resize-handle[data-axis="y"] {
+        right: 14px;
+        bottom: 0;
+        left: 18px;
+        height: 14px;
+        cursor: ns-resize;
+    }
+
+    & .desktop-lyric-page--resize-handle[data-axis="xy"] {
+        right: 0;
+        bottom: 0;
+        width: 18px;
+        height: 18px;
+        cursor: nwse-resize;
+    }
+}

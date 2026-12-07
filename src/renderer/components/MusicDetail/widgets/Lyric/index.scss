@@ -1,0 +1,469 @@
+.music-detail-lyric-panel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 32px;
+  overflow: hidden;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--musicDetailSurface);
+  border: 1px solid var(--musicDetailBorder);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(30px) saturate(140%);
+}
+
+// Fullscreen immersion dissolves the card chrome so lyrics float free on the
+// blurred artwork. The swap is deliberately instant: it always lands either
+// under the toggle veil or at sheet-mount (adopt path), and dropping backdrop
+// blur is invisible over the 82px-blurred opaque backdrop. Box metrics
+// (padding, 1px border width) stay identical so the AMLL stage never reflows.
+.music-detail--container[data-fullscreen="true"] .music-detail-lyric-panel {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+// During the toggle veil the chrome swap is deferred into the opacity-0 hold
+// (data-fullscreen flips at t=0, while the column is still visible). Backdrop
+// blur stays instant — its removal is invisible over the 82px-blurred backdrop.
+.music-detail--container[data-immersive-phase="enter"] .music-detail-lyric-panel,
+.music-detail--container[data-immersive-phase="exit"] .music-detail-lyric-panel {
+  transition:
+    background-color 1ms linear 90ms,
+    border-color 1ms linear 90ms,
+    box-shadow 1ms linear 90ms;
+}
+
+.music-detail-lyric-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  transition: opacity 320ms var(--md-ease-out), visibility 0s linear 0s;
+
+  & .music-detail-lyric-toolbar-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.82;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  & .music-detail-lyric-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow: visible;
+  }
+
+  & .music-detail-lyric-toolbar-button {
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--musicDetailTextSecondary);
+    background: var(--musicDetailSurface);
+    transition: transform 160ms ease, background-color 160ms ease, opacity 160ms ease;
+
+    &[data-active="true"] {
+      color: var(--musicDetailText);
+      background: var(--musicDetailSurfaceHover);
+    }
+
+    &[data-disabled="true"] {
+      opacity: 0.32;
+      cursor: not-allowed;
+    }
+
+    &:not([data-disabled="true"]):hover {
+      transform: translateY(-1px);
+      background: var(--musicDetailSurfaceHover);
+    }
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+}
+
+.music-detail-cover-style-selector {
+  position: relative;
+  flex-shrink: 0;
+
+  &[data-open="true"] {
+    & .music-detail-lyric-toolbar-button {
+      color: var(--musicDetailText);
+      background: var(--musicDetailSurfaceHover);
+    }
+  }
+}
+
+.music-detail-cover-style-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 8;
+  width: 176px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 18px;
+  color: var(--musicDetailText);
+  background: var(--musicDetailSurface);
+  border: 1px solid var(--musicDetailBorder);
+  box-shadow:
+    0 22px 52px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(28px) saturate(170%);
+  transform-origin: top right;
+  animation: music-detail-cover-popover-in 140ms ease-out;
+}
+
+.music-detail-cover-style-option {
+  height: 42px;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 12px;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+
+  &:hover {
+    background: var(--musicDetailSurfaceHover);
+  }
+
+  &:active {
+    transform: scale(0.98);
+  }
+
+  &[data-active="true"] {
+    background: var(--musicDetailSurfaceHover);
+
+    & > svg {
+      opacity: 1;
+    }
+  }
+
+  & span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 0.86rem;
+    font-weight: 650;
+    line-height: 1;
+  }
+
+  & > svg {
+    width: 16px;
+    height: 16px;
+    opacity: 0;
+  }
+}
+
+.music-detail-cover-style-option-icon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--musicDetailText);
+  background: var(--musicDetailSurface);
+
+  & svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.music-detail-cover-style-tonearm {
+  margin-top: 6px;
+  padding: 8px 4px 4px;
+  border-top: 1px solid var(--musicDetailBorder);
+}
+
+.music-detail-cover-style-tonearm-title {
+  margin: 0 6px 6px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--musicDetailTextSecondary);
+}
+
+.music-detail-cover-style-tonearm-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.music-detail-cover-style-tonearm-tab {
+  flex: 1;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--musicDetailTextSecondary);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+
+  &:hover {
+    background: var(--musicDetailSurface);
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
+
+  &[data-active="true"] {
+    color: var(--musicDetailText);
+    background: var(--musicDetailSurfaceHover);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+}
+
+.music-detail-lyric-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 18px 18px;
+
+  // emphasize 强调字（时长 ≥1s 的逐字）会被 amll 拆成无 class 的字符 span，并通过 Web Animations API
+  // 注入硬编码白色辉光 text-shadow（rgba(255,255,255,...)），普通字无此辉光，导致长字与普通字不一致。
+  // 主播放页字色为白、普通字本无描边，故下探到这些无 class 字符 span，用 !important 强制 text-shadow:none
+  // 压制白光，使长字与普通字保持一致干净（缩放/浮动等强调动感由 transform 实现，不受影响、保留）。
+  & [class*="lyricLine"] span,
+  & [class*="lyricBgLine"] span {
+    text-shadow: none !important;
+  }
+}
+
+.music-detail-lyric-loading,
+.music-detail-lyric-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.music-detail-lyric-empty {
+  gap: 10px;
+
+  & .music-detail-lyric-empty-title {
+    font-size: 1.2rem;
+    font-weight: 600;
+  }
+
+  & .music-detail-lyric-empty-subtitle {
+    font-size: 0.95rem;
+    opacity: 0.58;
+  }
+
+  & .music-detail-lyric-empty-button {
+    margin-top: 10px;
+    padding: 10px 18px;
+    border-radius: 999px;
+    cursor: pointer;
+    background: var(--musicDetailSurface);
+    border: 1px solid var(--musicDetailBorder);
+  }
+}
+
+.lyric-ctx-menu--font-container {
+  height: 48px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+
+  & .font-size-button {
+    width: 36px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    flex-grow: 0;
+
+    & svg {
+      width: 1.2rem;
+      height: 1.2rem;
+    }
+  }
+
+  & input {
+    flex: 1;
+    width: 0;
+    text-align: center;
+    margin: 0 12px;
+    background: transparent;
+    border: 0;
+    color: inherit;
+
+    &::-webkit-outer-spin-button,
+    &::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+    }
+  }
+}
+
+.lyric-ctx-menu--offset-container {
+  gap: 6px;
+  padding: 5px 8px;
+  box-sizing: border-box;
+
+  &[data-disabled="true"] {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  & .lyric-offset-button {
+    min-width: 0;
+    height: 38px;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background-color 120ms ease, transform 120ms ease;
+
+    &:hover {
+      background-color: var(--listHoverColor);
+    }
+
+    &:active {
+      transform: scale(0.96);
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+    }
+
+    & svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    & span {
+      font-size: 0.72rem;
+      line-height: 1;
+      white-space: nowrap;
+    }
+  }
+
+  & .lyric-offset-reset {
+    flex: 1.16;
+
+    & span {
+      font-variant-numeric: tabular-nums;
+    }
+  }
+}
+
+.lyric-ctx-menu--row-container {
+  height: 38px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+
+  &[data-disabled="true"] {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  &:not([data-disabled="true"]):hover {
+    background-color: var(--listHoverColor);
+  }
+
+  & span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.lyric-ctx-menu--set-font-title {
+  margin-top: 12px;
+  font-weight: 600;
+  opacity: 0.6;
+  font-size: 1rem;
+  height: 14px;
+  padding-left: 12px;
+}
+
+// Idle fullscreen is pure cover + lyrics: the toolbar rides the existing
+// cursor-idle state. Guards keep it interactive while its popover is open or
+// anything inside holds keyboard focus; visibility flips only after the fade.
+.music-detail--container[data-fullscreen="true"][data-cursor-hidden="true"]
+  .music-detail-lyric-toolbar:not(:focus-within):not(:has([data-open="true"])) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 320ms var(--md-ease-out), visibility 0s linear 320ms;
+}
+
+@keyframes music-detail-cover-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .music-detail-lyric-toolbar {
+    transition-duration: 1ms, 0s !important;
+    transition-delay: 0ms !important;
+  }
+
+  .music-detail-lyric-panel {
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
+}

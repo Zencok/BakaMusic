@@ -319,7 +319,53 @@ export const hostApi = {
         invoke<void>("playback_publish_now_playing", { payload }),
 
     windowToggle: (label: "main" | "lyrics" | "minimode") => invoke<boolean>("window_toggle", { label }),
+    windowSetVisible: (label: "main" | "lyrics" | "minimode", visible: boolean) =>
+        invoke<boolean>("window_set_visible", { label, visible }),
     setLyricsClickThrough: (ignore: boolean) => invoke<void>("window_set_lyrics_click_through", { ignore }),
+
+    appExit: () => invoke<void>("app_exit"),
+    appPaths: () =>
+        invoke<{
+            userData: string;
+            temp: string;
+            downloads: string;
+            res: string;
+            home: string;
+            music: string;
+            documents: string;
+            desktop: string;
+            pictures: string;
+            videos: string;
+            logs: string;
+        }>("app_paths"),
+
+    shellOpenExternal: (url: string) => invoke<void>("shell_open_external", { url }),
+    shellOpenPath: (path: string) => invoke<void>("shell_open_path", { path }),
+    shellShowInFolder: (path: string) => invoke<boolean>("shell_show_in_folder", { path }),
+
+    fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
+    fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
+    fsStat: (path: string) => invoke<{ exists: boolean; isFile: boolean; isDir: boolean }>("fs_stat", { path }),
+    fsRemove: (path: string) => invoke<boolean>("fs_remove", { path }),
+
+    dialogOpen: (options: {
+        title?: string;
+        defaultPath?: string;
+        filters?: Array<{ name: string; extensions: string[] }>;
+        directory?: boolean;
+        multiple?: boolean;
+    }) => invoke<{ canceled: boolean; filePaths: string[] }>("dialog_open", { options }),
+    dialogSave: (options: {
+        title?: string;
+        defaultPath?: string;
+        filters?: Array<{ name: string; extensions: string[] }>;
+    }) => invoke<{ canceled: boolean; filePath?: string }>("dialog_save", { options }),
+
+    pluginsInstallLocalFile: (filePath: string, kind?: "auto" | "v2" | "lx") =>
+        invoke<PluginDescriptor>("plugins_install_local_file", { filePath, kind }),
+    pluginsUninstallAll: () => invoke<void>("plugins_uninstall_all"),
+    pluginsUpdateAll: () => invoke<PluginDescriptor[]>("plugins_update_all"),
+    localScanPaths: (dirs: string[]) => invoke<MediaTrack[]>("local_scan_paths", { dirs }),
 
     onPluginsUpdated: (cb: (plugins: PluginDescriptor[]) => void): Promise<UnlistenFn> =>
         listen<PluginDescriptor[]>(HOST_EVENTS.pluginsUpdated, (event) => cb(event.payload)),

@@ -1,0 +1,271 @@
+.music-info-container {
+  display: flex;
+  flex: 1 1 420px;
+  max-width: 460px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  height: 100%;
+  color: var(--musicBarText);
+  -webkit-app-region: no-drag;
+
+  &.music-info-empty {
+    max-width: 360px;
+  }
+
+  & .music-cover-wrap,
+  & .music-info-placeholder-icon {
+    position: relative;
+    width: 52px;
+    height: 52px;
+    border-radius: 18px;
+    flex-shrink: 0;
+    overflow: hidden;
+    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.18);
+  }
+
+  & .music-cover-wrap {
+    cursor: pointer;
+    isolation: isolate;
+
+    &[data-open="true"] .open-detail,
+    &:hover .open-detail {
+      opacity: 1;
+    }
+
+    // Detail expanded: blur the bar cover (Lycia-like immersion handoff)
+    &[data-open="true"] .music-cover {
+      filter: blur(7px) saturate(1.08);
+      transform: scale(1.12);
+      transition: filter 220ms ease, transform 220ms ease;
+    }
+
+    &[data-open="true"] .open-detail {
+      background: color-mix(in srgb, var(--musicDetailBackdropBase) 38%, transparent);
+      backdrop-filter: blur(6px);
+      color: var(--musicDetailText);
+    }
+  }
+
+  & .music-info-placeholder-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--musicBarTextSecondary);
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--musicBarText) 10%, var(--musicBarSurfaceAlt)),
+        color-mix(in srgb, var(--musicBarText) 4%, var(--musicBarSurface))
+      );
+    border: 1px solid color-mix(in srgb, var(--musicBarText) 10%, transparent);
+
+    & svg {
+      width: 22px;
+      height: 22px;
+    }
+  }
+
+  & .music-cover {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: filter 220ms ease, transform 220ms ease;
+  }
+
+  & .open-detail {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: inherit;
+    clip-path: inset(0 round 18px);
+    color: var(--musicBarText);
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--musicBarSurfaceAlt) 28%, transparent),
+        color-mix(in srgb, var(--musicBarSurface) 82%, transparent)
+      );
+    backdrop-filter: blur(10px);
+    opacity: 0;
+    z-index: 1;
+    transition: opacity 160ms ease, background 220ms ease;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  & .music-info-copy {
+    min-width: 0;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  & .music-title-row,
+  & .music-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  & .music-title,
+  & .music-subtitle,
+  & .progress {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  & .music-title {
+    min-width: 0;
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+  }
+
+  & .music-subtitle {
+    font-size: 0.8rem;
+    line-height: 1.1;
+    color: var(--musicBarTextSecondary);
+  }
+
+  & .progress {
+    min-width: 4.75em;
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    color: var(--musicBarTextSecondary);
+    letter-spacing: 0.01em;
+  }
+
+}
+
+html[data-ui-style="glass"] .music-info-container {
+  position: relative;
+  flex: none;
+  height: var(--musicBarInfoAreaHeight, 54px);
+  gap: 10px;
+  color: var(--musicBarText);
+
+  & .music-cover-wrap,
+  & .music-info-placeholder-icon {
+    width: var(--musicBarArtworkSize, 54px);
+    height: var(--musicBarArtworkSize, 54px);
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, white 16%, transparent);
+    box-shadow:
+      0 3px 10px color-mix(in srgb, black 11%, transparent),
+      inset 0 1px 0 color-mix(in srgb, white 20%, transparent);
+    transform: none;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 220ms ease;
+    z-index: 1;
+  }
+
+  & .music-cover-wrap {
+    display: block;
+    position: relative;
+    flex-shrink: 0;
+    overflow: hidden;
+    cursor: pointer;
+
+    &:hover {
+      transform: scale(1.012);
+      box-shadow:
+        0 4px 12px color-mix(in srgb, black 14%, transparent),
+        inset 0 1px 0 color-mix(in srgb, white 24%, transparent);
+    }
+  }
+
+  // Detail is an overlay above the app shell. Keep the dock artwork at the
+  // exact same scale so opening that overlay never looks like a layout shift.
+  & .music-cover-wrap[data-open="true"] .music-cover {
+    filter: none;
+    transform: none;
+  }
+
+  & .open-detail {
+    inset: auto 4px 4px auto;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    clip-path: none;
+    color: var(--musicBarText);
+    background: color-mix(in srgb, var(--musicBarSurface) 62%, transparent);
+    border: 1px solid color-mix(in srgb, white 22%, transparent);
+    box-shadow: 0 4px 12px color-mix(in srgb, black 24%, transparent);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+
+    & svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+
+  & .music-info-copy {
+    gap: 4px;
+    align-self: center;
+  }
+
+  & .music-title-row,
+  & .music-meta-row {
+    gap: 6px;
+  }
+
+  & .music-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.012em;
+  }
+
+  & .music-subtitle {
+    font-size: 0.76rem;
+    line-height: 1.12;
+    letter-spacing: 0.005em;
+    color: color-mix(in srgb, var(--musicBarText) 58%, transparent);
+  }
+
+  // Time belongs to the full-width top-edge timeline in glass mode.
+  & .music-meta-row {
+    display: none;
+  }
+
+  & .components--tag-container {
+    max-width: 68px;
+    padding: 2px 7px;
+    border: 1px solid color-mix(in srgb, var(--musicBarAccent) 22%, transparent);
+    border-radius: 999px;
+    color: color-mix(in srgb, var(--musicBarAccent) 72%, var(--musicBarText));
+    background: color-mix(in srgb, var(--musicBarAccent) 9%, transparent);
+    font-size: 0.62rem !important;
+    line-height: 1.2;
+  }
+
+  & .music-cover-wrap:focus-visible,
+  & .music-title:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--musicBarAccent) 62%, white);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-style="glass"] .music-info-container {
+    & .music-cover-wrap,
+    & .music-info-placeholder-icon {
+      transition-duration: 1ms;
+    }
+  }
+}

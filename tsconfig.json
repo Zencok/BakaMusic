@@ -3,24 +3,29 @@
     "target": "ES2022",
     "useDefineForClassFields": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "allowJs": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "allowImportingTsExtensions": false,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
     "strict": true,
+    "noImplicitAny": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "paths": {
       "@/*": ["./src/*"],
       "@host/*": ["./src/host-api/*"],
-      "@amll/*": ["./src/amll-core/*"]
+      "@shared/*": ["./src/shared/*"],
+      "@renderer/*": ["./src/renderer/*"],
+      "@renderer-lrc/*": ["./src/renderer-lrc/*"],
+      "@renderer-minimode/*": ["./src/renderer-minimode/*"],
+      "@amll/*": ["./src/amll-core/*"],
+      "opencc-js/t2cn": ["./node_modules/opencc-js/types/full.d.ts"]
     }
   },
-  "include": ["src/vite-env.d.ts", "src/host-api", "src/stores", "src/windows", "src/shared", "vite.config.ts"],
+  "include": ["src/**/*", "vite.config.ts"],
   "exclude": ["node_modules", "dist", "target", "src-tauri", "rust", "src/amll-core"]
 }

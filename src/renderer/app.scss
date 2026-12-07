@@ -1,0 +1,131 @@
+.app-container {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  position: relative;
+  // Solid theme canvas under translucent chrome (critical for dark packs)
+  background-color: var(--backgroundColor);
+
+  & .body-container {
+    width: 100%;
+    height: 0;
+    flex: 1;
+    display: flex;
+    position: relative;
+    isolation: isolate;
+    background-color: var(--backgroundColor);
+    background-image: var(--appBodyBg);
+    background-repeat: no-repeat;
+    background-size: cover;
+  }
+}
+
+.tab-list-container {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 1.05rem;
+  flex-shrink: 0;
+  overflow-x: auto;
+  padding: 0.45rem;
+  border-radius: var(--controlRadiusLg, 18px);
+  border: 1px solid var(--appSurfaceBorder);
+  background: var(--appSurface);
+  box-shadow: var(--appSurfaceShadowSoft), var(--appSurfaceInset);
+  backdrop-filter: var(--appGlassFilter);
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  & .tab-list-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    min-height: 2.5rem;
+    font-size: 0.98rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0 1rem;
+    outline: none;
+    cursor: pointer;
+    opacity: 0.78;
+    white-space: nowrap;
+    user-select: none;
+    border-radius: var(--controlRadius, 14px);
+    color: var(--appTextPrimary);
+    transition:
+      opacity 180ms ease,
+      transform 180ms ease,
+      background-color 180ms ease,
+      box-shadow 180ms ease,
+      color 180ms ease;
+
+    &:hover {
+      opacity: 1;
+      transform: translateY(-1px);
+      background: var(--appInteractiveSurface);
+    }
+
+    &[data-headlessui-state="selected"] {
+      opacity: 1;
+      color: color-mix(in srgb, var(--primaryColor) 78%, var(--appTextPrimary));
+      background:
+        linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--primaryColor) 18%, var(--backgroundColor)),
+          color-mix(in srgb, var(--primaryColor) 10%, var(--backgroundColor))
+        );
+      box-shadow:
+        0 10px 22px rgba(15, 23, 42, 0.08),
+        var(--appSurfaceInset);
+
+      &::after {
+        display: none;
+      }
+    }
+  }
+}
+
+.tab-panels-container {
+  flex: 1;
+
+  & .tab-panel-container {
+    height: 100%;
+    outline: none;
+  }
+}
+
+:root {
+  // Colors come from theme-bridge.scss (--theme-* → --primaryColor / etc.)
+  --successColor: var(--theme-success);
+  --warningColor: var(--theme-warning);
+  --dangerColor: var(--theme-danger);
+  --infoColor: var(--theme-info);
+  --shadowColor: color-mix(in srgb, black 20%, transparent);
+  --animate-duration: 300ms !important;
+  --appMotionEase: cubic-bezier(0.2, 0.82, 0.24, 1);
+  --appMotionEaseEmphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --appMotionFast: 120ms;
+  --appMotionStandard: 180ms;
+  --appMotionPage: 280ms;
+  --scrollbarWidth: 12px;
+
+  --appHeaderHeight: 54px;
+  --appMusicBarHeight: 92px;
+  --appSideBarWidth: 234px;
+
+  // Surface / glass tokens: document/styles/ui-styles.scss (+ flat overrides)
+
+  font-size: 13px;
+  color: var(--textColor);
+}
+
+a {
+  color: var(--linkColor);
+}

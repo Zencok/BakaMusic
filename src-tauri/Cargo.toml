@@ -21,6 +21,7 @@ baka-mpv-worker.workspace = true
 baka-playback.workspace = true
 baka-plugin-service.workspace = true
 baka-storage.workspace = true
+rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

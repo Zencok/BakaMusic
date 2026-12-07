@@ -135,6 +135,22 @@ pub fn run() {
             commands::playback_publish_now_playing,
             commands::window_toggle,
             commands::window_set_lyrics_click_through,
+            commands::window_set_visible,
+            commands::app_exit,
+            commands::app_paths,
+            commands::shell_open_external,
+            commands::shell_open_path,
+            commands::shell_show_in_folder,
+            commands::fs_read_text,
+            commands::fs_write_text,
+            commands::fs_stat,
+            commands::fs_remove,
+            commands::dialog_open,
+            commands::dialog_save,
+            commands::plugins_install_local_file,
+            commands::plugins_uninstall_all,
+            commands::plugins_update_all,
+            commands::local_scan_paths,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");

@@ -1,0 +1,27 @@
+.setting-view--path-setting-item-container {
+  & .options-container {
+    grid-column: 2;
+    min-width: 0;
+    margin-top: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    position: relative;
+    flex-wrap: wrap;
+
+    & .path-container {
+      flex: 1;
+      min-width: 15rem;
+      max-width: min(100%, 560px);
+      color: var(--settingTextPrimary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 0.62rem 0.82rem;
+      border-radius: var(--settingControlRadius, var(--controlRadius, 8px));
+      background: var(--settingControlSurface);
+      border: 1px solid var(--settingControlBorder);
+      box-shadow: var(--settingControlInset);
+    }
+  }
+}

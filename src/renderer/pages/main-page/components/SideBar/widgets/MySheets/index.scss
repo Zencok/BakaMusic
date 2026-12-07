@@ -1,0 +1,31 @@
+.side-bar-container--my-sheets {
+  & .title {
+    & .option-btn {
+      $size: 24px;
+      width: $size;
+      height: $size;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--sideBarTextMuted, currentColor);
+      background: transparent;
+      opacity: 0.78;
+      transition:
+        opacity 150ms ease,
+        color 160ms ease,
+        background-color 160ms ease;
+
+      &:hover {
+        color: color-mix(in srgb, var(--primaryColor) 70%, var(--sideBarTextPrimary, var(--appTextPrimary)));
+        background: color-mix(in srgb, var(--primaryColor) 9%, transparent);
+        opacity: 1;
+      }
+
+      & svg {
+        width: 14px;
+        height: 14px;
+      }
+    }
+  }
+}

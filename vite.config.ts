@@ -1,9 +1,20 @@
 import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import svgr from "vite-plugin-svgr";
 
 export default defineConfig({
-    plugins: [react()],
+    plugins: [
+        react(),
+        svgr({
+            svgrOptions: {
+                prettier: false,
+                svgo: false,
+                titleProp: true,
+                ref: true,
+            },
+        }),
+    ],
     clearScreen: false,
     server: {
         port: 1420,
@@ -16,7 +27,17 @@ export default defineConfig({
         alias: {
             "@": path.resolve(__dirname, "src"),
             "@host": path.resolve(__dirname, "src/host-api"),
+            "@shared": path.resolve(__dirname, "src/shared"),
+            "@renderer": path.resolve(__dirname, "src/renderer"),
+            "@renderer-lrc": path.resolve(__dirname, "src/renderer-lrc"),
+            "@renderer-minimode": path.resolve(__dirname, "src/renderer-minimode"),
             "@amll": path.resolve(__dirname, "src/amll-core"),
+            "@amll-core": path.resolve(__dirname, "src/amll-core"),
+            "#interfaces": path.resolve(__dirname, "src/amll-core/interfaces.ts"),
+            "#utils": path.resolve(__dirname, "src/amll-core/utils"),
+            "#styles": path.resolve(__dirname, "src/amll-core/styles"),
+            "#lyric": path.resolve(__dirname, "src/amll-core/lyric-player"),
+            "#bg": path.resolve(__dirname, "src/amll-core/bg-render"),
         },
     },
     build: {

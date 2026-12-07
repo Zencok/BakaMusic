@@ -1,0 +1,125 @@
+.components--modal-base {
+  position: fixed;
+  z-index: 10010;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--appOverlayMask);
+  backdrop-filter: blur(6px) saturate(120%);
+  cursor: default !important;
+  // The main window title bar uses an Electron drag region. Modal overlays
+  // must opt out of native drag hit-testing so controls remain clickable.
+  -webkit-app-region: no-drag !important;
+
+  & > [class^="modal--"],
+  & > [class*=" modal--"] {
+    max-width: calc(100vw - 40px);
+    overflow: hidden;
+    color: var(--panelContentColor, var(--textColor));
+    border-radius: var(--modalRadius, 20px);
+    background: var(--appPanelSurface);
+    border: 1px solid var(--panelBorder, color-mix(in srgb, var(--textColor) 12%, transparent));
+    box-shadow: var(--panelShadow, 0 24px 64px rgba(15, 23, 42, 0.16));
+    backdrop-filter: var(--panelFilter, blur(28px) saturate(150%));
+    -webkit-app-region: no-drag !important;
+    // Inherit app theme inside modal (no forced white-on-black)
+    --textColor: var(--panelTextOnSurface, var(--textColor));
+    --dividerColor: color-mix(in srgb, var(--textColor) 10%, transparent);
+    --listHoverColor: var(--panelRowSurfaceHover, color-mix(in srgb, var(--textColor) 6%, transparent));
+    --listActiveColor: color-mix(in srgb, var(--primaryColor) 12%, transparent);
+    --placeholderColor: color-mix(in srgb, var(--textColor) 6%, transparent);
+    --backdropColor: transparent;
+
+    & .content-container,
+    & .modal--body-container {
+      box-sizing: border-box;
+
+      & a {
+        color: var(--primaryColor) !important;
+
+        &:hover {
+          color: color-mix(in srgb, var(--primaryColor) 78%, black) !important;
+        }
+      }
+    }
+
+    & .footer-options,
+    & .opeartion-area {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 4px 20px 20px;
+      box-sizing: border-box;
+    }
+
+    & p {
+      line-height: 1.7;
+    }
+  }
+
+  & .components--modal-base-header {
+    width: 100%;
+    min-height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 18px 12px 22px;
+    box-sizing: border-box;
+    border-bottom: 1px solid color-mix(in srgb, var(--textColor) 8%, transparent);
+    flex-shrink: 0;
+  }
+
+  & .components--modal-base-header-main,
+  & .components--modal-base-header-right {
+    display: flex;
+    align-items: center;
+  }
+
+  & .components--modal-base-header-main {
+    min-width: 0;
+    flex: 1;
+    font-size: 1.05rem;
+    font-weight: 720;
+    letter-spacing: -0.02em;
+    color: var(--panelTextOnSurface, var(--textColor));
+    line-height: 1.25;
+  }
+
+  & .components--modal-base-header-right {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  & .components--modal-base-header-close {
+    padding: 0;
+    font: inherit;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--iconButtonRadius, 50%);
+    color: var(--panelMutedText, color-mix(in srgb, var(--textColor) 62%, transparent));
+    background: var(--panelRowSurface, color-mix(in srgb, var(--textColor) 5%, transparent));
+    border: 1px solid var(--panelRowBorder, color-mix(in srgb, var(--textColor) 9%, transparent));
+    box-shadow: none;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+
+    &:hover {
+      color: var(--textColor);
+      background: var(--panelRowSurfaceHover, color-mix(in srgb, var(--textColor) 9%, transparent));
+      border-color: color-mix(in srgb, var(--textColor) 14%, transparent);
+    }
+
+    & svg {
+      width: 15px;
+      height: 15px;
+    }
+  }
+}
