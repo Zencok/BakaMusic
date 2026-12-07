@@ -4,7 +4,7 @@ import "./index.scss";
 
 import Tag from "@/renderer/components/Tag";
 import { secondsToDuration } from "@/common/time-util";
-import MusicDetail, { useMusicDetailShown } from "@/renderer/components/MusicDetail";
+import { musicDetailShownStore } from "@/renderer/components/MusicDetail/store";
 import {
     isDefaultAlbumCoverSource,
     useDefaultAlbumCover,
@@ -64,15 +64,15 @@ function StableArtwork(props: {
 
 export default function MusicInfo() {
     const musicItem = useCurrentMusic();
-    const musicDetailShown = useMusicDetailShown();
+    const musicDetailShown = musicDetailShownStore.useValue();
     const defaultAlbumCover = useDefaultAlbumCover();
     const { t } = useTranslation();
 
     function toggleMusicDetail() {
         if (musicDetailShown) {
-            MusicDetail.hide();
+            musicDetailShownStore.setValue(false);
         } else {
-            MusicDetail.show();
+            musicDetailShownStore.setValue(true);
             hidePanel();
         }
     }

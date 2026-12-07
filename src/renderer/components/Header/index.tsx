@@ -4,7 +4,6 @@ import { showModal } from "../Modal";
 import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import { useRef, useState } from "react";
 import HeaderNavigator from "./widgets/Navigator";
-import MusicDetail from "../MusicDetail";
 import Condition from "../Condition";
 import SearchHistory from "./widgets/SearchHistory";
 import { addSearchHistory } from "@/renderer/utils/search-history";
@@ -138,7 +137,7 @@ export default function AppHeader() {
                     aria-label={t("app_header.theme")}
                     onClick={() => {
                         navigate("/main/theme");
-                        MusicDetail.hide();
+                        musicDetailShownStore.setValue(false);
                     }}
                 >
                     <SvgAsset iconName="t-shirt-line"></SvgAsset>
@@ -150,7 +149,7 @@ export default function AppHeader() {
                     aria-label={t("app_header.settings")}
                     onClick={() => {
                         navigate("/main/setting");
-                        MusicDetail.hide();
+                        musicDetailShownStore.setValue(false);
                     }}
                 >
                     <SvgAsset iconName="cog-8-tooth"></SvgAsset>

@@ -23,35 +23,6 @@
         "resizable": true,
         "decorations": false,
         "visible": true
-      },
-      {
-        "label": "lyrics",
-        "title": "BakaMusic Lyrics",
-        "url": "lyrics.html",
-        "width": 860,
-        "height": 140,
-        "minWidth": 420,
-        "minHeight": 88,
-        "resizable": true,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": false,
-        "visible": false
-      },
-      {
-        "label": "minimode",
-        "title": "BakaMusic Mini",
-        "url": "minimode.html",
-        "width": 360,
-        "height": 104,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "visible": false
       }
     ],
     "security": {

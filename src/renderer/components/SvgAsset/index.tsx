@@ -1,9 +1,5 @@
-import { CSSProperties, ComponentType, SVGProps, memo } from "react";
-
-const iconModules = import.meta.glob<{ default: ComponentType<SVGProps<SVGSVGElement> & { title?: string }> }>(
-    "@/assets/icons/*.svg",
-    { query: "?react", eager: true },
-);
+import { CSSProperties, SVGProps, memo } from "react";
+import svgIcons from "virtual:svg-icons";
 
 export type SvgAssetIconNames =
     | "audio-output"
@@ -100,16 +96,25 @@ interface IProps {
  * @param props
  * @returns
  */
+function escapeTitle(value: string) {
+    return value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
 function SvgAsset(props: IProps) {
-    const mod = iconModules[`/src/assets/icons/${props.iconName}.svg`];
-    const SvgComponent = mod?.default;
-    if (!SvgComponent) {
+    const entry = svgIcons[props.iconName];
+    if (!entry) {
         return null;
     }
+    const innerHtml = props.title
+        ? `<title>${escapeTitle(props.title)}</title>${entry.inner}`
+        : entry.inner;
 
     return (
-        <SvgComponent
-            title={props.title}
+        <svg
+            {...(entry.attrs as SVGProps<SVGSVGElement>)}
             style={{
                 width: props.size,
                 height: props.size,
@@ -121,7 +126,8 @@ function SvgAsset(props: IProps) {
                 transform: "none",
                 ...props.style,
             }}
-        ></SvgComponent>
+            dangerouslySetInnerHTML={{ __html: innerHtml }}
+        ></svg>
     );
 }
 

@@ -271,6 +271,16 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // -----------------------------------------------------------------------
     const configListeners = new Set<(update: IAppConfigUpdate) => void>();
     let cachedConfig: IAppConfig = { ...defaultAppConfig };
+    let initialConfigPromise: Promise<Record<string, unknown>> | null = null;
+    const fetchInitialConfigOnce = (): Promise<Record<string, unknown>> => {
+        if (!isTauriRuntime()) {
+            return Promise.resolve({});
+        }
+        if (!initialConfigPromise) {
+            initialConfigPromise = hostApi.configGetAll().catch(() => ({}));
+        }
+        return initialConfigPromise;
+    };
 
     if (isTauriRuntime()) {
         try {
@@ -294,7 +304,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         async syncConfig(): Promise<IAppConfig> {
             if (isTauriRuntime()) {
                 try {
-                    const stored = await hostApi.configGetAll();
+                    const stored = await fetchInitialConfigOnce();
                     cachedConfig = { ...defaultAppConfig, ...(stored as IAppConfig) };
                 } catch {
                     cachedConfig = { ...defaultAppConfig };
@@ -367,7 +377,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             let configured = cachedConfig["normal.language"];
             if (isTauriRuntime()) {
                 try {
-                    const all = await hostApi.configGetAll();
+                    const all = await fetchInitialConfigOnce();
                     if (typeof all["normal.language"] === "string") {
                         configured = all["normal.language"];
                     }
@@ -1129,7 +1139,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     };
 
     if (windowLabel === "main" && isTauriRuntime()) {
-        void hostApi.configGetAll().then((cfg) => {
+        void fetchInitialConfigOnce().then((cfg) => {
             if (cfg["shortCut.enableGlobal"] === true) {
                 const shortcuts = cfg["shortCut.shortcuts"] as Record<string, { global?: string[] | null }> | undefined;
                 if (shortcuts && typeof shortcuts === "object") {

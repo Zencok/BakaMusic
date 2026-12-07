@@ -26,7 +26,7 @@ import {
     type IMusicArtistEntry,
 } from "@/common/music-identity";
 import { appNavigate } from "@renderer/utils/app-navigate";
-import MusicDetail, { isMusicDetailShown } from "@/renderer/components/MusicDetail";
+import { musicDetailShownStore } from "@/renderer/components/MusicDetail/store";
 import { secondsToDuration } from "@/common/time-util";
 import { CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import hotkeys from "hotkeys-js";
@@ -246,8 +246,8 @@ function formatArtistEntryLabel(entry: IMusicArtistEntry, unknownLabel: string):
 }
 
 function navigateToArtistPage(artistItem: IArtist.IArtistItem) {
-    if (isMusicDetailShown()) {
-        MusicDetail.hide();
+    if (musicDetailShownStore.getValue()) {
+        musicDetailShownStore.setValue(false);
     }
     const ok = appNavigate(
         `/main/artist/${encodeURIComponent(artistItem.platform)}/${encodeURIComponent(artistItem.id)}`,
@@ -259,8 +259,8 @@ function navigateToArtistPage(artistItem: IArtist.IArtistItem) {
 }
 
 function navigateToAlbumPage(albumItem: IAlbum.IAlbumItem) {
-    if (isMusicDetailShown()) {
-        MusicDetail.hide();
+    if (musicDetailShownStore.getValue()) {
+        musicDetailShownStore.setValue(false);
     }
     const ok = appNavigate(
         `/main/album/${encodeURIComponent(albumItem.platform)}/${encodeURIComponent(albumItem.id)}`,

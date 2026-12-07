@@ -14,7 +14,7 @@ import PluginManager from "@shared/plugin-manager/renderer";
 import messageBus from "@shared/message-bus/renderer/main";
 import throttle from "lodash.throttle";
 import { IAppState } from "@shared/message-bus/type";
-import MusicDetail, { isMusicDetailShown } from "@renderer/components/MusicDetail";
+import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import shortCut from "@shared/short-cut/renderer";
 import { applyUiStyle } from "@renderer/utils/ui-style";
 import { toast } from "react-toastify";
@@ -28,7 +28,8 @@ export default async function () {
     setupKeyboardAccessibility();
     await Promise.all([
         AppConfig.setup(),
-        PluginManager.setup(),
+        setupI18n(),
+        MusicSheet.frontend.setupMusicSheets(),
     ]);
     // Apply UI style as early as possible after config is ready
     applyUiStyle(AppConfig.getConfig("normal.uiStyle"));
@@ -38,11 +39,7 @@ export default async function () {
         }
     });
 
-    await setupListeningStatistics();
-    await Promise.all([
-        MusicSheet.frontend.setupMusicSheets(),
-        trackPlayer.setup(),
-    ]);
+    await trackPlayer.setup();
     mvOverlay.onAudioRequest(async (operation) => {
         if (operation === "suspend") {
             await trackPlayer.suspendForVideo();
@@ -50,27 +47,30 @@ export default async function () {
             trackPlayer.restoreAfterVideo();
         }
     });
-    await setupI18n();
     shortCut.setup();
     dropHandler();
     clearDefaultBehavior();
     setupCommandAndEvents();
-    // 音频设备移除策略由 TrackPlayer 基于 libmpv 的设备列表处理：
-    // Chromium 在未授权媒体权限时只暴露每类一个占位设备，数量比较永远不会变化。
-    await Downloader.setupDownloader();
-    // 本地服务
-    await ServiceManager.setup();
 
-    // 自动更新插件
-    if (AppConfig.getConfig("plugin.autoUpdatePlugin")) {
-        const lastUpdated = +(localStorage.getItem("pluginLastupdatedTime") || 0);
-        const now = Date.now();
-        if (Math.abs(now - lastUpdated) > 86400000) {
-            localStorage.setItem("pluginLastupdatedTime", `${now}`);
-            PluginManager.updateAllPlugins();
-        }
+    // Non-blocking background initialization after critical first paint is ready
+    if (AppConfig.getConfig("lyric.enableDesktopLyric")) {
+        appWindowUtil.setLyricWindow(true);
     }
-
+    void Promise.all([
+        PluginManager.setup().catch(() => undefined),
+        setupListeningStatistics().catch(() => undefined),
+        Downloader.setupDownloader().catch(() => undefined),
+        ServiceManager.setup().catch(() => undefined),
+    ]).then(() => {
+        if (AppConfig.getConfig("plugin.autoUpdatePlugin")) {
+            const lastUpdated = +(localStorage.getItem("pluginLastupdatedTime") || 0);
+            const now = Date.now();
+            if (Math.abs(now - lastUpdated) > 86400000) {
+                localStorage.setItem("pluginLastupdatedTime", `${now}`);
+                void PluginManager.updateAllPlugins().catch(() => undefined);
+            }
+        }
+    });
 }
 
 function getDroppedFilePath(file: File) {
@@ -234,7 +234,7 @@ function setupCommandAndEvents() {
     });
 
     messageBus.onCommand("OpenMusicDetailPage", () => {
-        MusicDetail.show();
+        musicDetailShownStore.setValue(true);
     });
 
     messageBus.onCommand("ToggleMainWindowVisible", () => {
@@ -253,7 +253,7 @@ function setupCommandAndEvents() {
             return;
         }
         lastMainWindowF11At = now;
-        if (isMusicDetailShown()) {
+        if (musicDetailShownStore.getValue()) {
             setTimeout(() => {
                 void appWindowUtil.toggleMainWindowFullScreen?.();
             }, 90);

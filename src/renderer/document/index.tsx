@@ -45,7 +45,7 @@ function StartupShell() {
                 setRuntimeRoot(() => runtimeRootModule.default);
                 dismissTimerRef.current = window.setTimeout(() => {
                     setStartupVisible(false);
-                }, 220);
+                }, 100);
             })
             .catch((error: unknown) => {
                 if (active) {

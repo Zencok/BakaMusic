@@ -964,9 +964,14 @@ pub fn window_toggle(app: AppHandle, window: WebviewWindow, label: String) -> Cm
     if !matches!(label.as_str(), "lyrics" | "minimode" | "main") {
         return Err(CommandError::new("invalid_params", "Unknown window label"));
     }
-    let target = app
-        .get_webview_window(&label)
-        .ok_or_else(|| CommandError::new("window_missing", format!("Window '{label}' not found")))?;
+    let target = if let Some(existing) = app.get_webview_window(&label) {
+        existing
+    } else if label != "main" {
+        crate::ensure_aux_window(&app, &label)
+            .map_err(|e| CommandError::new("window_error", e))?
+    } else {
+        return Err(CommandError::new("window_missing", "Window 'main' not found"));
+    };
     let visible = target
         .is_visible()
         .map_err(|e| CommandError::new("window_error", e.to_string()))?;
@@ -993,9 +998,9 @@ pub fn window_set_lyrics_click_through(
     ignore: bool,
 ) -> CmdResult<()> {
     assert_window(&window, &["main", "lyrics"])?;
-    let lyrics = app
-        .get_webview_window("lyrics")
-        .ok_or_else(|| CommandError::new("window_missing", "Lyrics window not found"))?;
+    let Some(lyrics) = app.get_webview_window("lyrics") else {
+        return Ok(());
+    };
     platform::set_lyrics_click_through(&lyrics, ignore)
         .map_err(|e| CommandError::new("window_error", e))
 }
@@ -1011,9 +1016,18 @@ pub fn window_set_visible(
     if !matches!(label.as_str(), "lyrics" | "minimode" | "main") {
         return Err(CommandError::new("invalid_params", "Unknown window label"));
     }
-    let target = app
-        .get_webview_window(&label)
-        .ok_or_else(|| CommandError::new("window_missing", format!("Window '{label}' not found")))?;
+    let target = match app.get_webview_window(&label) {
+        Some(existing) => existing,
+        None if !visible => return Ok(false),
+        None if label != "main" => crate::ensure_aux_window(&app, &label)
+            .map_err(|e| CommandError::new("window_error", e))?,
+        None => {
+            return Err(CommandError::new(
+                "window_missing",
+                format!("Window '{label}' not found"),
+            ));
+        }
+    };
     if visible {
         target
             .show()

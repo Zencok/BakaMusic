@@ -1,10 +1,12 @@
 import AppHeader from "./components/Header";
-import { CSSProperties } from "react";
+import { CSSProperties, Suspense, lazy, useEffect, useState } from "react";
 
 import "./app.scss";
 import MusicBar from "./components/MusicBar";
 import { Outlet } from "react-router-dom";
-import MusicDetail from "@renderer/components/MusicDetail";
+import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
+
+const LazyMusicDetail = lazy(() => import("@renderer/components/MusicDetail"));
 
 const APP_CONTAINER_STYLE: CSSProperties = {
     width: "100%",
@@ -26,6 +28,39 @@ const BODY_CONTAINER_STYLE: CSSProperties = {
     overflow: "hidden",
 };
 
+function DeferredMusicDetail() {
+    const shown = musicDetailShownStore.useValue();
+    const [mounted, setMounted] = useState(shown);
+
+    useEffect(() => {
+        if (shown && !mounted) {
+            setMounted(true);
+        }
+    }, [shown, mounted]);
+
+    useEffect(() => {
+        if (mounted) return;
+        const preload = () => {
+            void import("@renderer/components/MusicDetail");
+        };
+        if (typeof requestIdleCallback === "function") {
+            const id = requestIdleCallback(preload, { timeout: 2500 });
+            return () => cancelIdleCallback(id);
+        }
+        const timer = window.setTimeout(preload, 1200);
+        return () => window.clearTimeout(timer);
+    }, [mounted]);
+
+    if (!mounted) {
+        return null;
+    }
+    return (
+        <Suspense fallback={null}>
+            <LazyMusicDetail></LazyMusicDetail>
+        </Suspense>
+    );
+}
+
 export default function App() {
     return (
         <div className="app-container" style={APP_CONTAINER_STYLE}>
@@ -33,7 +68,7 @@ export default function App() {
             <div className="body-container" style={BODY_CONTAINER_STYLE}>
                 <Outlet></Outlet>
             </div>
-            <MusicDetail></MusicDetail>
+            <DeferredMusicDetail></DeferredMusicDetail>
             <MusicBar></MusicBar>
         </div>
     );

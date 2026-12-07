@@ -13,10 +13,47 @@ pub mod webdav;
 
 use state::AppState;
 use tauri::{
-    Manager, WindowEvent,
+    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+
+/// Create `lyrics` or `minimode` windows lazily on first use instead of spawning
+/// three WebView2 processes at cold start.
+pub fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(label) {
+        return Ok(existing);
+    }
+    match label {
+        "lyrics" => WebviewWindowBuilder::new(app, "lyrics", WebviewUrl::App("lyrics.html".into()))
+            .title("BakaMusic Lyrics")
+            .inner_size(860.0, 140.0)
+            .min_inner_size(420.0, 88.0)
+            .resizable(true)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .visible(false)
+            .build()
+            .map_err(|e| format!("failed to create lyrics window: {e}")),
+        "minimode" => {
+            WebviewWindowBuilder::new(app, "minimode", WebviewUrl::App("minimode.html".into()))
+                .title("BakaMusic Mini")
+                .inner_size(360.0, 104.0)
+                .resizable(false)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()
+                .map_err(|e| format!("failed to create minimode window: {e}"))
+        }
+        _ => Err(format!("Unknown auxiliary window label '{label}'")),
+    }
+}
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
@@ -43,6 +80,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                     } else {
                         let _ = win.show();
                     }
+                } else if let Ok(win) = ensure_aux_window(app, "lyrics") {
+                    let _ = win.show();
                 }
             }
             "toggle_minimode" => {
@@ -52,6 +91,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                     } else {
                         let _ = win.show();
                     }
+                } else if let Ok(win) = ensure_aux_window(app, "minimode") {
+                    let _ = win.show();
                 }
             }
             "quit" => {

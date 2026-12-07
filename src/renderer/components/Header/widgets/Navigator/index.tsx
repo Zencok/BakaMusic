@@ -1,7 +1,7 @@
 import SvgAsset from "@/renderer/components/SvgAsset";
 import "./index.scss";
 import { useNavigate } from "react-router-dom";
-import MusicDetail, { isMusicDetailShown } from "@/renderer/components/MusicDetail";
+import { musicDetailShownStore } from "@/renderer/components/MusicDetail/store";
 import { useTranslation } from "react-i18next";
 
 export default function HeaderNavigator() {
@@ -23,8 +23,8 @@ export default function HeaderNavigator() {
                 title={canBack ? t("app_header.nav_back") : undefined}
                 aria-label={t("app_header.nav_back")}
                 onClick={() => {
-                    if (isMusicDetailShown()) {
-                        MusicDetail.hide();
+                    if (musicDetailShownStore.getValue()) {
+                        musicDetailShownStore.setValue(false);
                     } else {
                         navigate(-1);
                     }
@@ -40,8 +40,8 @@ export default function HeaderNavigator() {
                 title={canGo ? t("app_header.nav_forward") : undefined}
                 aria-label={t("app_header.nav_forward")}
                 onClick={() => {
-                    if (isMusicDetailShown()) {
-                        MusicDetail.hide();
+                    if (musicDetailShownStore.getValue()) {
+                        musicDetailShownStore.setValue(false);
                     } else {
                         navigate(1);
                     }
