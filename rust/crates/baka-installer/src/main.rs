@@ -134,7 +134,7 @@ fn main() {
 
     let window = WindowBuilder::new()
         .with_title("BakaMusic Setup")
-        .with_inner_size(LogicalSize::new(540.0, 370.0))
+        .with_inner_size(LogicalSize::new(540.0, 456.0))
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(false)
@@ -158,6 +158,7 @@ fn main() {
     let default_dir_ipc = default_dir.clone();
 
     let webview = WebViewBuilder::new()
+        .with_background_color((18, 22, 34, 255))
         .with_html(UI_HTML)
         .with_ipc_handler(move |req| {
             let Ok(cmd) = serde_json::from_str::<IpcCommand>(req.body()) else {

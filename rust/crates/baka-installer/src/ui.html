@@ -130,12 +130,40 @@
   .btn-ghost:hover { color: var(--ink); background: var(--input-bg); }
 
   .drawer {
-    display: none; flex-direction: column; gap: 12px;
-    padding-top: 10px; border-top: 1px solid var(--surface-border);
-    animation: fadeIn 180ms ease;
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    overflow: hidden;
+    transition:
+      grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease,
+      padding-top 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      margin-top 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    padding-top: 0;
+    margin-top: -12px;
+    border-top: 1px solid transparent;
   }
-  .drawer.open { display: flex; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+  .drawer.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    padding-top: 12px;
+    margin-top: 0;
+    border-top-color: var(--surface-border);
+  }
+  .drawer-inner {
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #drawerArrow {
+    display: inline-block;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #btnToggleDrawer[data-open="true"] #drawerArrow {
+    transform: rotate(180deg);
+  }
 
   .field-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
   .path-row { display: flex; gap: 8px; }
@@ -246,16 +274,18 @@
           </button>
         </div>
         <div class="drawer" id="customDrawer">
-          <div>
-            <div class="field-label">安装目录</div>
-            <div class="path-row">
-              <input class="path-input" id="installDirInput" type="text" />
-              <button class="btn-browse" id="btnBrowse">浏览…</button>
+          <div class="drawer-inner">
+            <div>
+              <div class="field-label">安装目录</div>
+              <div class="path-row">
+                <input class="path-input" id="installDirInput" type="text" />
+                <button class="btn-browse" id="btnBrowse">浏览…</button>
+              </div>
             </div>
-          </div>
-          <div class="checks">
-            <label class="check"><input type="checkbox" id="chkDesktop" checked /> 创建桌面快捷方式</label>
-            <label class="check"><input type="checkbox" id="chkProtocol" checked /> 注册 bakamusic:// 协议</label>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="chkDesktop" checked /> 创建桌面快捷方式</label>
+              <label class="check"><input type="checkbox" id="chkProtocol" checked /> 注册 bakamusic:// 协议</label>
+            </div>
           </div>
         </div>
       </div>
@@ -334,8 +364,7 @@
 
   $("btnToggleDrawer").addEventListener("click", () => {
     const open = $("customDrawer").classList.toggle("open");
-    $("drawerArrow").textContent = open ? "▴" : "▾";
-    send({ cmd: "resize", height: open ? 470 : 370 });
+    $("btnToggleDrawer").setAttribute("data-open", open ? "true" : "false");
   });
 
   $("btnBrowse").addEventListener("click", () => {
