@@ -3,7 +3,7 @@ logs
 *.log
 npm-debug.log*
 
-# Rust & Tauri
+# Rust & Tauri build outputs
 /target/
 /src-tauri/target/
 /src-tauri/gen/
@@ -16,22 +16,13 @@ node_modules/
 .eslintcache
 *.tsbuildinfo
 
-# Local development & ignored workspaces
-.webpack/
-out/
-/plugin-runtime/
-native/
+# Runtime downloads (mpv-libre-runtime unpacked locally) & local tool state
 res/.runtime/
-res/.service/
-tmp/
-artifacts/
-plugins/
 .cache/
 .idea/
 .claude/
 .ccg/
 .context/
-.playwright-mcp/
 
 # OS
 .DS_Store
@@ -49,9 +40,9 @@ CLAUDE.md
 UPSTREAM.md
 !README.md
 !README.zh-CN.md
-!changelog.md
 !THIRD_PARTY_NOTICES.md
 !docs/amll-background.md
+!docs/archive/*.md
 !rust/crates/baka-proxy/DESIGN.md
 !rust/crates/baka-proxy/src/apple/DESIGN.md
 !rust/vendor/temari/BAKA_PATCHES.md
