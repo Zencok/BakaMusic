@@ -61,6 +61,16 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../res/mpv-runtime-manifest.json": "mpv-runtime-manifest.json"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

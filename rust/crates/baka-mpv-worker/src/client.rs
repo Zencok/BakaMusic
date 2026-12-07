@@ -54,9 +54,14 @@ fn discover_worker_executable() -> Option<PathBuf> {
     }
     if let Ok(cur) = std::env::current_exe() {
         if let Some(dir) = cur.parent() {
-            let direct = dir.join(exe_name);
-            if direct.is_file() {
-                return Some(direct);
+            for candidate in [
+                dir.join(exe_name),
+                dir.join("resources").join(exe_name),
+                dir.join("binaries").join(exe_name),
+            ] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
             if let Some(parent) = dir.parent() {
                 let sibling = parent.join(exe_name);

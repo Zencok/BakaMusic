@@ -188,6 +188,8 @@ pub fn discover_mpv_library() -> Option<PathBuf> {
 
     for root in search_roots {
         for sub in [
+            PathBuf::from("resources/mpv").join(&plat),
+            PathBuf::from("resources").join(&plat),
             PathBuf::from("res/.runtime/mpv").join(&plat),
             PathBuf::from("runtime/mpv").join(&plat),
             PathBuf::from("mpv").join(&plat),

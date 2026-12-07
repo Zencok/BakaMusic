@@ -785,8 +785,15 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             onUpdateDownloadProgress: () => () => undefined,
             installUpdate: async () => undefined,
             cancelUpdateDownload: () => undefined,
-            clearCache: () => undefined,
-            getCacheSize: async () => 0,
+            clearCache: () => {
+                if (isTauriRuntime()) {
+                    void hostApi.appClearCache().catch(() => undefined);
+                }
+            },
+            getCacheSize: async () => {
+                if (!isTauriRuntime()) return 0;
+                return hostApi.appCacheSize().catch(() => 0);
+            },
         },
         appWindow: {
             minMainWindow: (skipTaskBar?: boolean) => {
@@ -1101,7 +1108,10 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         installRemoteThemePack: async (remoteUrl: string) => {
             return (await hostApi.themepackInstallRemote(remoteUrl)) as unknown as ICommon.IThemePack;
         },
-        setWindowMaterial: async () => false,
+        setWindowMaterial: async (enabled: boolean, scheme?: "light" | "dark") => {
+            if (!isTauriRuntime()) return false;
+            return hostApi.windowSetMaterial(enabled, scheme).catch(() => false);
+        },
     };
 
     // -----------------------------------------------------------------------
@@ -1176,6 +1186,13 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     const watcherRemoveListeners = new Set<(paths: string[]) => void>();
     let watchedDirectories: string[] = [];
 
+    const normalizeLocalTrack = (track: Record<string, unknown>) => ({
+        ...track,
+        platform: localPluginHash,
+        $$localPath: track.localPath ?? track.$$localPath ?? "",
+        localPath: track.localPath ?? track.$$localPath ?? "",
+    });
+
     if (windowLabel === "main" && isTauriRuntime()) {
         try {
             void hostApi.onDownloadProgress((evt) => {
@@ -1189,6 +1206,25 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                     msg: evt.msg,
                     filePath: evt.filePath,
                 });
+            }).catch(() => undefined);
+            void hostApi.onLocalWatcherAdd((tracks) => {
+                const normalized = tracks.map((t) => normalizeLocalTrack(t as Record<string, unknown>));
+                for (const cb of watcherAddListeners) {
+                    try {
+                        cb(normalized);
+                    } catch {
+                        // ignore
+                    }
+                }
+            }).catch(() => undefined);
+            void hostApi.onLocalWatcherRemove((paths) => {
+                for (const cb of watcherRemoveListeners) {
+                    try {
+                        cb(paths);
+                    } catch {
+                        // ignore
+                    }
+                }
             }).catch(() => undefined);
         } catch {
             // ignore outside Tauri
@@ -1269,30 +1305,42 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         warmUp: async () => undefined,
         setupWatcher: async (initPaths?: string[]) => {
             watchedDirectories = [...(initPaths ?? [])];
+            if (isTauriRuntime()) {
+                await hostApi.watcherSetup(watchedDirectories).catch(() => undefined);
+            }
         },
         closeWatcher: async () => {
             watchedDirectories = [];
+            if (isTauriRuntime()) {
+                await hostApi.watcherClose().catch(() => undefined);
+            }
         },
         changeWatchPath: async (addPaths?: string[], removePaths?: string[]) => {
-            if (addPaths?.length && isTauriRuntime()) {
-                watchedDirectories = Array.from(new Set([...watchedDirectories, ...addPaths]));
-                const scanned = await hostApi.localScanPaths(addPaths).catch(() => []);
-                if (scanned.length) {
+            const added = addPaths ?? [];
+            const removed = removePaths ?? [];
+            if (isTauriRuntime()) {
+                await hostApi.watcherChangePaths(added, removed).catch(() => undefined);
+            }
+            if (added.length && isTauriRuntime()) {
+                watchedDirectories = Array.from(new Set([...watchedDirectories, ...added]));
+                const scanned = await hostApi.localScanPaths(added).catch(() => []);
+                const normalized = scanned.map((t) => normalizeLocalTrack(t as Record<string, unknown>));
+                if (normalized.length) {
                     for (const cb of watcherAddListeners) {
                         try {
-                            cb(scanned);
+                            cb(normalized);
                         } catch {
                             // ignore
                         }
                     }
                 }
             }
-            if (removePaths?.length) {
-                const removedSet = new Set(removePaths);
+            if (removed.length) {
+                const removedSet = new Set(removed);
                 watchedDirectories = watchedDirectories.filter((d) => !removedSet.has(d));
                 for (const cb of watcherRemoveListeners) {
                     try {
-                        cb(removePaths);
+                        cb(removed);
                     } catch {
                         // ignore
                     }
@@ -1302,7 +1350,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         scanDirectories: async (initPaths?: string[]) => {
             if (!initPaths?.length || !isTauriRuntime()) return [];
             const tracks = await hostApi.localScanPaths(initPaths);
-            return tracks as unknown as IMusic.IMusicItem[];
+            return tracks.map((t) => normalizeLocalTrack(t as Record<string, unknown>)) as unknown as IMusic.IMusicItem[];
         },
         onWatcherAdd: (cb: (items: unknown[]) => void) => {
             watcherAddListeners.add(cb);
@@ -1316,8 +1364,14 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // 13. @shared/dlna
     // -----------------------------------------------------------------------
     const dlnaBridge: DlnaBridge = {
-        discover: async () => [],
-        command: async () => null,
+        discover: async () => {
+            if (!isTauriRuntime()) return [];
+            return hostApi.dlnaDiscover().catch(() => []);
+        },
+        command: async (cmd) => {
+            if (!isTauriRuntime()) return null;
+            return hostApi.dlnaCommand(cmd as unknown as Record<string, unknown>);
+        },
     };
     w["@shared/dlna"] = dlnaBridge;
 

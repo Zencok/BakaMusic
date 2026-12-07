@@ -251,6 +251,8 @@ export const HOST_EVENTS = {
     libraryUpdated: "baka://library/updated",
     downloadProgress: "baka://download/progress",
     playbackLog: "baka://plugins/playback-log",
+    localWatcherAdd: "baka://local-watcher/add",
+    localWatcherRemove: "baka://local-watcher/remove",
 } as const;
 
 export const hostApi = {
@@ -418,6 +420,22 @@ export const hostApi = {
         progress?: number;
     }) => invoke<void>("smtc_update", { payload }),
 
+    windowSetMaterial: (enabled: boolean, scheme?: "light" | "dark") =>
+        invoke<boolean>("window_set_material", { enabled, scheme }),
+
+    watcherSetup: (dirs: string[]) => invoke<void>("watcher_setup", { dirs }),
+    watcherChangePaths: (addPaths: string[], removePaths: string[]) =>
+        invoke<void>("watcher_change_paths", { addPaths, removePaths }),
+    watcherClose: () => invoke<void>("watcher_close"),
+
+    dlnaDiscover: () =>
+        invoke<Array<{ id: string; name: string; address: string; volumeSupported: boolean }>>("dlna_discover"),
+    dlnaCommand: (command: Record<string, unknown>) =>
+        invoke<{ state: string; currentTime: number; duration: number } | null>("dlna_command", { command }),
+
+    appCacheSize: () => invoke<number>("app_cache_size"),
+    appClearCache: () => invoke<void>("app_clear_cache"),
+
     onDownloadProgress: (
         cb: (payload: {
             taskId: string;
@@ -431,6 +449,10 @@ export const hostApi = {
         listen(HOST_EVENTS.downloadProgress, (event) => cb(event.payload as never)),
     onPlaybackLog: (cb: (entry: Record<string, unknown>) => void): Promise<UnlistenFn> =>
         listen<Record<string, unknown>>(HOST_EVENTS.playbackLog, (event) => cb(event.payload)),
+    onLocalWatcherAdd: (cb: (tracks: MediaTrack[]) => void): Promise<UnlistenFn> =>
+        listen<MediaTrack[]>(HOST_EVENTS.localWatcherAdd, (event) => cb(event.payload)),
+    onLocalWatcherRemove: (cb: (paths: string[]) => void): Promise<UnlistenFn> =>
+        listen<string[]>(HOST_EVENTS.localWatcherRemove, (event) => cb(event.payload)),
 
     onPluginsUpdated: (cb: (plugins: PluginDescriptor[]) => void): Promise<UnlistenFn> =>
         listen<PluginDescriptor[]>(HOST_EVENTS.pluginsUpdated, (event) => cb(event.payload)),

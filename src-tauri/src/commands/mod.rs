@@ -1,6 +1,7 @@
 //! Domain-scoped Tauri v2 commands with explicit per-window caller checks.
 
 use crate::{
+    dlna::{DlnaCommand, DlnaDeviceInfo, DlnaSnapshot},
     downloader::{self, DownloadFileRequest, FetchedCoverImage, PostprocessPayload},
     platform,
     state::{AppState, EVENT_NOW_PLAYING, EVENT_PLAYBACK_SNAPSHOT, NowPlayingState},
@@ -1708,6 +1709,159 @@ pub fn smtc_update(
     }
     if let Some(playback_state) = payload.state.as_deref() {
         state.smtc.set_playback(playback_state, payload.progress);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Native Window Material (Windows Acrylic / macOS Vibrancy)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn window_set_material(
+    window: WebviewWindow,
+    enabled: bool,
+    scheme: Option<String>,
+) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    #[cfg(target_os = "windows")]
+    {
+        if enabled {
+            let tint = if scheme.as_deref() == Some("dark") {
+                Some((18, 24, 42, 190))
+            } else {
+                Some((244, 247, 255, 195))
+            };
+            Ok(window_vibrancy::apply_acrylic(&window, tint).is_ok())
+        } else {
+            let _ = window_vibrancy::clear_acrylic(&window);
+            Ok(false)
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = scheme;
+        if enabled {
+            Ok(window_vibrancy::apply_vibrancy(
+                &window,
+                window_vibrancy::NSVisualEffectMaterial::HudWindow,
+                None,
+                None,
+            )
+            .is_ok())
+        } else {
+            Ok(false)
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (enabled, scheme);
+        Ok(false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Local Music Real-Time Watcher (notify)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn watcher_setup(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    dirs: Vec<String>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .watcher
+        .setup(app, dirs)
+        .map_err(|e| CommandError::new("watcher_error", e))
+}
+
+#[tauri::command]
+pub fn watcher_change_paths(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    add_paths: Vec<String>,
+    remove_paths: Vec<String>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state
+        .watcher
+        .change_paths(app, add_paths, remove_paths)
+        .map_err(|e| CommandError::new("watcher_error", e))
+}
+
+#[tauri::command]
+pub fn watcher_close(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    state.watcher.close();
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// DLNA / UPnP LAN Casting
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn dlna_discover(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<DlnaDeviceInfo>> {
+    assert_window(&window, &["main"])?;
+    state
+        .dlna
+        .discover()
+        .await
+        .map_err(|e| CommandError::new("dlna_error", e))
+}
+
+#[tauri::command]
+pub async fn dlna_command(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    command: DlnaCommand,
+) -> CmdResult<Option<DlnaSnapshot>> {
+    assert_window(&window, &["main"])?;
+    state
+        .dlna
+        .execute(command)
+        .await
+        .map_err(|e| CommandError::new("dlna_error", e))
+}
+
+// ---------------------------------------------------------------------------
+// Cache Management
+// ---------------------------------------------------------------------------
+
+fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            } else if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+#[tauri::command]
+pub fn app_cache_size(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<u64> {
+    assert_window(&window, &["main"])?;
+    Ok(dir_size_bytes(&state.cache_dir))
+}
+
+#[tauri::command]
+pub fn app_clear_cache(window: WebviewWindow, state: State<'_, AppState>) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    if state.cache_dir.exists() {
+        let _ = std::fs::remove_dir_all(&state.cache_dir);
+        let _ = std::fs::create_dir_all(&state.cache_dir);
     }
     Ok(())
 }

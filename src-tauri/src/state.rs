@@ -1,9 +1,11 @@
 //! Single-source-of-truth desktop application state owned by Rust.
 
 use crate::{
+    dlna::DlnaManager,
     downloader::DownloadManager,
     shortcuts::ShortcutManager,
     smtc::MediaControlsBridge,
+    watcher::LocalMusicWatcher,
 };
 use baka_mpv_worker::MpvProcessBackend;
 use baka_playback::{PlaybackBackend, PlaybackCoordinator, PlaybackSnapshot, StubPlaybackBackend};
@@ -33,12 +35,16 @@ pub struct NowPlayingState {
 
 pub struct AppState {
     pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub plugin_storage_root: PathBuf,
     pub themepacks_dir: PathBuf,
     pub storage: Arc<BakaStorage>,
     pub plugins: Arc<PluginService>,
     pub playback: Arc<PlaybackCoordinator>,
+    pub mpv_backend: Option<Arc<MpvProcessBackend>>,
     pub downloads: DownloadManager,
+    pub watcher: LocalMusicWatcher,
+    pub dlna: DlnaManager,
     pub smtc: MediaControlsBridge,
     pub shortcuts: ShortcutManager,
     pub now_playing: Mutex<NowPlayingState>,
@@ -48,8 +54,11 @@ pub struct AppState {
 impl AppState {
     pub fn initialize(data_dir: PathBuf, app_handle: AppHandle) -> Result<Self, String> {
         let db_path = data_dir.join("bakamusic.sqlite3");
+        let cache_dir = data_dir.join("cache");
         let plugin_storage_root = data_dir.join("plugin-storage-v2");
         let themepacks_dir = data_dir.join("themepacks");
+        std::fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("failed to prepare cache dir: {e}"))?;
         std::fs::create_dir_all(&plugin_storage_root)
             .map_err(|e| format!("failed to prepare plugin storage dir: {e}"))?;
         std::fs::create_dir_all(&themepacks_dir)
@@ -76,11 +85,12 @@ impl AppState {
             let _ = handle_for_cb.emit(EVENT_PLAYBACK_SNAPSHOT, &snap);
         });
 
-        let backend: Arc<dyn PlaybackBackend> =
+        let (backend, mpv_backend): (Arc<dyn PlaybackBackend>, Option<Arc<MpvProcessBackend>>) =
             if let Some(mpv) = MpvProcessBackend::try_discover(on_snapshot) {
-                Arc::new(mpv)
+                let arc = Arc::new(mpv);
+                (arc.clone(), Some(arc))
             } else {
-                Arc::new(StubPlaybackBackend)
+                (Arc::new(StubPlaybackBackend), None)
             };
 
         let playback = Arc::new(PlaybackCoordinator::new(backend));
@@ -88,12 +98,16 @@ impl AppState {
 
         Ok(Self {
             data_dir,
+            cache_dir,
             plugin_storage_root,
             themepacks_dir,
             storage,
             plugins,
             playback,
+            mpv_backend,
             downloads: DownloadManager::default(),
+            watcher: LocalMusicWatcher::default(),
+            dlna: DlnaManager::default(),
             smtc: MediaControlsBridge::default(),
             shortcuts: ShortcutManager::default(),
             now_playing: Mutex::new(NowPlayingState::default()),

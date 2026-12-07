@@ -1,12 +1,14 @@
 //! BakaMusic PC desktop host library (Tauri v2).
 
 pub mod commands;
+pub mod dlna;
 pub mod downloader;
 pub mod platform;
 pub mod shortcuts;
 pub mod smtc;
 pub mod state;
 pub mod themepack;
+pub mod watcher;
 pub mod webdav;
 
 use state::AppState;
@@ -81,6 +83,13 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let data_dir = app
@@ -99,6 +108,9 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
+                if let Some(mpv) = state.mpv_backend.clone() {
+                    let _ = mpv.refresh_capabilities().await;
+                }
                 let _ = state.restore_enabled_plugins().await;
             });
 
@@ -201,6 +213,14 @@ pub fn run() {
             commands::shortcut_register,
             commands::shortcut_unregister,
             commands::smtc_update,
+            commands::window_set_material,
+            commands::watcher_setup,
+            commands::watcher_change_paths,
+            commands::watcher_close,
+            commands::dlna_discover,
+            commands::dlna_command,
+            commands::app_cache_size,
+            commands::app_clear_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");

@@ -24,6 +24,7 @@ baka-storage.workspace = true
 base64 = "0.23"
 futures-util = "0.3"
 lofty = "0.22"
+notify = "8"
 reqwest.workspace = true
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +33,8 @@ sha2 = "0.10"
 souvlaki = "0.8"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "io-util"] }
 tokio-util = "0.7"
+window-vibrancy = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
