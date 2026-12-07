@@ -1,0 +1,35 @@
+[package]
+name = "baka-installer"
+description = "Modern glassmorphic Rust + WebView2 installer & uninstaller for BakaMusic PC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "baka-installer"
+path = "src/main.rs"
+
+[dependencies]
+dirs = "7"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.38"
+tar = "0.4"
+window-vibrancy = "0.6"
+wry = "0.58"
+zstd = { version = "0.13", features = ["zstdmt"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3"

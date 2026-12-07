@@ -12,6 +12,7 @@ members = [
     "rust/crates/baka-local-music",
     "rust/crates/baka-playback",
     "rust/crates/baka-mpv-worker",
+    "rust/crates/baka-installer",
 ]
 
 [patch.crates-io]

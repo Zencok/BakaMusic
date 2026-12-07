@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BakaMusic Setup</title>
+<style>
+  :root {
+    --bg: #f6f8fe;
+    --surface: rgba(255, 255, 255, 0.72);
+    --surface-border: rgba(15, 23, 42, 0.09);
+    --ink: #161b29;
+    --muted: #5d6780;
+    --accent: #f17d34;
+    --accent-2: #ff9f5a;
+    --accent-glow: rgba(241, 125, 52, 0.28);
+    --danger: #e5484d;
+    --input-bg: rgba(15, 23, 42, 0.045);
+    --track-bg: rgba(15, 23, 42, 0.09);
+    --shadow: 0 18px 44px rgba(15, 23, 42, 0.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121622;
+      --surface: rgba(26, 31, 46, 0.76);
+      --surface-border: rgba(255, 255, 255, 0.1);
+      --ink: #f4f6ff;
+      --muted: #98a2bc;
+      --accent: #ff8c42;
+      --accent-2: #ffb072;
+      --accent-glow: rgba(255, 140, 66, 0.34);
+      --danger: #ff6b72;
+      --input-bg: rgba(255, 255, 255, 0.06);
+      --track-bg: rgba(255, 255, 255, 0.1);
+      --shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+    }
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .shell {
+    position: relative; width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    background:
+      radial-gradient(circle at 14% 12%, rgba(241, 125, 52, 0.22), transparent 44%),
+      radial-gradient(circle at 88% 88%, rgba(92, 118, 255, 0.16), transparent 46%),
+      var(--bg);
+    overflow: hidden;
+  }
+  .titlebar {
+    height: 40px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 18px;
+    cursor: default;
+  }
+  .titlebar-label {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.03em; color: var(--muted);
+    display: flex; align-items: center; gap: 8px;
+    pointer-events: none;
+  }
+  .pill {
+    font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: rgba(241, 125, 52, 0.16); color: var(--accent);
+  }
+  .win-controls { display: flex; gap: 4px; }
+  .win-btn {
+    width: 28px; height: 28px; border: none; border-radius: 8px;
+    background: transparent; color: var(--muted);
+    display: grid; place-items: center; cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .win-btn:hover { background: var(--input-bg); color: var(--ink); }
+  .win-btn.close:hover { background: rgba(229, 72, 77, 0.18); color: var(--danger); }
+
+  .stage {
+    flex: 1; display: flex; flex-direction: column; justify-content: center;
+    padding: 4px 34px 26px; gap: 20px; position: relative; z-index: 1;
+  }
+  .hero { display: flex; align-items: center; gap: 18px; }
+  .brand-mark {
+    width: 66px; height: 66px; flex-shrink: 0; border-radius: 20px;
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    box-shadow: var(--shadow);
+    display: grid; place-items: center;
+  }
+  .brand-mark svg { width: 46px; height: 46px; }
+  .brand-mark.spinning svg .disc {
+    transform-origin: 30px 34px;
+    animation: spin 3.2s linear infinite;
+  }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .hero-copy h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+  .hero-copy p { margin: 5px 0 0; font-size: 13px; color: var(--muted); }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    backdrop-filter: blur(20px);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .actions { display: flex; flex-direction: column; gap: 10px; }
+  .btn-primary {
+    height: 44px; border: none; border-radius: 12px; cursor: pointer;
+    font: inherit; font-size: 14.5px; font-weight: 650; color: #fff;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 10px 24px var(--accent-glow);
+    transition: transform 120ms ease, filter 140ms ease, opacity 140ms ease;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+  .btn-danger {
+    background: linear-gradient(135deg, #d9383e, #f05a60);
+    box-shadow: 0 10px 24px rgba(229, 72, 77, 0.28);
+  }
+  .btn-ghost {
+    border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12.5px; cursor: pointer; padding: 4px 6px;
+    display: inline-flex; align-items: center; gap: 6px; align-self: center;
+    border-radius: 8px; transition: color 140ms ease, background 140ms ease;
+  }
+  .btn-ghost:hover { color: var(--ink); background: var(--input-bg); }
+
+  .drawer {
+    display: none; flex-direction: column; gap: 12px;
+    padding-top: 10px; border-top: 1px solid var(--surface-border);
+    animation: fadeIn 180ms ease;
+  }
+  .drawer.open { display: flex; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
+  .field-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+  .path-row { display: flex; gap: 8px; }
+  .path-input {
+    flex: 1; min-width: 0; height: 34px; border-radius: 9px;
+    border: 1px solid var(--surface-border);
+    background: var(--input-bg); color: var(--ink);
+    padding: 0 10px; font: inherit; font-size: 12px; outline: none;
+    user-select: text; -webkit-user-select: text;
+  }
+  .path-input:focus { border-color: var(--accent); }
+  .btn-browse {
+    height: 34px; padding: 0 12px; border-radius: 9px;
+    border: 1px solid var(--surface-border);
+    background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn-browse:hover { border-color: var(--accent); color: var(--accent); }
+
+  .checks { display: flex; flex-wrap: wrap; gap: 14px; }
+  .check {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; color: var(--ink); cursor: pointer;
+  }
+  .check input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+
+  .progress-wrap { display: flex; flex-direction: column; gap: 10px; }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+  .progress-pct { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .progress-track {
+    height: 7px; border-radius: 999px; background: var(--track-bg); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0%; border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .progress-detail {
+    font-size: 11.5px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .done-badge {
+    width: 44px; height: 44px; border-radius: 14px;
+    background: rgba(241, 125, 52, 0.16); color: var(--accent);
+    display: grid; place-items: center;
+  }
+  .done-row { display: flex; align-items: center; gap: 14px; }
+  .done-row h2 { margin: 0; font-size: 17px; }
+  .done-row p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+  .error-box {
+    font-size: 12.5px; color: var(--danger);
+    background: rgba(229, 72, 77, 0.1);
+    border: 1px solid rgba(229, 72, 77, 0.25);
+    border-radius: 10px; padding: 10px 12px;
+    word-break: break-word;
+  }
+  .view { display: none; flex-direction: column; gap: 16px; }
+  .view.active { display: flex; }
+  .meta-line { font-size: 11.5px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-label">
+      <span>BakaMusic Setup</span>
+      <span class="pill" id="verPill">v2.0.0</span>
+    </div>
+    <div class="win-controls">
+      <button class="win-btn" id="btnMin" title="最小化" aria-label="最小化">
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+      <button class="win-btn close" id="btnClose" title="关闭" aria-label="关闭">
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="hero">
+      <div class="brand-mark" id="brandMark">
+        <svg viewBox="0 0 64 64" fill="none">
+          <g class="disc">
+            <circle cx="30" cy="34" r="21" fill="rgba(241,125,52,0.14)" stroke="var(--accent)" stroke-width="2"/>
+            <circle cx="30" cy="34" r="13.5" stroke="var(--accent)" stroke-opacity="0.38" stroke-width="1.3"/>
+            <circle cx="30" cy="34" r="5" fill="var(--accent)"/>
+          </g>
+          <path d="M46 10c4 8 3 15-3 21l-7 7" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="46" cy="10" r="3.2" fill="var(--accent)"/>
+          <path d="M35 38l3.2 2.2-4.2 3.2Z" fill="var(--accent-2)"/>
+        </svg>
+      </div>
+      <div class="hero-copy">
+        <h1 id="heroTitle">BakaMusic</h1>
+        <p id="heroSub">为音乐留一片清澈的空间 · Rust + Tauri 极速版</p>
+      </div>
+    </div>
+
+    <!-- INSTALL READY VIEW -->
+    <section class="view" id="viewInstall">
+      <div class="card">
+        <div class="actions">
+          <button class="btn-primary" id="btnInstall">立即安装</button>
+          <button class="btn-ghost" id="btnToggleDrawer">
+            <span id="drawerLabel">自定义安装选项</span>
+            <span id="drawerArrow">▾</span>
+          </button>
+        </div>
+        <div class="drawer" id="customDrawer">
+          <div>
+            <div class="field-label">安装目录</div>
+            <div class="path-row">
+              <input class="path-input" id="installDirInput" type="text" />
+              <button class="btn-browse" id="btnBrowse">浏览…</button>
+            </div>
+          </div>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="chkDesktop" checked /> 创建桌面快捷方式</label>
+            <label class="check"><input type="checkbox" id="chkProtocol" checked /> 注册 bakamusic:// 协议</label>
+          </div>
+        </div>
+      </div>
+      <div class="meta-line" id="sizeHint">免管理员权限 · 约需 125 MB 磁盘空间</div>
+    </section>
+
+    <!-- PROGRESS VIEW -->
+    <section class="view" id="viewProgress">
+      <div class="card progress-wrap">
+        <div class="progress-head">
+          <span id="progressStage">正在准备安装…</span>
+          <span class="progress-pct" id="progressPct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="progress-detail" id="progressDetail">正在初始化…</div>
+      </div>
+    </section>
+
+    <!-- COMPLETE VIEW -->
+    <section class="view" id="viewDone">
+      <div class="card">
+        <div class="done-row">
+          <div class="done-badge">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <h2 id="doneTitle">安装完成</h2>
+            <p id="doneSub">BakaMusic 已准备就绪</p>
+          </div>
+        </div>
+        <label class="check" id="launchWrap"><input type="checkbox" id="chkLaunch" checked /> 立即启动 BakaMusic</label>
+        <button class="btn-primary" id="btnFinish">开始聆听</button>
+      </div>
+    </section>
+
+    <!-- UNINSTALL VIEW -->
+    <section class="view" id="viewUninstall">
+      <div class="card">
+        <div style="font-size:13.5px; line-height:1.6;">将从当前电脑移除 BakaMusic 程序文件、快捷方式及协议注册。</div>
+        <label class="check"><input type="checkbox" id="chkPurgeData" /> 同时清除本地歌单、插件与配置数据</label>
+        <button class="btn-primary btn-danger" id="btnUninstall">确认卸载</button>
+      </div>
+    </section>
+
+    <!-- ERROR VIEW -->
+    <section class="view" id="viewError">
+      <div class="card">
+        <div class="error-box" id="errorText"></div>
+        <button class="btn-primary" id="btnRetry">返回重试</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+  const send = (payload) => window.ipc.postMessage(JSON.stringify(payload));
+  const $ = (id) => document.getElementById(id);
+
+  let initConfig = { mode: "install", version: "2.0.0", defaultDir: "", requiredMb: 125 };
+  let busy = false;
+
+  function showView(id) {
+    document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
+    $(id).classList.add("active");
+  }
+
+  $("titlebar").addEventListener("mousedown", (e) => {
+    if (e.button === 0 && !e.target.closest("button")) {
+      send({ cmd: "drag" });
+    }
+  });
+  $("btnMin").addEventListener("click", () => send({ cmd: "minimize" }));
+  $("btnClose").addEventListener("click", () => { if (!busy) send({ cmd: "close" }); });
+
+  $("btnToggleDrawer").addEventListener("click", () => {
+    const open = $("customDrawer").classList.toggle("open");
+    $("drawerArrow").textContent = open ? "▴" : "▾";
+    send({ cmd: "resize", height: open ? 470 : 370 });
+  });
+
+  $("btnBrowse").addEventListener("click", () => {
+    send({ cmd: "browse", current: $("installDirInput").value });
+  });
+
+  $("btnInstall").addEventListener("click", () => {
+    busy = true;
+    $("brandMark").classList.add("spinning");
+    showView("viewProgress");
+    send({
+      cmd: "install",
+      installDir: $("installDirInput").value.trim(),
+      createDesktopShortcut: $("chkDesktop").checked,
+      registerProtocol: $("chkProtocol").checked,
+    });
+  });
+
+  $("btnUninstall").addEventListener("click", () => {
+    busy = true;
+    $("brandMark").classList.add("spinning");
+    showView("viewProgress");
+    $("progressStage").textContent = "正在卸载 BakaMusic…";
+    send({ cmd: "uninstall", purgeData: $("chkPurgeData").checked });
+  });
+
+  $("btnFinish").addEventListener("click", () => {
+    if (initConfig.mode === "uninstall") {
+      send({ cmd: "close" });
+    } else {
+      send({
+        cmd: "finish",
+        launch: $("chkLaunch").checked,
+        installDir: $("installDirInput").value.trim(),
+      });
+    }
+  });
+
+  $("btnRetry").addEventListener("click", () => {
+    busy = false;
+    $("brandMark").classList.remove("spinning");
+    showView(initConfig.mode === "uninstall" ? "viewUninstall" : "viewInstall");
+  });
+
+  window.__initInstaller = (cfg) => {
+    initConfig = cfg;
+    $("verPill").textContent = "v" + cfg.version;
+    $("installDirInput").value = cfg.defaultDir;
+    if (cfg.requiredMb > 0) {
+      $("sizeHint").textContent = `免管理员权限 · 约需 ${cfg.requiredMb} MB 磁盘空间`;
+    }
+    if (cfg.mode === "uninstall") {
+      $("heroTitle").textContent = "卸载 BakaMusic";
+      $("heroSub").textContent = "感谢陪伴，随时欢迎再次回来";
+      showView("viewUninstall");
+    } else {
+      showView("viewInstall");
+    }
+  };
+
+  window.__setDir = (dir) => {
+    if (dir) $("installDirInput").value = dir;
+  };
+
+  window.__setProgress = (pct, stage, detail) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    $("progressPct").textContent = clamped + "%";
+    $("progressFill").style.width = clamped + "%";
+    if (stage) $("progressStage").textContent = stage;
+    if (detail) $("progressDetail").textContent = detail;
+  };
+
+  window.__setComplete = (isUninstall) => {
+    busy = false;
+    $("brandMark").classList.remove("spinning");
+    if (isUninstall) {
+      $("doneTitle").textContent = "卸载完成";
+      $("doneSub").textContent = "BakaMusic 已从你的电脑移除";
+      $("launchWrap").style.display = "none";
+      $("btnFinish").textContent = "完成";
+    } else {
+      $("doneTitle").textContent = "安装完成";
+      $("doneSub").textContent = "BakaMusic 已准备就绪";
+      $("launchWrap").style.display = "inline-flex";
+      $("btnFinish").textContent = "开始聆听";
+    }
+    showView("viewDone");
+  };
+
+  window.__setError = (msg) => {
+    busy = false;
+    $("brandMark").classList.remove("spinning");
+    $("errorText").textContent = msg || "操作失败";
+    showView("viewError");
+  };
+
+  send({ cmd: "ready" });
+</script>
+</body>
+</html>
