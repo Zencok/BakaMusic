@@ -20,7 +20,30 @@ fn emit(msg: &WorkerMessage) {
     }
 }
 
+fn run_transcode_cli(args: &[String]) -> Result<(), String> {
+    // --transcode <input> <output> <format> <encoder> [encoder_opts]
+    if args.len() < 6 {
+        return Err("Usage: baka-mpv-worker --transcode <input> <output> <format> <encoder> [oacopts]".into());
+    }
+    let lib_path = discover_mpv_library().ok_or_else(|| "libmpv library not found".to_owned())?;
+    let input = std::path::Path::new(&args[2]);
+    let output = std::path::Path::new(&args[3]);
+    let format = &args[4];
+    let encoder = &args[5];
+    let opts = args.get(6).map(String::as_str).unwrap_or("");
+    baka_mpv_worker::transcode_with_libmpv(&lib_path, input, output, format, encoder, opts)
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--transcode") {
+        if let Err(err) = run_transcode_cli(&args) {
+            eprintln!("baka-mpv-worker: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let Some(lib_path) = discover_mpv_library() else {
         eprintln!("baka-mpv-worker: libmpv library not found");
         std::process::exit(2);

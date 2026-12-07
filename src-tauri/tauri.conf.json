@@ -32,12 +32,27 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Music",
+    "shortDescription": "BakaMusic Desktop Player",
+    "longDescription": "BakaMusic PC desktop music player powered by Rust, Tauri v2, QuickJS V2 plugins, and AMLL.",
     "resources": ["resources/**/*"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "frameworks": []
+    },
+    "linux": {
+      "deb": {
+        "section": "sound"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
       }
     },
     "icon": [

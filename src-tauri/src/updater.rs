@@ -48,6 +48,54 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     current.contains('-') && !candidate.contains('-')
 }
 
+fn asset_platform_rank_for(url: &str, os: &str, arch: &str) -> u8 {
+    let lower = url.to_ascii_lowercase();
+    match os {
+        "windows" => {
+            if lower.ends_with("setup.exe") {
+                0
+            } else if lower.ends_with(".exe") {
+                1
+            } else if lower.ends_with(".msi") {
+                2
+            } else {
+                10
+            }
+        }
+        "macos" => {
+            let is_arm = lower.contains("arm64") || lower.contains("aarch64");
+            let is_x64 = lower.contains("x64") || lower.contains("x86_64");
+            if lower.ends_with(".dmg") {
+                if (arch == "aarch64" && is_arm) || (arch == "x86_64" && is_x64) {
+                    0
+                } else {
+                    1
+                }
+            } else if lower.ends_with(".app.tar.gz") {
+                2
+            } else {
+                10
+            }
+        }
+        "linux" => {
+            if lower.ends_with(".appimage") {
+                0
+            } else if lower.ends_with(".deb") {
+                1
+            } else if lower.ends_with(".rpm") {
+                2
+            } else {
+                10
+            }
+        }
+        _ => 10,
+    }
+}
+
+fn asset_platform_rank(url: &str) -> u8 {
+    asset_platform_rank_for(url, std::env::consts::OS, std::env::consts::ARCH)
+}
+
 pub async fn check_github_update(proxy_url: Option<String>) -> UpdateCheckResult {
     let current_version = env!("CARGO_PKG_VERSION").to_owned();
     let Ok(client) = build_http_client(proxy_url.as_deref()) else {
@@ -107,6 +155,7 @@ pub async fn check_github_update(proxy_url: Option<String>) -> UpdateCheckResult
                     .collect()
             })
             .unwrap_or_default();
+        download.sort_by_key(|url| asset_platform_rank(url));
         if let Some(html_url) = json.get("html_url").and_then(Value::as_str) {
             if download.is_empty() {
                 download.push(html_url.to_owned());
@@ -139,5 +188,21 @@ mod tests {
         assert!(is_newer_version("2.0.9", "2.1.0"));
         assert!(!is_newer_version("2.0.0-alpha.1", "1.9.8"));
         assert!(!is_newer_version("2.0.0", "2.0.0"));
+    }
+
+    #[test]
+    fn ranks_platform_release_assets() {
+        assert!(
+            asset_platform_rank_for("BakaMusic_2.0.0_x64-Setup.exe", "windows", "x86_64")
+                < asset_platform_rank_for("BakaMusic_2.0.0_aarch64.dmg", "windows", "x86_64")
+        );
+        assert!(
+            asset_platform_rank_for("BakaMusic_2.0.0_aarch64.dmg", "macos", "aarch64")
+                < asset_platform_rank_for("BakaMusic_2.0.0_x64.dmg", "macos", "aarch64")
+        );
+        assert!(
+            asset_platform_rank_for("BakaMusic_2.0.0_amd64.AppImage", "linux", "x86_64")
+                < asset_platform_rank_for("BakaMusic_2.0.0_amd64.deb", "linux", "x86_64")
+        );
     }
 }

@@ -1,4 +1,4 @@
-name: Build and Test (Rust + Tauri v2)
+name: Build and Test (Windows / macOS / Linux)
 
 on:
   push:
@@ -10,17 +10,46 @@ permissions:
   contents: read
 
 jobs:
-  verify-windows:
-    runs-on: windows-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows x64
+          - os: macos-latest
+            name: macOS arm64
+          - os: ubuntu-22.04
+            name: Linux x64
+    name: Verify (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri & Audio system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            libdbus-1-dev \
+            libxdo-dev \
+            libssl-dev \
+            pkg-config
+
       - uses: actions/setup-node@v4
         with:
           node-version-file: ".node-version"
           cache: "npm"
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
+
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint

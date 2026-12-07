@@ -390,6 +390,17 @@ export const hostApi = {
         invoke<void>("download_postprocess", { payload }),
     downloadOverwriteLyric: (filePath: string, lyricContent: string) =>
         invoke<void>("download_overwrite_lyric", { filePath, lyricContent }),
+    downloadTranscode: (
+        filePath: string,
+        options: { mode: "off" | "auto"; mp3Bitrate: "192k" | "256k" | "320k" | "v0"; deleteSource: boolean },
+    ) =>
+        invoke<{
+            filePath: string;
+            transcoded: boolean;
+            codecName?: string | null;
+            format?: "mp3" | "flac";
+            error?: string;
+        }>("download_transcode", { filePath, options }),
 
     themepackList: () => invoke<Record<string, unknown>[]>("themepack_list"),
     themepackReadContents: (themePath: string) =>

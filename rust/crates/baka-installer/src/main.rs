@@ -1,25 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod payload;
+#[cfg(target_os = "windows")]
 mod windows_integration;
 
+use std::path::PathBuf;
+
+#[cfg(target_os = "windows")]
 use serde::Deserialize;
+#[cfg(target_os = "windows")]
 use serde_json::json;
-use std::{
-    path::PathBuf,
-    thread,
-};
+#[cfg(target_os = "windows")]
+use std::thread;
+#[cfg(target_os = "windows")]
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
+#[cfg(target_os = "windows")]
 use wry::WebViewBuilder;
 
+#[cfg(target_os = "windows")]
 const UI_HTML: &str = include_str!("ui.html");
+#[cfg(target_os = "windows")]
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(target_os = "windows")]
 #[derive(Debug)]
 enum UserEvent {
     EvalJs(String),
@@ -29,6 +37,7 @@ enum UserEvent {
     CloseWindow,
 }
 
+#[cfg(target_os = "windows")]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase")]
 enum IpcCommand {
@@ -81,6 +90,7 @@ fn run_pack_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
 fn run_quiet_uninstall(install_dir: &PathBuf) {
     windows_integration::stop_running_instances();
     if let Some(p) = windows_integration::desktop_shortcut_path() {
@@ -103,6 +113,17 @@ fn main() {
         return;
     }
 
+    #[cfg(target_os = "windows")]
+    run_windows_gui(&args);
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        eprintln!("baka-installer GUI is Windows-only; macOS uses .dmg and Linux uses .AppImage/.deb.");
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_gui(args: &[String]) {
     let is_uninstall = args.iter().any(|a| a == "--uninstall");
     let is_quiet = args.iter().any(|a| a == "--quiet");
     let exe_path = std::env::current_exe().unwrap_or_default();

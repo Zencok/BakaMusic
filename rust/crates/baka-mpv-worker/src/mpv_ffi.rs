@@ -161,12 +161,21 @@ pub fn platform_arch_dir() -> String {
 /// Locate the platform `libmpv` dynamic library from env, executable siblings, or dev workspace.
 pub fn discover_mpv_library() -> Option<PathBuf> {
     let rel = platform_library_relpath();
+    let rel_filename = Path::new(rel)
+        .file_name()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(rel));
     let plat = platform_arch_dir();
 
     if let Ok(explicit_dir) = std::env::var("BAKAMUSIC_MPV_DIR") {
-        let candidate = PathBuf::from(explicit_dir).join(rel);
-        if candidate.is_file() {
-            return Some(candidate);
+        let dir = PathBuf::from(explicit_dir);
+        if dir.is_file() {
+            return Some(dir);
+        }
+        for candidate in [dir.join(rel), dir.join(&rel_filename)] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
 
@@ -186,18 +195,27 @@ pub fn discover_mpv_library() -> Option<PathBuf> {
         search_roots.push(cwd);
     }
 
+    let sub_candidates = [
+        PathBuf::from("resources/mpv").join(&plat),
+        PathBuf::from("Resources/resources/mpv").join(&plat),
+        PathBuf::from("Resources/mpv").join(&plat),
+        PathBuf::from("lib/BakaMusic/resources/mpv").join(&plat),
+        PathBuf::from("lib/baka-music-desktop/resources/mpv").join(&plat),
+        PathBuf::from("resources").join(&plat),
+        PathBuf::from("res/.runtime/mpv").join(&plat),
+        PathBuf::from("runtime/mpv").join(&plat),
+        PathBuf::from("mpv").join(&plat),
+        PathBuf::from("mpv"),
+    ];
+
     for root in search_roots {
-        for sub in [
-            PathBuf::from("resources/mpv").join(&plat),
-            PathBuf::from("resources").join(&plat),
-            PathBuf::from("res/.runtime/mpv").join(&plat),
-            PathBuf::from("runtime/mpv").join(&plat),
-            PathBuf::from("mpv").join(&plat),
-            PathBuf::from("mpv"),
-        ] {
-            let candidate = root.join(sub).join(rel);
-            if candidate.is_file() {
-                return Some(candidate);
+        for sub in &sub_candidates {
+            let base = root.join(sub);
+            for suffix in [Path::new(rel), rel_filename.as_path()] {
+                let candidate = base.join(suffix);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -752,4 +770,130 @@ impl Drop for MpvEngine {
             self.handle = ptr::null_mut();
         }
     }
+}
+
+/// Offline transcode of an audio file using libmpv's built-in encoding mode (`o`/`of`/`oac`).
+pub fn transcode_with_libmpv(
+    lib_path: &Path,
+    input: &Path,
+    output: &Path,
+    format: &str,
+    encoder: &str,
+    encoder_opts: &str,
+) -> Result<(), String> {
+    let api = unsafe { MpvApi::load(lib_path)? };
+    let handle = unsafe { (api.create)() };
+    if handle.is_null() {
+        return Err("mpv_create returned null".into());
+    }
+
+    struct HandleGuard {
+        api: MpvApi,
+        handle: *mut c_void,
+    }
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe { (self.api.terminate_destroy)(self.handle) };
+                self.handle = ptr::null_mut();
+            }
+        }
+    }
+
+    let guard = HandleGuard { api, handle };
+
+    let set_opt = |k: &str, v: &str| -> Result<(), String> {
+        let ck = CString::new(k).map_err(|_| format!("invalid option key {k}"))?;
+        let cv = CString::new(v).map_err(|_| format!("invalid option value for {k}"))?;
+        let rc = unsafe { (guard.api.set_option_string)(guard.handle, ck.as_ptr(), cv.as_ptr()) };
+        if rc < 0 {
+            let ptr = unsafe { (guard.api.error_string)(rc) };
+            let msg = if ptr.is_null() {
+                format!("mpv error {rc}")
+            } else {
+                unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
+            };
+            Err(format!("set_option({k}={v}): {msg}"))
+        } else {
+            Ok(())
+        }
+    };
+
+    set_opt("vo", "null")?;
+    set_opt("vid", "no")?;
+    set_opt("audio-display", "no")?;
+    set_opt("terminal", "no")?;
+    set_opt("config", "no")?;
+    set_opt("load-scripts", "no")?;
+    set_opt("ytdl", "no")?;
+    set_opt("pause", "no")?;
+    set_opt("o", &output.to_string_lossy())?;
+    set_opt("of", format)?;
+    set_opt("oac", encoder)?;
+    if !encoder_opts.trim().is_empty() {
+        set_opt("oacopts", encoder_opts.trim())?;
+    }
+
+    let init_rc = unsafe { (guard.api.initialize)(guard.handle) };
+    if init_rc < 0 {
+        return Err(format!("mpv_initialize failed for transcode ({init_rc})"));
+    }
+
+    let warn_c = CString::new("warn").unwrap();
+    let _ = unsafe { (guard.api.request_log_messages)(guard.handle, warn_c.as_ptr()) };
+
+    let c_cmd = CString::new("loadfile").unwrap();
+    let c_input =
+        CString::new(input.to_string_lossy().as_bytes()).map_err(|_| "invalid input path")?;
+    let c_mode = CString::new("replace").unwrap();
+    let argv = [c_cmd.as_ptr(), c_input.as_ptr(), c_mode.as_ptr(), ptr::null()];
+    let cmd_rc = unsafe { (guard.api.command)(guard.handle, argv.as_ptr()) };
+    if cmd_rc < 0 {
+        return Err(format!("mpv loadfile failed ({cmd_rc})"));
+    }
+
+    let mut last_log = String::new();
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while Instant::now() < deadline {
+        let ev_ptr = unsafe { (guard.api.wait_event)(guard.handle, 0.25) };
+        if ev_ptr.is_null() {
+            continue;
+        }
+        let ev = unsafe { &*ev_ptr };
+        match ev.event_id {
+            MPV_EVENT_LOG_MESSAGE => {
+                if !ev.data.is_null() {
+                    let msg = unsafe { &*(ev.data as *const MpvEventLogMessage) };
+                    if !msg.text.is_null() {
+                        let text = unsafe { CStr::from_ptr(msg.text).to_string_lossy() }
+                            .trim()
+                            .to_owned();
+                        if !text.is_empty() {
+                            last_log = text;
+                        }
+                    }
+                }
+            }
+            MPV_EVENT_END_FILE => {
+                if !ev.data.is_null() {
+                    let end = unsafe { &*(ev.data as *const MpvEventEndFile) };
+                    if end.reason == MPV_END_FILE_REASON_ERROR {
+                        let detail = if last_log.is_empty() {
+                            format!("libmpv transcode error ({})", end.error)
+                        } else {
+                            format!("libmpv transcode error ({}): {last_log}", end.error)
+                        };
+                        return Err(detail);
+                    }
+                }
+                return Ok(());
+            }
+            MPV_EVENT_SHUTDOWN => {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    Err("libmpv transcode timed out after 300s".into())
 }

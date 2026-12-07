@@ -1402,8 +1402,17 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 await hostApi.downloadPostprocess(filePathOrPayload);
             }
         },
-        transcodeDownloadedFile: async () => {
-            throw new Error("Audio transcoding is not enabled yet");
+        transcodeDownloadedFile: async (
+            filePathOrOptions: string | { mode: "off" | "auto"; mp3Bitrate: "192k" | "256k" | "320k" | "v0"; deleteSource: boolean },
+            maybeOptions?: { mode: "off" | "auto"; mp3Bitrate: "192k" | "256k" | "320k" | "v0"; deleteSource: boolean },
+        ) => {
+            if (typeof filePathOrOptions !== "string" || !maybeOptions) {
+                return { filePath: "", transcoded: false };
+            }
+            if (!isTauriRuntime()) {
+                return { filePath: filePathOrOptions, transcoded: false };
+            }
+            return hostApi.downloadTranscode(filePathOrOptions, maybeOptions);
         },
         fetchCoverImage: async (url: string) => {
             if (!isTauriRuntime()) {

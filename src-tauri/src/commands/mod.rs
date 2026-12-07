@@ -1563,6 +1563,183 @@ pub async fn download_overwrite_lyric(
     .map_err(|e| CommandError::new("tag_error", e))
 }
 
+#[tauri::command]
+pub async fn download_transcode(
+    window: WebviewWindow,
+    file_path: String,
+    options: baka_mpv_worker::transcode::TranscodeOptions,
+) -> CmdResult<baka_mpv_worker::transcode::TranscodeResult> {
+    assert_window(&window, &["main"])?;
+    use baka_mpv_worker::transcode::{
+        TranscodeResult, build_output_path, is_mp4_family_container, probe_mp4_audio_codec,
+        resolve_transcode_target,
+    };
+
+    let input_path = PathBuf::from(&file_path);
+    if !input_path.is_file() || options.mode != "auto" || !is_mp4_family_container(&input_path) {
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name: None,
+            format: None,
+            error: None,
+        });
+    }
+
+    let probe_path = input_path.clone();
+    let codec_name = tokio::task::spawn_blocking(move || probe_mp4_audio_codec(&probe_path))
+        .await
+        .ok()
+        .flatten();
+
+    let Some(target) = resolve_transcode_target(&input_path, codec_name.as_deref(), &options)
+    else {
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: None,
+            error: None,
+        });
+    };
+
+    let Some(worker_exe) = baka_mpv_worker::discover_worker_executable() else {
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: None,
+            error: Some("baka-mpv-worker executable not found for transcoding".into()),
+        });
+    };
+    let Some(mpv_lib) = baka_mpv_worker::discover_mpv_library() else {
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: None,
+            error: Some("libmpv runtime not found for transcoding".into()),
+        });
+    };
+    let mpv_dir = mpv_lib
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let final_output = build_output_path(&input_path, target.extension);
+    let temp_output = PathBuf::from(format!(
+        "{}.transcoding.{}",
+        final_output.to_string_lossy(),
+        target.extension
+    ));
+    let _ = tokio::fs::remove_file(&temp_output).await;
+
+    let mut cmd = tokio::process::Command::new(&worker_exe);
+    cmd.env("BAKAMUSIC_MPV_DIR", &mpv_dir)
+        .arg("--transcode")
+        .arg(&input_path)
+        .arg(&temp_output)
+        .arg(target.format)
+        .arg(target.encoder)
+        .arg(&target.encoder_options);
+    #[cfg(target_os = "macos")]
+    {
+        let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+        let combined = if existing.is_empty() {
+            mpv_dir.to_string_lossy().into_owned()
+        } else {
+            format!("{}:{existing}", mpv_dir.display())
+        };
+        cmd.env("DYLD_LIBRARY_PATH", combined);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        let combined = if existing.is_empty() {
+            mpv_dir.to_string_lossy().into_owned()
+        } else {
+            format!("{}:{existing}", mpv_dir.display())
+        };
+        cmd.env("LD_LIBRARY_PATH", combined);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = match cmd.output().await {
+        Ok(o) => o,
+        Err(err) => {
+            let _ = tokio::fs::remove_file(&temp_output).await;
+            return Ok(TranscodeResult {
+                file_path,
+                transcoded: false,
+                codec_name,
+                format: Some(target.format.to_owned()),
+                error: Some(format!("failed to spawn transcode worker: {err}")),
+            });
+        }
+    };
+
+    if !output.status.success() {
+        let _ = tokio::fs::remove_file(&temp_output).await;
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: Some(target.format.to_owned()),
+            error: Some(if stderr.is_empty() {
+                format!("transcode worker exited with {}", output.status)
+            } else {
+                stderr
+            }),
+        });
+    }
+
+    let valid_size = tokio::fs::metadata(&temp_output)
+        .await
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if !valid_size {
+        let _ = tokio::fs::remove_file(&temp_output).await;
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: Some(target.format.to_owned()),
+            error: Some("transcode produced empty output".into()),
+        });
+    }
+
+    if final_output.exists() && final_output != input_path {
+        let _ = tokio::fs::remove_file(&final_output).await;
+    }
+    if let Err(err) = tokio::fs::rename(&temp_output, &final_output).await {
+        let _ = tokio::fs::remove_file(&temp_output).await;
+        return Ok(TranscodeResult {
+            file_path,
+            transcoded: false,
+            codec_name,
+            format: Some(target.format.to_owned()),
+            error: Some(format!("failed to finalize transcoded file: {err}")),
+        });
+    }
+
+    if options.delete_source && final_output != input_path {
+        let _ = tokio::fs::remove_file(&input_path).await;
+    }
+
+    Ok(TranscodeResult {
+        file_path: final_output.to_string_lossy().into_owned(),
+        transcoded: true,
+        codec_name,
+        format: Some(target.format.to_owned()),
+        error: None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // ThemePacks (.mftheme)
 // ---------------------------------------------------------------------------

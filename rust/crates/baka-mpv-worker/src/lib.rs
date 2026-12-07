@@ -3,9 +3,10 @@
 pub mod client;
 pub mod mpv_ffi;
 pub mod protocol;
+pub mod transcode;
 
-pub use client::MpvProcessBackend;
-pub use mpv_ffi::{MpvEngine, discover_mpv_library};
+pub use client::{MpvProcessBackend, discover_worker_executable};
+pub use mpv_ffi::{MpvEngine, discover_mpv_library, transcode_with_libmpv};
 
 #[cfg(test)]
 mod tests {

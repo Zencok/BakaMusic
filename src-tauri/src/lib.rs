@@ -282,6 +282,7 @@ pub fn run() {
             commands::download_fetch_cover,
             commands::download_postprocess,
             commands::download_overwrite_lyric,
+            commands::download_transcode,
             commands::themepack_list,
             commands::themepack_read_contents,
             commands::themepack_install_local,

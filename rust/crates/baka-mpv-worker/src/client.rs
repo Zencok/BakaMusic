@@ -40,7 +40,7 @@ pub struct MpvProcessBackend {
     on_snapshot: SnapshotCallback,
 }
 
-fn discover_worker_executable() -> Option<PathBuf> {
+pub fn discover_worker_executable() -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") {
         "baka-mpv-worker.exe"
     } else {
@@ -64,9 +64,20 @@ fn discover_worker_executable() -> Option<PathBuf> {
                 }
             }
             if let Some(parent) = dir.parent() {
-                let sibling = parent.join(exe_name);
-                if sibling.is_file() {
-                    return Some(sibling);
+                for candidate in [
+                    parent.join(exe_name),
+                    parent.join("Resources").join("resources").join(exe_name),
+                    parent.join("Resources").join(exe_name),
+                    parent.join("lib").join("BakaMusic").join("resources").join(exe_name),
+                    parent
+                        .join("lib")
+                        .join("baka-music-desktop")
+                        .join("resources")
+                        .join(exe_name),
+                ] {
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
                 }
             }
         }
@@ -114,6 +125,26 @@ impl MpvProcessBackend {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        #[cfg(target_os = "macos")]
+        {
+            let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+            let combined = if existing.is_empty() {
+                self.mpv_dir.to_string_lossy().into_owned()
+            } else {
+                format!("{}:{existing}", self.mpv_dir.display())
+            };
+            cmd.env("DYLD_LIBRARY_PATH", combined);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let combined = if existing.is_empty() {
+                self.mpv_dir.to_string_lossy().into_owned()
+            } else {
+                format!("{}:{existing}", self.mpv_dir.display())
+            };
+            cmd.env("LD_LIBRARY_PATH", combined);
+        }
         #[cfg(target_os = "windows")]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;

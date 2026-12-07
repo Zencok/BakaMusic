@@ -1,0 +1,117 @@
+name: Release (Windows / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Release Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - run: npm ci
+      - run: node scripts/prepare-release-resources.mjs --download-runtime --platform=win32-x64
+      - run: npm run build:web
+      - run: cargo build --release -p baka-music-desktop
+      - run: node scripts/build-modern-installer.mjs --skip-app-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakaMusic-Windows-x64
+          path: target/release/bundle/modern/*.exe
+
+  release-macos:
+    name: Release macOS (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            plat: darwin-arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            plat: darwin-x64
+            target: x86_64-apple-darwin
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: ${{ matrix.target }}
+      - run: npm ci
+      - run: node scripts/prepare-release-resources.mjs --download-runtime --platform=${{ matrix.plat }} --target=${{ matrix.target }}
+      - run: npx tauri build --target ${{ matrix.target }} --bundles dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakaMusic-macOS-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+
+  release-linux:
+    name: Release Linux x64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tauri & Audio system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            libdbus-1-dev \
+            libxdo-dev \
+            libssl-dev \
+            pkg-config
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - run: npm ci
+      - run: node scripts/prepare-release-resources.mjs --download-runtime --platform=linux-x64
+      - run: npx tauri build --bundles appimage,deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakaMusic-Linux-x64
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [release-windows, release-macos, release-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-artifacts/*

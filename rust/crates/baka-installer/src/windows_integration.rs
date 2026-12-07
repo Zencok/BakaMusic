@@ -246,6 +246,3 @@ pub fn apply_modern_window_style(window: &tao::window::Window) {
     }
     let _ = window_vibrancy::apply_acrylic(window, Some((18, 24, 42, 200)));
 }
-
-#[cfg(not(target_os = "windows"))]
-pub fn apply_modern_window_style(_window: &tao::window::Window) {}
