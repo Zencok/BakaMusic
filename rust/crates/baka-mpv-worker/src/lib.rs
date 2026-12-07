@@ -13,6 +13,29 @@ mod tests {
     use baka_playback::{EngineKind, PlaybackCommand, PlaybackState};
 
     #[test]
+    fn protocol_reply_variants_roundtrip_json() {
+        let msg = protocol::WorkerMessage::Reply {
+            id: 2,
+            result: Ok(protocol::WorkerReplyPayload::Devices {
+                devices: vec![baka_playback::AudioOutputDevice {
+                    id: "auto".into(),
+                    description: "Default".into(),
+                    is_default: true,
+                }],
+            }),
+        };
+        let encoded = serde_json::to_string(&msg).unwrap();
+        let decoded: protocol::WorkerMessage = serde_json::from_str(&encoded).unwrap();
+        match decoded {
+            protocol::WorkerMessage::Reply { id, result } => {
+                assert_eq!(id, 2);
+                assert!(matches!(result, Ok(protocol::WorkerReplyPayload::Devices { .. })));
+            }
+            _ => panic!("expected reply"),
+        }
+    }
+
+    #[test]
     fn real_libmpv_opens_lists_devices_and_accepts_commands_when_installed() {
         let Some(lib_path) = discover_mpv_library() else {
             // CI environments without downloaded libmpv runtime skip gracefully.

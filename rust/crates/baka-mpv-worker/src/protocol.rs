@@ -27,7 +27,7 @@ pub struct WorkerRequest {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum WorkerReplyPayload {
     Capabilities(PlaybackCapabilities),
-    Devices(Vec<AudioOutputDevice>),
+    Devices { devices: Vec<AudioOutputDevice> },
     Snapshot(PlaybackSnapshot),
     Ack,
 }

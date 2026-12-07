@@ -60,7 +60,9 @@ fn main() {
                     }),
                     WorkerRequestBody::ListDevices => emit(&WorkerMessage::Reply {
                         id,
-                        result: Ok(WorkerReplyPayload::Devices(engine.list_audio_devices())),
+                        result: Ok(WorkerReplyPayload::Devices {
+                            devices: engine.list_audio_devices(),
+                        }),
                     }),
                     WorkerRequestBody::Command {
                         generation,

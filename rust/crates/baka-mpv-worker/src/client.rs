@@ -251,7 +251,7 @@ impl PlaybackBackend for MpvProcessBackend {
     fn list_audio_devices(&self) -> BoxFuture<'_, Result<Vec<AudioOutputDevice>, PlaybackError>> {
         Box::pin(async {
             match self.rpc(WorkerRequestBody::ListDevices).await? {
-                WorkerReplyPayload::Devices(list) => Ok(list),
+                WorkerReplyPayload::Devices { devices } => Ok(devices),
                 _ => Err(PlaybackError::new("protocol_error", "unexpected reply")),
             }
         })
