@@ -1,0 +1,26 @@
+[package]
+name = "baka-music-desktop"
+description = "BakaMusic PC desktop host powered by Tauri v2 and Rust core crates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "baka_music_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+baka-core.workspace = true
+baka-logging.workspace = true
+baka-playback.workspace = true
+baka-plugin-service.workspace = true
+baka-storage.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = ["tray-icon"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }

@@ -1,0 +1,12 @@
+[package]
+name = "baka-playback"
+description = "Engine-agnostic desktop playback contract and generation-safe coordinator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "macros", "rt"] }

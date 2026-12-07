@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = [
+    "src-tauri",
+    "rust/crates/baka-core",
+    "rust/crates/baka-logging",
+    "rust/crates/baka-plugin-host",
+    "rust/crates/baka-proxy",
+    "rust/crates/baka-plugin-service",
+    "rust/crates/baka-storage",
+    "rust/crates/baka-playback",
+]
+
+[patch.crates-io]
+rquickjs-sys = { path = "rust/vendor/rquickjs-sys" }
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2024"
+rust-version = "1.100.0"
+publish = false
+
+[workspace.dependencies]
+baka-core = { path = "rust/crates/baka-core" }
+baka-logging = { path = "rust/crates/baka-logging" }
+baka-plugin-host = { path = "rust/crates/baka-plugin-host" }
+baka-proxy = { path = "rust/crates/baka-proxy" }
+baka-plugin-service = { path = "rust/crates/baka-plugin-service" }
+baka-storage = { path = "rust/crates/baka-storage" }
+baka-playback = { path = "rust/crates/baka-playback" }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 1

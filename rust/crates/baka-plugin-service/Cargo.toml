@@ -1,0 +1,22 @@
+[package]
+name = "baka-plugin-service"
+description = "Desktop V2 plugin orchestration, LX import compatibility, and Apple HLS playback proxy."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baka-core.workspace = true
+baka-logging.workspace = true
+baka-plugin-host.workspace = true
+baka-proxy.workspace = true
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+
+[dev-dependencies]
+tempfile = "3"

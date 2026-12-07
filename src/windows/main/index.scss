@@ -1,0 +1,116 @@
+:root {
+    color-scheme: dark;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: #101218;
+    color: #eef2ff;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+}
+
+.baka-shell {
+    padding: 32px;
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.baka-shell__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.baka-shell__eyebrow {
+    margin: 0 0 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #93a4d4;
+}
+
+.baka-shell__header h1 {
+    margin: 0;
+    font-size: 28px;
+}
+
+.baka-shell__actions {
+    display: flex;
+    gap: 12px;
+
+    button {
+        padding: 10px 16px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.08);
+        color: inherit;
+        cursor: pointer;
+        font-size: 14px;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+    }
+}
+
+.baka-shell__alert {
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.baka-shell__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 16px;
+}
+
+.baka-shell__card {
+    padding: 20px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+
+    h2 {
+        margin: 0 0 14px;
+        font-size: 16px;
+        color: #c7d2fe;
+    }
+
+    dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 8px 16px;
+    }
+
+    dt {
+        color: #94a3b8;
+    }
+
+    dd {
+        margin: 0;
+        text-align: right;
+    }
+}
+
+.baka-shell__metric {
+    margin: 0 0 8px;
+    font-size: 32px;
+    font-weight: 700;
+}
+
+.baka-shell__muted {
+    margin: 0;
+    color: #94a3b8;
+}

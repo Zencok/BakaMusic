@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "lyrics-window-capability",
+  "description": "Minimal read-only and overlay-interaction capabilities for the desktop lyrics window.",
+  "windows": ["lyrics"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-hide"
+  ]
+}
