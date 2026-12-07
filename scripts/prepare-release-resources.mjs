@@ -25,6 +25,10 @@ function main() {
 
     fs.rmSync(resourcesDir, { recursive: true, force: true });
     fs.mkdirSync(resourcesDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(resourcesDir, ".gitkeep"),
+        "# Populated at release build time by scripts/prepare-release-resources.mjs\n",
+    );
 
     const workerBin = process.platform === "win32" ? "baka-mpv-worker.exe" : "baka-mpv-worker";
     const workerSrc = path.join(rootDir, "target", "release", workerBin);

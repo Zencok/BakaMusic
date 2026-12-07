@@ -253,6 +253,7 @@ export const HOST_EVENTS = {
     playbackLog: "baka://plugins/playback-log",
     localWatcherAdd: "baka://local-watcher/add",
     localWatcherRemove: "baka://local-watcher/remove",
+    openFile: "baka://app/open-file",
 } as const;
 
 export const hostApi = {
@@ -478,4 +479,6 @@ export const hostApi = {
         listen<{ key: string; value: unknown }>(HOST_EVENTS.configUpdated, (event) => cb(event.payload)),
     onLibraryUpdated: (cb: (payload: Record<string, unknown>) => void): Promise<UnlistenFn> =>
         listen<Record<string, unknown>>(HOST_EVENTS.libraryUpdated, (event) => cb(event.payload)),
+    onOpenFile: (cb: (payload: { path: string }) => void): Promise<UnlistenFn> =>
+        listen<{ path: string }>(HOST_EVENTS.openFile, (event) => cb(event.payload)),
 };

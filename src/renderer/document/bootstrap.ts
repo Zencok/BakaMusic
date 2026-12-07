@@ -10,6 +10,7 @@ import { setupListeningStatistics } from "../core/listening-statistics";
 import ServiceManager from "@shared/service-manager/renderer";
 import { CurrentTime, PlayerEvents } from "@renderer/core/track-player/enum";
 import { appWindowUtil, fsUtil } from "@shared/utils/renderer";
+import { hostApi } from "@/host-api";
 import PluginManager from "@shared/plugin-manager/renderer";
 import messageBus from "@shared/message-bus/renderer/main";
 import throttle from "lodash.throttle";
@@ -49,6 +50,26 @@ export default async function () {
     });
     shortCut.setup();
     dropHandler();
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+        void hostApi.onOpenFile(async ({ path: openedPath }) => {
+            if (!openedPath) return;
+            if (openedPath.toLowerCase().endsWith(".mftheme")) {
+                const themeConfig = await ThemePack.installThemePack(openedPath).catch(() => null);
+                if (themeConfig) {
+                    await ThemePack.selectTheme(themeConfig);
+                }
+            } else if (supportLocalMediaType.some((ext) => openedPath.toLowerCase().endsWith(ext))) {
+                const item = await PluginManager.invoke(
+                    { platform: localPluginHash },
+                    "links.resolve",
+                    { url: openedPath, kind: "music" },
+                ).catch(() => null);
+                if (item) {
+                    trackPlayer.playMusicWithReplaceQueue([item as IMusic.IMusicItem]);
+                }
+            }
+        }).catch(() => undefined);
+    }
     clearDefaultBehavior();
     setupCommandAndEvents();
 

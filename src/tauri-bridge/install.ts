@@ -743,6 +743,27 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
         });
     }
 
+    let latestUpdateInfo: {
+        version: string;
+        update?: { version: string; changeLog: string[]; download: string[] };
+    } | null = null;
+    let downloadedInstallerPath: string | null = null;
+    const updateProgressListeners = new Set<(progress: { downloaded: number; total: number }) => void>();
+    const UPDATE_TASK_ID = "__app_self_update__";
+
+    const pickInstallerUrl = (urls: string[]): string | null => {
+        if (!urls.length) return null;
+        if (globalContext.platform === "win32") {
+            return urls.find((u) => /\.exe($|\?)/i.test(u))
+                ?? urls.find((u) => /\.msi($|\?)/i.test(u))
+                ?? urls[0];
+        }
+        if (globalContext.platform === "darwin") {
+            return urls.find((u) => /\.dmg($|\?)/i.test(u)) ?? urls[0];
+        }
+        return urls.find((u) => /\.AppImage($|\?)/i.test(u)) ?? urls[0];
+    };
+
     const currentWin = () => getCurrentWindow();
 
     w["@shared/utils"] = {
@@ -793,12 +814,57 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 if (!isTauriRuntime()) {
                     return { version: globalContext.appVersion };
                 }
-                return hostApi.appCheckUpdate().catch(() => ({ version: globalContext.appVersion }));
+                const info = await hostApi.appCheckUpdate().catch(() => ({ version: globalContext.appVersion }));
+                latestUpdateInfo = info;
+                return info;
             },
-            downloadUpdate: async () => undefined,
-            onUpdateDownloadProgress: () => () => undefined,
-            installUpdate: async () => undefined,
-            cancelUpdateDownload: () => undefined,
+            downloadUpdate: async () => {
+                if (!isTauriRuntime()) {
+                    throw new Error("Update download requires desktop runtime");
+                }
+                const url = pickInstallerUrl(latestUpdateInfo?.update?.download ?? []);
+                if (!url) {
+                    throw new Error("No downloadable update package found");
+                }
+                const paths = await hostApi.appPaths();
+                const ext = url.match(/\.(exe|msi|dmg|AppImage)(?=$|\?)/i)?.[1] ?? "exe";
+                const ver = latestUpdateInfo?.update?.version ?? "latest";
+                const sep = globalContext.platform === "win32" ? "\\" : "/";
+                const targetPath = `${paths.temp}${sep}BakaMusic-Setup-${ver}.${ext}`;
+                downloadedInstallerPath = null;
+                try {
+                    const finalPath = await hostApi.downloadFile({
+                        taskId: UPDATE_TASK_ID,
+                        url,
+                        filePath: targetPath,
+                    });
+                    downloadedInstallerPath = finalPath;
+                } catch (err) {
+                    const normalized = normalizeHostError(err);
+                    if (normalized.message.toLowerCase().includes("canceled")) {
+                        throw new Error("Download cancelled");
+                    }
+                    throw new Error(normalized.message);
+                }
+            },
+            onUpdateDownloadProgress: (callback: (progress: { downloaded: number; total: number }) => void) => {
+                updateProgressListeners.add(callback);
+                return () => {
+                    updateProgressListeners.delete(callback);
+                };
+            },
+            installUpdate: async () => {
+                if (!downloadedInstallerPath) {
+                    throw new Error("No downloaded installer available");
+                }
+                await hostApi.shellOpenPath(downloadedInstallerPath);
+                await hostApi.appExit();
+            },
+            cancelUpdateDownload: () => {
+                if (isTauriRuntime()) {
+                    void hostApi.downloadAbort(UPDATE_TASK_ID).catch(() => undefined);
+                }
+            },
             clearCache: () => {
                 if (isTauriRuntime()) {
                     void hostApi.appClearCache().catch(() => undefined);
@@ -1215,6 +1281,16 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     if (windowLabel === "main" && isTauriRuntime()) {
         try {
             void hostApi.onDownloadProgress((evt) => {
+                if (evt.taskId === UPDATE_TASK_ID) {
+                    for (const cb of updateProgressListeners) {
+                        try {
+                            cb({ downloaded: evt.downloaded ?? 0, total: evt.total ?? 0 });
+                        } catch {
+                            // ignore
+                        }
+                    }
+                    return;
+                }
                 const cb = downloadCallbacks.get(evt.taskId);
                 if (!cb) return;
                 const mappedState = (DownloadState as Record<string, DownloadState>)[evt.state] ?? DownloadState.DOWNLOADING;

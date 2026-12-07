@@ -32,9 +32,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "resources": {
-      "../res/mpv-runtime-manifest.json": "mpv-runtime-manifest.json"
-    },
+    "resources": ["resources/**/*"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
