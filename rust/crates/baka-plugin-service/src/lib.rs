@@ -23,6 +23,11 @@ use tokio::sync::OnceCell;
 pub const RUNTIME_NAME: &str = "rust-quickjs-v2";
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const DEFAULT_SEARCH_LIMIT: u64 = 30;
+
+/// Register the desktop application's installed package version for V2 `sdk.session` handshakes.
+pub fn set_installed_app_version(version: Option<&str>) -> std::result::Result<(), String> {
+    baka_plugin_host::app_identity::set_installed_app_version(version)
+}
 const MAX_SOURCE_BYTES: usize = baka_plugin_host::limits::PLUGIN_SOURCE_BYTES;
 const STANDARD_INVOKE_TIMEOUT_SECS: u64 = 30;
 const LX_INVOKE_TIMEOUT_SECS: u64 = 130;
@@ -373,6 +378,7 @@ impl PluginService {
         resolver_id: Option<&str>,
         entity: Value,
         quality: String,
+        proxy_url: Option<String>,
     ) -> Result<Value> {
         let mut resolved = if let Some(res_id) = resolver_id {
             let provider_desc = self
@@ -443,7 +449,7 @@ impl PluginService {
                 if !upstream_url.is_empty() && !ekey.trim().is_empty() {
                     let proxy = self.ensure_encrypted_proxy().await?;
                     let local_url = proxy
-                        .register_qmc2(upstream_url, &ekey, headers)
+                        .register_qmc2(upstream_url, &ekey, headers, proxy_url.clone())
                         .map_err(|msg| PluginServiceError::new("qmc_proxy", msg))?;
                     obj.insert("url".into(), Value::String(local_url));
                     obj.remove("ekey");
@@ -453,7 +459,7 @@ impl PluginService {
                 if !upstream_url.is_empty() && !cek.trim().is_empty() {
                     let proxy = self.ensure_encrypted_proxy().await?;
                     let local_url = proxy
-                        .register_cenc(upstream_url, &cek, headers)
+                        .register_cenc(upstream_url, &cek, headers, proxy_url)
                         .map_err(|msg| PluginServiceError::new("cenc_proxy", msg))?;
                     obj.insert("url".into(), Value::String(local_url));
                     obj.remove("cek");
@@ -470,10 +476,11 @@ impl PluginService {
         upstream_url: String,
         ekey: &str,
         headers: HashMap<String, String>,
+        proxy_url: Option<String>,
     ) -> Result<String> {
         let proxy = self.ensure_encrypted_proxy().await?;
         proxy
-            .register_qmc2(upstream_url, ekey, headers)
+            .register_qmc2(upstream_url, ekey, headers, proxy_url)
             .map_err(|msg| PluginServiceError::new("qmc_proxy", msg))
     }
 
@@ -482,10 +489,11 @@ impl PluginService {
         upstream_url: String,
         cek: &str,
         headers: HashMap<String, String>,
+        proxy_url: Option<String>,
     ) -> Result<String> {
         let proxy = self.ensure_encrypted_proxy().await?;
         proxy
-            .register_cenc(upstream_url, cek, headers)
+            .register_cenc(upstream_url, cek, headers, proxy_url)
             .map_err(|msg| PluginServiceError::new("cenc_proxy", msg))
     }
 

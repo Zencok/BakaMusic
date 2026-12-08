@@ -9,7 +9,7 @@ use crate::{
 };
 use baka_mpv_worker::MpvProcessBackend;
 use baka_playback::{PlaybackBackend, PlaybackCoordinator, PlaybackSnapshot, StubPlaybackBackend};
-use baka_plugin_service::{LoadPluginRequest, PluginService};
+use baka_plugin_service::{LoadPluginRequest, PluginDescriptor, PluginService};
 use baka_storage::BakaStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -53,6 +53,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn initialize(data_dir: PathBuf, app_handle: AppHandle) -> Result<Self, String> {
+        let _ = baka_plugin_service::set_installed_app_version(Some(env!("CARGO_PKG_VERSION")));
         let db_path = data_dir.join("bakamusic.sqlite3");
         let cache_dir = data_dir.join("cache");
         let plugin_storage_root = data_dir.join("plugin-storage-v2");
@@ -151,23 +152,86 @@ impl AppState {
         json!({})
     }
 
+    /// Return descriptors for ALL installed plugins (including disabled ones) so the
+    /// Plugin Manager UI always renders them and honors `private.pluginMeta[id].disabled`.
+    pub fn all_plugin_descriptors(&self) -> Vec<PluginDescriptor> {
+        let Ok(stored) = self.storage.list_plugins() else {
+            return self.plugins.list_loaded();
+        };
+        stored
+            .into_iter()
+            .map(|p| {
+                let mut manifest = p.manifest;
+                if let Some(obj) = manifest.as_object_mut() {
+                    if !obj.contains_key("srcUrl") {
+                        if let Some(url) = p.source_url.as_deref() {
+                            if url.starts_with("http://") || url.starts_with("https://") {
+                                obj.insert("srcUrl".into(), Value::String(url.to_owned()));
+                            }
+                        }
+                    }
+                }
+                PluginDescriptor {
+                    id: p.id,
+                    manifest,
+                    protocol_version: baka_plugin_service::PROTOCOL_VERSION,
+                    runtime: baka_plugin_service::RUNTIME_NAME.into(),
+                }
+            })
+            .collect()
+    }
+
     pub async fn restore_enabled_plugins(&self) -> Result<usize, String> {
+        let plugin_meta = self
+            .storage
+            .get_config("private.pluginMeta")
+            .ok()
+            .flatten();
         let stored = self
             .storage
             .list_plugins()
             .map_err(|e| format!("failed to list installed plugins: {e}"))?;
+
         let mut loaded = 0usize;
-        for plugin in stored.into_iter().filter(|p| p.enabled) {
-            let meta_vars = self.get_plugin_user_variables(&plugin.id);
-            let settings = if meta_vars
-                .as_object()
-                .map(|m| !m.is_empty())
-                .unwrap_or(false)
-            {
-                meta_vars
-            } else {
-                plugin.settings
+        for plugin in stored {
+            let meta_entry = plugin_meta.as_ref().and_then(|m| {
+                let display = plugin
+                    .manifest
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&plugin.id);
+                m.get(&plugin.id).or_else(|| m.get(display))
+            });
+            let meta_disabled = meta_entry
+                .and_then(|e| e.get("disabled"))
+                .and_then(Value::as_bool);
+            let effective_enabled = match meta_disabled {
+                Some(disabled) => !disabled,
+                None => plugin.enabled,
             };
+            if effective_enabled != plugin.enabled {
+                let _ = self
+                    .storage
+                    .set_plugin_enabled(&plugin.id, effective_enabled);
+            }
+
+            if !effective_enabled {
+                self.plugins.unload(&plugin.id);
+                continue;
+            }
+
+            let meta_vars = meta_entry
+                .and_then(|e| e.get("userVariables"))
+                .filter(|v| v.is_object())
+                .cloned();
+            let settings = match meta_vars {
+                Some(vars) if vars.as_object().is_some_and(|m| !m.is_empty()) => {
+                    let _ = self.storage.update_plugin_settings(&plugin.id, &vars);
+                    vars
+                }
+                _ => plugin.settings,
+            };
+
             let result = self
                 .plugins
                 .load(LoadPluginRequest {

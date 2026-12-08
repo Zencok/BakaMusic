@@ -25,6 +25,7 @@ const MAX_CENC_PREFETCH_BYTES: usize = 128 * 1024 * 1024;
 struct StreamSession {
     upstream_url: String,
     headers: HashMap<String, String>,
+    proxy_url: Option<String>,
     kind: EncryptedKind,
 }
 
@@ -123,6 +124,7 @@ impl EncryptedStreamProxy {
         upstream_url: String,
         ekey: &str,
         headers: HashMap<String, String>,
+        proxy_url: Option<String>,
     ) -> Result<String, String> {
         let raw_key = decrypt_ekey(ekey).ok_or_else(|| "invalid QMC2 ekey".to_owned())?;
         let (ext, content_type) = guess_qmc_content_type(&upstream_url);
@@ -130,6 +132,7 @@ impl EncryptedStreamProxy {
         let session = StreamSession {
             upstream_url,
             headers,
+            proxy_url,
             kind: EncryptedKind::Qmc2 {
                 decoder: Arc::new(Qmc2Decoder::new(&raw_key)),
                 content_type,
@@ -144,6 +147,7 @@ impl EncryptedStreamProxy {
         upstream_url: String,
         cek_hex: &str,
         headers: HashMap<String, String>,
+        proxy_url: Option<String>,
     ) -> Result<String, String> {
         let decoded = hex::decode(cek_hex.trim()).map_err(|_| "invalid CENC hex key".to_owned())?;
         let cek: [u8; 16] = decoded
@@ -153,6 +157,7 @@ impl EncryptedStreamProxy {
         let session = StreamSession {
             upstream_url,
             headers,
+            proxy_url,
             kind: EncryptedKind::Cenc { cek },
         };
         self.insert_session(token.clone(), session);
@@ -192,13 +197,28 @@ async fn handle_stream(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
 
+    let client_owned;
+    let client = if let Some(ref proxy_url) = session.proxy_url {
+        match reqwest::Proxy::all(proxy_url)
+            .and_then(|p| reqwest::Client::builder().proxy(p).timeout(Duration::from_secs(60)).build())
+        {
+            Ok(c) => {
+                client_owned = c;
+                &client_owned
+            }
+            Err(_) => &state.client,
+        }
+    } else {
+        &state.client
+    };
+
     match &session.kind {
         EncryptedKind::Qmc2 {
             decoder,
             content_type,
-        } => serve_qmc2(&state.client, &session, decoder, content_type, range_hdr).await,
+        } => serve_qmc2(client, &session, decoder, content_type, range_hdr).await,
         EncryptedKind::Cenc { cek } => {
-            serve_cenc(&state.client, &session, cek, range_hdr).await
+            serve_cenc(client, &session, cek, range_hdr).await
         }
     }
 }

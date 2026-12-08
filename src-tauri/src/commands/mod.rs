@@ -15,7 +15,8 @@ use baka_playback::{
     AudioOutputDevice, PlaybackCapabilities, PlaybackCommand, PlaybackSnapshot,
 };
 use baka_plugin_service::{
-    LoadPluginRequest, PluginDescriptor, SearchRequest, remote_fetch::fetch_remote_plugins,
+    LoadPluginRequest, PluginDescriptor, PluginServiceError, SearchRequest,
+    remote_fetch::fetch_remote_plugins,
 };
 use baka_storage::{BackupDocument, HistoryEntry, ResolverBinding, StoredPlaylist, StoredPlugin};
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,107 @@ impl CommandError {
             format!("Window '{window_label}' is not permitted to invoke this command"),
         )
     }
+}
+
+fn plugin_err_to_cmd(e: PluginServiceError) -> CommandError {
+    CommandError::new(e.failure_code.unwrap_or(e.code), e.message)
+}
+
+fn is_public_cc_baka_id(id: &str) -> bool {
+    let Some(slug) = id.strip_prefix("cc.baka.") else {
+        return false;
+    };
+    let mut chars = slug.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn manifest_has_capability(manifest: &Value, cap: &str) -> bool {
+    manifest
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(cap)))
+}
+
+fn validate_resolver_binding(
+    state: &AppState,
+    provider_id: &str,
+    resolver_id: &str,
+    enforce_public_policy: bool,
+) -> CmdResult<()> {
+    let provider = state
+        .storage
+        .get_plugin(provider_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?
+        .ok_or_else(|| {
+            CommandError::new(
+                "permission_denied",
+                "The selected provider is not installed",
+            )
+        })?;
+    if !provider.enabled {
+        return Err(CommandError::new(
+            "permission_denied",
+            "The selected provider is disabled",
+        ));
+    }
+    let provider_kind = provider
+        .manifest
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("provider");
+    let source_id = provider
+        .manifest
+        .get("sourceId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if enforce_public_policy
+        && (provider_kind != "provider"
+            || !is_public_cc_baka_id(&provider.id)
+            || source_id.is_empty()
+            || !manifest_has_capability(&provider.manifest, "media.prepare"))
+    {
+        return Err(CommandError::new(
+            "permission_denied",
+            "Only public cc.baka providers with media.prepare support resolver binding",
+        ));
+    }
+
+    let resolver = state
+        .storage
+        .get_plugin(resolver_id)
+        .map_err(|e| CommandError::new("storage_error", e.to_string()))?
+        .ok_or_else(|| {
+            CommandError::new(
+                "permission_denied",
+                "The selected resolver is unavailable for this music source",
+            )
+        })?;
+    let resolver_kind = resolver
+        .manifest
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let supports_source = resolver
+        .manifest
+        .get("sources")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(source_id)));
+    if !resolver.enabled
+        || resolver_kind != "resolver"
+        || !manifest_has_capability(&resolver.manifest, "media.resolve")
+        || source_id.is_empty()
+        || !supports_source
+    {
+        return Err(CommandError::new(
+            "permission_denied",
+            "The selected resolver is unavailable for this music source",
+        ));
+    }
+    Ok(())
 }
 
 pub type CmdResult<T> = Result<T, CommandError>;
@@ -153,7 +255,7 @@ pub fn config_set(
         tauri::async_runtime::spawn(async move {
             let app_state = app_clone.state::<AppState>();
             let _ = app_state.restore_enabled_plugins().await;
-            let _ = app_clone.emit(EVENT_PLUGINS_UPDATED, app_state.plugins.list_loaded());
+            let _ = app_clone.emit(EVENT_PLUGINS_UPDATED, app_state.all_plugin_descriptors());
         });
     }
     Ok(())
@@ -182,7 +284,7 @@ pub fn plugins_list(
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<PluginDescriptor>> {
     assert_window(&window, &["main"])?;
-    Ok(state.plugins.list_loaded())
+    Ok(state.all_plugin_descriptors())
 }
 
 #[tauri::command]
@@ -273,17 +375,41 @@ async fn install_single_source(
         .await
         .map_err(|e| CommandError::new(e.code, e.message))?;
 
-    let descriptor = state
-        .plugins
-        .load(LoadPluginRequest {
-            plugin_id: inspected.id.clone(),
-            code: final_code.clone(),
-            settings: settings.clone(),
-            storage_root: state.plugin_storage_root.clone(),
-            proxy_url: state.configured_proxy_url(),
+    let existing = state.storage.get_plugin(&inspected.id).ok().flatten();
+    let effective_enabled = existing.as_ref().map(|p| p.enabled).unwrap_or(true);
+    let effective_sort_order = existing.as_ref().map(|p| p.sort_order).unwrap_or(0);
+    let effective_settings = if settings.as_object().is_some_and(|m| !m.is_empty()) {
+        settings
+    } else if let Some(prev) = existing.as_ref() {
+        prev.settings.clone()
+    } else {
+        settings
+    };
+    let effective_source_url = source_url
+        .or_else(|| {
+            inspected
+                .manifest
+                .get("srcUrl")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
         })
-        .await
-        .map_err(|e| CommandError::new(e.code, e.message))?;
+        .or_else(|| existing.and_then(|p| p.source_url));
+
+    let descriptor = if effective_enabled {
+        state
+            .plugins
+            .load(LoadPluginRequest {
+                plugin_id: inspected.id.clone(),
+                code: final_code.clone(),
+                settings: effective_settings.clone(),
+                storage_root: state.plugin_storage_root.clone(),
+                proxy_url: state.configured_proxy_url(),
+            })
+            .await
+            .map_err(plugin_err_to_cmd)?
+    } else {
+        inspected
+    };
 
     state
         .storage
@@ -291,11 +417,11 @@ async fn install_single_source(
             id: descriptor.id.clone(),
             source_code: final_code.clone(),
             manifest: descriptor.manifest.clone(),
-            source_url,
+            source_url: effective_source_url,
             sha256: sha256_hex(&final_code),
-            enabled: true,
-            sort_order: 0,
-            settings,
+            enabled: effective_enabled,
+            sort_order: effective_sort_order,
+            settings: effective_settings,
             installed_at: now_ms(),
         })
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
@@ -319,7 +445,7 @@ pub async fn plugins_install(
         input.kind,
     )
     .await?;
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(descriptor)
 }
 
@@ -344,7 +470,7 @@ pub async fn plugins_install_remote(
             Err(err) => last_err = Some(err),
         }
     }
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     if installed.is_empty() {
         return Err(last_err.unwrap_or_else(|| {
             CommandError::new("remote_fetch", "No valid plugins found at remote URL")
@@ -382,12 +508,12 @@ pub async fn plugins_set_enabled(
                     proxy_url: state.configured_proxy_url(),
                 })
                 .await
-                .map_err(|e| CommandError::new(e.code, e.message))?;
+                .map_err(plugin_err_to_cmd)?;
         }
     } else {
         state.plugins.unload(&plugin_id);
     }
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(())
 }
 
@@ -420,10 +546,10 @@ pub async fn plugins_update_settings(
                     proxy_url: state.configured_proxy_url(),
                 })
                 .await
-                .map_err(|e| CommandError::new(e.code, e.message))?;
+                .map_err(plugin_err_to_cmd)?;
         }
     }
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(())
 }
 
@@ -440,7 +566,7 @@ pub fn plugins_uninstall(
         .storage
         .delete_plugin(&plugin_id)
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(())
 }
 
@@ -465,11 +591,26 @@ pub fn plugins_set_binding(
     resolver_id: Option<String>,
 ) -> CmdResult<()> {
     assert_window(&window, &["main"])?;
+    if let Some(res_id) = resolver_id.as_deref() {
+        validate_resolver_binding(&state, &provider_id, res_id, true)?;
+    }
     state
         .storage
         .set_resolver_binding(&provider_id, resolver_id.as_deref())
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let mut binding_map = Map::new();
+    for entry in state.storage.list_resolver_bindings().unwrap_or_default() {
+        binding_map.insert(entry.provider_id, Value::String(entry.resolver_id));
+    }
+    let map_val = Value::Object(binding_map);
+    let _ = state
+        .storage
+        .set_config("private.pluginResolverBindings", &map_val);
+    let _ = app.emit(
+        EVENT_CONFIG_UPDATED,
+        json!({ "key": "private.pluginResolverBindings", "value": map_val }),
+    );
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(())
 }
 
@@ -486,7 +627,7 @@ pub async fn plugins_invoke(
         .plugins
         .invoke(&plugin_id, &capability, request)
         .await
-        .map_err(|e| CommandError::new(e.code, e.message))
+        .map_err(plugin_err_to_cmd)
 }
 
 #[tauri::command]
@@ -500,7 +641,7 @@ pub async fn plugins_search(
         .plugins
         .search(request)
         .await
-        .map_err(|e| CommandError::new(e.code, e.message))
+        .map_err(plugin_err_to_cmd)
 }
 
 #[tauri::command]
@@ -517,6 +658,9 @@ pub async fn plugins_resolve_media(
         .storage
         .get_resolver_binding(&provider_id)
         .map_err(|e| CommandError::new("storage_error", e.to_string()))?;
+    if let Some(res_id) = binding.as_deref() {
+        validate_resolver_binding(&state, &provider_id, res_id, false)?;
+    }
     let plugin_name = state
         .plugins
         .list_loaded()
@@ -551,7 +695,13 @@ pub async fn plugins_resolve_media(
 
     let res = state
         .plugins
-        .resolve_media(&provider_id, binding.as_deref(), entity, quality.clone())
+        .resolve_media(
+            &provider_id,
+            binding.as_deref(),
+            entity,
+            quality.clone(),
+            state.configured_proxy_url(),
+        )
         .await;
     let duration_ms = started.elapsed().as_millis() as u64;
 
@@ -595,7 +745,7 @@ pub async fn plugins_resolve_media(
                     "message": safe_msg,
                 }),
             );
-            Err(CommandError::new(e.code, e.message))
+            Err(plugin_err_to_cmd(e))
         }
     }
 }
@@ -1416,7 +1566,7 @@ pub async fn plugins_install_local_file(
     let code = std::fs::read_to_string(&file_path)
         .map_err(|e| CommandError::new("fs_error", e.to_string()))?;
     let descriptor = install_single_source(&state, code, Some(file_path), json!({}), kind).await?;
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(descriptor)
 }
 
@@ -1435,7 +1585,7 @@ pub fn plugins_uninstall_all(
         state.plugins.unload(&plugin.id);
         let _ = state.storage.delete_plugin(&plugin.id);
     }
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(())
 }
 
@@ -1453,23 +1603,37 @@ pub async fn plugins_update_all(
     let proxy = state.configured_proxy_url();
     let mut updated = Vec::new();
     for plugin in stored {
-        let Some(url) = plugin.source_url.as_deref() else {
+        let candidate_url = plugin
+            .source_url
+            .as_deref()
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .or_else(|| {
+                plugin
+                    .manifest
+                    .get("srcUrl")
+                    .and_then(Value::as_str)
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            });
+        let Some(url) = candidate_url else {
             continue;
         };
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            continue;
-        }
         if let Ok(sources) = fetch_remote_plugins(url, proxy.as_deref()).await {
             for src in sources {
-                if let Ok(desc) =
-                    install_single_source(&state, src.code, Some(src.url), plugin.settings.clone(), None).await
+                if let Ok(desc) = install_single_source(
+                    &state,
+                    src.code,
+                    Some(src.url),
+                    plugin.settings.clone(),
+                    None,
+                )
+                .await
                 {
                     updated.push(desc);
                 }
             }
         }
     }
-    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+    let _ = app.emit(EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
     Ok(updated)
 }
 
@@ -2126,9 +2290,14 @@ pub async fn proxy_register_qmc2(
     assert_window(&window, &["main"])?;
     state
         .plugins
-        .register_qmc2_stream(url, &ekey, headers.unwrap_or_default())
+        .register_qmc2_stream(
+            url,
+            &ekey,
+            headers.unwrap_or_default(),
+            state.configured_proxy_url(),
+        )
         .await
-        .map_err(|e| CommandError::new(e.code, e.message))
+        .map_err(plugin_err_to_cmd)
 }
 
 #[tauri::command]
@@ -2142,9 +2311,14 @@ pub async fn proxy_register_cenc(
     assert_window(&window, &["main"])?;
     state
         .plugins
-        .register_cenc_stream(url, &cek, headers.unwrap_or_default())
+        .register_cenc_stream(
+            url,
+            &cek,
+            headers.unwrap_or_default(),
+            state.configured_proxy_url(),
+        )
         .await
-        .map_err(|e| CommandError::new(e.code, e.message))
+        .map_err(plugin_err_to_cmd)
 }
 
 // ---------------------------------------------------------------------------
@@ -2185,4 +2359,171 @@ pub fn migration_status(
 ) -> CmdResult<crate::migration::LegacyMigrationSummary> {
     assert_window(&window, &["main"])?;
     Ok(crate::migration::read_saved_summary(&state.storage))
+}
+
+// ---------------------------------------------------------------------------
+// Local Track Probe, Sidecar/Embedded Lyrics & OS Recycle Bin Trash
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn local_read_track(
+    window: WebviewWindow,
+    file_path: String,
+) -> CmdResult<Option<Value>> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        let path = PathBuf::from(&file_path);
+        baka_local_music::probe_audio_file(&path).and_then(|meta| serde_json::to_value(meta).ok())
+    })
+    .await
+    .map_err(|e| CommandError::new("local_error", e.to_string()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLyricResult {
+    pub raw_lrc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
+    pub format: String,
+}
+
+fn detect_sidecar_lyric_format(ext: &str) -> &'static str {
+    match ext {
+        "ttml" | "xml" => "ttml",
+        "alrc" => "lrc-a2",
+        "yrc" => "yrc",
+        "qrc" => "qrc",
+        "eslrc" => "eslrc",
+        "lyl" => "lyl",
+        "lys" => "lys",
+        "lqe" => "lqe",
+        "lrc" => "lrc",
+        _ => "plain",
+    }
+}
+
+#[tauri::command]
+pub async fn local_read_lyric(
+    window: WebviewWindow,
+    file_path: String,
+) -> CmdResult<Option<LocalLyricResult>> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || {
+        use lofty::{prelude::TaggedFileExt as _, tag::ItemKey};
+
+        let audio_path = PathBuf::from(&file_path);
+        if !audio_path.is_file() {
+            return None;
+        }
+        let stem = audio_path.file_stem()?.to_string_lossy().into_owned();
+        let parent = audio_path.parent()?;
+
+        const SIDECAR_EXTS: &[&str] = &[
+            "ttml", "xml", "lqe", "lys", "yrc", "qrc", "alrc", "eslrc", "lyl", "lrc", "txt",
+        ];
+        for ext in SIDECAR_EXTS {
+            for candidate in [
+                parent.join(format!("{stem}.{ext}")),
+                parent.join(format!("{stem}.{}", ext.to_ascii_uppercase())),
+            ] {
+                if candidate.is_file() {
+                    if let Ok(content) = std::fs::read_to_string(&candidate) {
+                        let trimmed = content.trim();
+                        if !trimmed.is_empty() {
+                            return Some(LocalLyricResult {
+                                raw_lrc: trimmed.to_owned(),
+                                translation: None,
+                                format: detect_sidecar_lyric_format(ext).to_owned(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback to embedded audio tag lyrics (ID3 USLT / Vorbis LYRICS / MP4 ©lyr)
+        let tagged = lofty::read_from_path(&audio_path).ok()?;
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+        let raw = tag.get_string(&ItemKey::Lyrics)?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        Some(LocalLyricResult {
+            raw_lrc: raw.to_owned(),
+            translation: None,
+            format: if raw.contains("<tt") { "ttml" } else { "lrc" }.to_owned(),
+        })
+    })
+    .await
+    .map_err(|e| CommandError::new("local_error", e.to_string()))
+}
+
+#[tauri::command]
+pub async fn fs_trash(window: WebviewWindow, path: String) -> CmdResult<bool> {
+    assert_window(&window, &["main"])?;
+    tokio::task::spawn_blocking(move || trash_to_os_recycle_bin(&path))
+        .await
+        .map_err(|e| CommandError::new("fs_error", e.to_string()))?
+        .map_err(|e| CommandError::new("fs_error", e))
+}
+
+fn trash_to_os_recycle_bin(path: &str) -> Result<bool, String> {
+    let p = PathBuf::from(path);
+    if !p.exists() {
+        return Ok(false);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::{
+            Win32::UI::Shell::{
+                FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+                SHFILEOPSTRUCTW, SHFileOperationW,
+            },
+            core::PCWSTR,
+        };
+        let mut wide: Vec<u16> = path.encode_utf16().collect();
+        wide.push(0);
+        wide.push(0); // double-null terminated
+        let mut op = SHFILEOPSTRUCTW {
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(wide.as_ptr()),
+            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+            ..Default::default()
+        };
+        let rc = unsafe { SHFileOperationW(&mut op) };
+        if rc == 0 && !op.fAnyOperationsAborted.as_bool() {
+            return Ok(true);
+        }
+        return Err(format!("failed to move path to Recycle Bin (code {rc})"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+        let status = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                &format!("tell application \"Finder\" to delete POSIX file \"{escaped}\""),
+            ])
+            .status()
+            .map_err(|e| format!("failed to move file to Trash: {e}"))?;
+        if status.success() {
+            return Ok(true);
+        }
+        return Err(format!("Finder Trash exited with {status}"));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let status = std::process::Command::new("gio")
+            .args(["trash", path])
+            .status()
+            .map_err(|e| format!("failed to invoke gio trash: {e}"))?;
+        if status.success() {
+            return Ok(true);
+        }
+        return Err(format!("gio trash exited with {status}"));
+    }
 }

@@ -352,6 +352,7 @@ export const hostApi = {
     fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
     fsStat: (path: string) => invoke<{ exists: boolean; isFile: boolean; isDir: boolean }>("fs_stat", { path }),
     fsRemove: (path: string) => invoke<boolean>("fs_remove", { path }),
+    fsTrash: (path: string) => invoke<boolean>("fs_trash", { path }),
 
     dialogOpen: (options: {
         title?: string;
@@ -373,6 +374,9 @@ export const hostApi = {
     pluginsPlaybackLogsList: () => invoke<Record<string, unknown>[]>("plugins_playback_logs_list"),
     pluginsPlaybackLogsClear: () => invoke<void>("plugins_playback_logs_clear"),
     localScanPaths: (dirs: string[]) => invoke<MediaTrack[]>("local_scan_paths", { dirs }),
+    localReadTrack: (filePath: string) => invoke<MediaTrack | null>("local_read_track", { filePath }),
+    localReadLyric: (filePath: string) =>
+        invoke<{ rawLrc: string; translation?: string; format?: string } | null>("local_read_lyric", { filePath }),
 
     downloadFile: (request: {
         taskId: string;

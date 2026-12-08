@@ -220,7 +220,7 @@ pub fn run() {
                     let _ = mpv.refresh_capabilities().await;
                 }
                 let _ = state.restore_enabled_plugins().await;
-                let _ = handle.emit(commands::EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
+                let _ = handle.emit(commands::EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
             });
 
             // Windows fullscreen app/game guard: drop desktop lyric always-on-top during fullscreen
@@ -415,6 +415,9 @@ pub fn run() {
             commands::migration_get_pending_renderer_data,
             commands::migration_mark_renderer_done,
             commands::migration_status,
+            commands::local_read_track,
+            commands::local_read_lyric,
+            commands::fs_trash,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");

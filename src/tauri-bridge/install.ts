@@ -231,9 +231,16 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     // -----------------------------------------------------------------------
     // 1. @shared/global-context
     // -----------------------------------------------------------------------
+    const initialPlatform: NodeJS.Platform = typeof navigator !== "undefined"
+        ? (/mac/i.test(navigator.userAgent)
+            ? "darwin"
+            : /linux/i.test(navigator.userAgent)
+                ? "linux"
+                : "win32")
+        : "win32";
     const globalContext: IGlobalContext = {
         appVersion: "2.0.0-alpha.1",
-        platform: "win32",
+        platform: initialPlatform,
         appPath: {
             userData: "",
             temp: "",
@@ -514,28 +521,27 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                         const targetPath = String(request?.url ?? "");
                         if (request?.kind === "sheet") {
                             const items = await hostApi.localScanPaths([targetPath]);
-                            return { ok: true, value: items };
+                            return { ok: true, value: items.map((t) => normalizeLocalTrack(t as Record<string, unknown>)) };
                         }
-                        const stat = await hostApi.fsStat(targetPath);
-                        if (stat.isFile) {
-                            const fileName = targetPath.split(/[\\/]/).pop() ?? targetPath;
-                            return {
-                                ok: true,
-                                value: {
-                                    id: targetPath,
-                                    platform: localPluginHash,
-                                    title: fileName.replace(/\.[^.]+$/, ""),
-                                    artist: "",
-                                    localPath: targetPath,
-                                },
-                            };
+                        const probed = await hostApi.localReadTrack(targetPath).catch(() => null);
+                        if (probed) {
+                            return { ok: true, value: normalizeLocalTrack(probed as Record<string, unknown>) };
                         }
                         return { ok: true, value: null };
                     }
                     if (capability === "media.resolve") {
                         const entity = request?.entity as Record<string, unknown> | undefined;
-                        const localPath = String(entity?.localPath ?? entity?.id ?? "");
+                        const localPath = String(entity?.$$localPath ?? entity?.localPath ?? entity?.id ?? "");
                         return { ok: true, value: localPath ? { url: localPath } : null };
+                    }
+                    if (capability === "lyrics.get") {
+                        const entity = request?.entity as Record<string, unknown> | undefined;
+                        const localPath = String(entity?.$$localPath ?? entity?.localPath ?? entity?.id ?? "");
+                        if (!localPath) {
+                            return { ok: true, value: null };
+                        }
+                        const lyric = await hostApi.localReadLyric(localPath).catch(() => null);
+                        return { ok: true, value: lyric };
                     }
                     return { ok: true, value: null };
                 }
@@ -582,7 +588,28 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             return;
         },
         async beginInstalledMigration(id: string, targetId: string) {
-            return { id, targetId, aliases: {} };
+            if (!id || !targetId || id === targetId) {
+                throw new Error("migration_identity_unavailable: Select a different enabled provider");
+            }
+            const installed = await hostApi.pluginsList();
+            const source = installed.find((p) => p.id === id);
+            const target = installed.find((p) => p.id === targetId);
+            const sourceId = (source?.manifest as Record<string, unknown> | undefined)?.sourceId;
+            const targetSourceId = (target?.manifest as Record<string, unknown> | undefined)?.sourceId;
+            const sourceKind = (source?.manifest as Record<string, unknown> | undefined)?.kind;
+            const targetKind = (target?.manifest as Record<string, unknown> | undefined)?.kind;
+            const targetDisabled = Boolean((cachedConfig["private.pluginMeta"] as Record<string, { disabled?: boolean }> | undefined)?.[targetId]?.disabled);
+            if (
+                sourceKind !== "provider"
+                || targetKind !== "provider"
+                || targetDisabled
+                || typeof sourceId !== "string"
+                || !sourceId
+                || sourceId !== targetSourceId
+            ) {
+                throw new Error("migration_identity_unavailable: Select an enabled provider with the same source identity");
+            }
+            return { id, targetId, aliases: { [id]: targetId } };
         },
         async completeInstalledMigration() {
             return;
@@ -773,7 +800,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             isFile: async (p: string) => (await hostApi.fsStat(p)).isFile,
             isFolder: async (p: string) => (await hostApi.fsStat(p)).isDir,
             rimraf: (p: string) => hostApi.fsRemove(p),
-            trashFile: (p: string) => hostApi.fsRemove(p),
+            trashFile: (p: string) => hostApi.fsTrash(p),
             addFileScheme: (filePath: string) => {
                 if (!filePath) return "";
                 if (/^(https?:|data:|blob:|asset:|file:)/i.test(filePath)) {
