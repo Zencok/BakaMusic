@@ -428,9 +428,11 @@ export const hostApi = {
         album?: string;
         platform?: string;
         coverUrl?: string;
+        localPath?: string;
         duration?: number;
         state?: string;
         progress?: number;
+        volume?: number;
         repeatMode?: string;
         lyricText?: string;
     }) => invoke<void>("smtc_update", { payload }),

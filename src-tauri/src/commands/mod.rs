@@ -1890,9 +1890,11 @@ pub struct SmtcUpdateInput {
     pub album: Option<String>,
     pub platform: Option<String>,
     pub cover_url: Option<String>,
+    pub local_path: Option<String>,
     pub duration: Option<f64>,
     pub state: Option<String>,
     pub progress: Option<f64>,
+    pub volume: Option<f64>,
     pub repeat_mode: Option<String>,
     pub lyric_text: Option<String>,
 }
@@ -1919,11 +1921,19 @@ pub fn smtc_update(
             payload.duration,
         );
     }
-    if payload.cover_url.is_some() || payload.title.is_some() {
-        crate::taskbar::update_artwork_from_url(
-            state.configured_proxy_url(),
+    if payload.cover_url.is_some() || payload.local_path.is_some() || payload.title.is_some() {
+        let proxy = state.configured_proxy_url();
+        state.smtc.resolve_and_cache_cover(
+            app.clone(),
+            state.cache_dir.clone(),
+            proxy.clone(),
             payload.cover_url.clone(),
+            payload.local_path.clone(),
         );
+        crate::taskbar::update_artwork_from_url(proxy, payload.cover_url.clone());
+    }
+    if let Some(vol) = payload.volume {
+        state.smtc.set_mpris_volume(vol);
     }
     let is_playing = payload.state.as_deref().map(|s| s == "playing");
     if let Some(playback_state) = payload.state.as_deref() {

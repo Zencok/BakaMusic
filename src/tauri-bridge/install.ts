@@ -1084,6 +1084,11 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                         if (typeof item.artwork === "string" && /^https?:\/\//i.test(item.artwork)) {
                             payload.coverUrl = item.artwork;
                         }
+                        const extItem = item as IMusic.IMusicItem & { $$localPath?: string; localPath?: string };
+                        const localFile = extItem.$$localPath || extItem.localPath;
+                        if (typeof localFile === "string" && localFile.trim().length > 0) {
+                            payload.localPath = localFile;
+                        }
                         if (typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0) {
                             payload.duration = item.duration;
                         }
