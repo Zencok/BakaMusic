@@ -426,10 +426,13 @@ export const hostApi = {
         title?: string;
         artist?: string;
         album?: string;
+        platform?: string;
         coverUrl?: string;
         duration?: number;
         state?: string;
         progress?: number;
+        repeatMode?: string;
+        lyricText?: string;
     }) => invoke<void>("smtc_update", { payload }),
 
     windowSetMaterial: (enabled: boolean, scheme?: "light" | "dark") =>

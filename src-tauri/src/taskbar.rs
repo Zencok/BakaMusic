@@ -1,8 +1,8 @@
-//! Native Windows taskbar thumbnail playback controls (`ITaskbarList3`).
+//! Native Windows taskbar thumbnail playback controls (`ITaskbarList3`) and
+//! DWM iconic artwork thumbnails (`normal.taskbarThumb === "artwork"`).
 //!
-//! Adds Previous / Play-Pause / Next buttons to the taskbar hover preview on
-//! Windows and dispatches `baka://bus/command` events to the renderer. No-op on
-//! macOS/Linux (which use Dock / MPRIS via `souvlaki`).
+//! Replaces Electron's C++ `TaskbarThumbnailManager.node` with pure Rust Win32
+//! DWM + WIC (Windows Imaging Component) for zero extra image crates.
 
 use tauri::{AppHandle, WebviewWindow};
 
@@ -16,20 +16,34 @@ mod imp {
     use tauri::{AppHandle, Emitter, WebviewWindow};
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-            Graphics::Gdi::{
-                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection,
-                DIB_RGB_COLORS, DeleteObject, HBITMAP,
+            Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+            Graphics::{
+                Dwm::{
+                    DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_HAS_ICONIC_BITMAP,
+                    DwmInvalidateIconicBitmaps, DwmSetIconicLivePreviewBitmap,
+                    DwmSetIconicThumbnail, DwmSetWindowAttribute,
+                },
+                Gdi::{
+                    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection,
+                    DIB_RGB_COLORS, DeleteObject, HBITMAP,
+                },
+                Imaging::{
+                    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
+                    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
+                    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
+                },
             },
-            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoInitializeEx, COINIT_APARTMENTTHREADED},
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            },
             UI::{
                 Shell::{
-                    ITaskbarList3, THBF_ENABLED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
+                    ITaskbarList3, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THUMBBUTTON,
                     TaskbarList,
                 },
                 WindowsAndMessaging::{
-                    CallWindowProcW, CreateIconIndirect, GWLP_WNDPROC, HICON, ICONINFO,
-                    RegisterWindowMessageW, SetWindowLongPtrW, WM_COMMAND, WNDPROC,
+                    CallWindowProcW, CreateIconIndirect, GWLP_WNDPROC, GetClientRect, HICON,
+                    ICONINFO, RegisterWindowMessageW, SetWindowLongPtrW, WM_COMMAND, WNDPROC,
                 },
             },
         },
@@ -40,6 +54,8 @@ mod imp {
     const BTN_PREV: u32 = 1001;
     const BTN_PLAY_PAUSE: u32 = 1002;
     const BTN_NEXT: u32 = 1003;
+    const WM_DWMSENDICONICTHUMBNAIL: u32 = 0x0323;
+    const WM_DWMSENDICONICLIVEPREVIEWBITMAP: u32 = 0x0326;
 
     struct TaskbarState {
         app: AppHandle,
@@ -52,6 +68,9 @@ mod imp {
         icon_next: isize,
         buttons_added: bool,
         is_playing: bool,
+        artwork_mode: bool,
+        artwork_bytes: Option<Vec<u8>>,
+        artwork_url: Option<String>,
     }
 
     static STATE: OnceLock<Mutex<TaskbarState>> = OnceLock::new();
@@ -72,7 +91,6 @@ mod imp {
         let mut set_px = |x: i32, y: i32, alpha: u8| {
             if (0..SIZE).contains(&x) && (0..SIZE).contains(&y) {
                 let a = alpha as u32;
-                // Premultiplied white BGRA
                 pixels[(y * SIZE + x) as usize] = (a << 24) | (a << 16) | (a << 8) | a;
             }
         };
@@ -123,7 +141,7 @@ mod imp {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: SIZE,
-                biHeight: -SIZE, // top-down
+                biHeight: -SIZE,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -133,18 +151,14 @@ mod imp {
         };
 
         let mut bits: *mut c_void = std::ptr::null_mut();
-        let Ok(color_bmp) = (unsafe {
-            CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-        }) else {
+        let Ok(color_bmp) =
+            (unsafe { CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) })
+        else {
             return HICON::default();
         };
         if !bits.is_null() {
             unsafe {
-                std::ptr::copy_nonoverlapping(
-                    pixels.as_ptr(),
-                    bits as *mut u32,
-                    pixels.len(),
-                );
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
             }
         }
         let mask_bmp: HBITMAP = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) };
@@ -161,6 +175,112 @@ mod imp {
             let _ = DeleteObject(mask_bmp.into());
         }
         icon
+    }
+
+    /// Decode JPEG/PNG/WebP cover image bytes via Windows WIC and scale aspect-fit into a 32-bit BGRA HBITMAP.
+    unsafe fn decode_artwork_to_hbitmap(
+        raw: &[u8],
+        max_w: u32,
+        max_h: u32,
+    ) -> Option<HBITMAP> {
+        if raw.is_empty() || max_w == 0 || max_h == 0 {
+            return None;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+            let stream = factory.CreateStream().ok()?;
+            stream.InitializeFromMemory(raw).ok()?;
+            let decoder = factory
+                .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+                .ok()?;
+            let frame = decoder.GetFrame(0).ok()?;
+
+            let mut src_w = 0u32;
+            let mut src_h = 0u32;
+            frame.GetSize(&mut src_w, &mut src_h).ok()?;
+            if src_w == 0 || src_h == 0 {
+                return None;
+            }
+
+            let scale = (max_w as f64 / src_w as f64).min(max_h as f64 / src_h as f64);
+            let dst_w = ((src_w as f64 * scale).round() as u32).clamp(1, max_w);
+            let dst_h = ((src_h as f64 * scale).round() as u32).clamp(1, max_h);
+
+            let scaler = factory.CreateBitmapScaler().ok()?;
+            scaler
+                .Initialize(&frame, dst_w, dst_h, WICBitmapInterpolationModeFant)
+                .ok()?;
+
+            let converter = factory.CreateFormatConverter().ok()?;
+            converter
+                .Initialize(
+                    &scaler,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .ok()?;
+
+            let stride = dst_w.checked_mul(4)?;
+            let buf_size = stride.checked_mul(dst_h)? as usize;
+
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: dst_w as i32,
+                    biHeight: -(dst_h as i32), // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let hbmp = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            if bits.is_null() {
+                let _ = DeleteObject(hbmp.into());
+                return None;
+            }
+            let slice = std::slice::from_raw_parts_mut(bits as *mut u8, buf_size);
+            if converter
+                .CopyPixels(std::ptr::null(), stride, slice)
+                .is_err()
+            {
+                let _ = DeleteObject(hbmp.into());
+                return None;
+            }
+            Some(hbmp)
+        }
+    }
+
+    fn sync_dwm_iconic_attributes(state: &TaskbarState) {
+        let enable: i32 = if state.artwork_mode && state.artwork_bytes.is_some() {
+            1
+        } else {
+            0
+        };
+        let hwnd = HWND(state.hwnd as *mut c_void);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_FORCE_ICONIC_REPRESENTATION,
+                (&enable as *const i32) as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_HAS_ICONIC_BITMAP,
+                (&enable as *const i32) as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmInvalidateIconicBitmaps(hwnd);
+        }
     }
 
     fn apply_buttons(state: &mut TaskbarState, force_add: bool) {
@@ -231,6 +351,35 @@ mod imp {
             if let Ok(mut st) = lock.lock() {
                 if msg == st.taskbar_created_msg && st.taskbar_created_msg != 0 {
                     apply_buttons(&mut st, true);
+                    sync_dwm_iconic_attributes(&st);
+                } else if msg == WM_DWMSENDICONICTHUMBNAIL {
+                    let max_w = ((lparam.0 >> 16) & 0xffff) as u32;
+                    let max_h = (lparam.0 & 0xffff) as u32;
+                    if let Some(ref bytes) = st.artwork_bytes {
+                        if let Some(hbmp) =
+                            unsafe { decode_artwork_to_hbitmap(bytes, max_w, max_h) }
+                        {
+                            unsafe {
+                                let _ = DwmSetIconicThumbnail(hwnd, hbmp, 0);
+                                let _ = DeleteObject(hbmp.into());
+                            }
+                            return LRESULT(0);
+                        }
+                    }
+                } else if msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
+                    if let Some(ref bytes) = st.artwork_bytes {
+                        let mut rect = RECT::default();
+                        let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+                        let w = ((rect.right - rect.left).max(200) as u32).min(640);
+                        let h = ((rect.bottom - rect.top).max(200) as u32).min(640);
+                        if let Some(hbmp) = unsafe { decode_artwork_to_hbitmap(bytes, w, h) } {
+                            unsafe {
+                                let _ = DwmSetIconicLivePreviewBitmap(hwnd, hbmp, None, 0);
+                                let _ = DeleteObject(hbmp.into());
+                            }
+                            return LRESULT(0);
+                        }
+                    }
                 } else if msg == WM_COMMAND {
                     let cmd_id = (wparam.0 & 0xffff) as u32;
                     let bus_cmd = match cmd_id {
@@ -260,7 +409,7 @@ mod imp {
         }
     }
 
-    pub fn attach(app: AppHandle, window: &WebviewWindow) {
+    pub fn attach(app: AppHandle, window: &WebviewWindow, artwork_mode: bool) {
         let Ok(raw_hwnd) = window.hwnd() else {
             return;
         };
@@ -292,8 +441,12 @@ mod imp {
                 icon_next,
                 buttons_added: false,
                 is_playing: false,
+                artwork_mode,
+                artwork_bytes: None,
+                artwork_url: None,
             };
             apply_buttons(&mut st, true);
+            sync_dwm_iconic_attributes(&st);
             let _ = STATE.set(Mutex::new(st));
         }
     }
@@ -308,13 +461,53 @@ mod imp {
             }
         }
     }
+
+    pub fn set_artwork_mode(enabled: bool) -> Option<String> {
+        let mut to_fetch = None;
+        if let Some(lock) = STATE.get() {
+            if let Ok(mut st) = lock.lock() {
+                if st.artwork_mode != enabled {
+                    st.artwork_mode = enabled;
+                    sync_dwm_iconic_attributes(&st);
+                    if enabled && st.artwork_bytes.is_none() {
+                        to_fetch = st.artwork_url.clone();
+                    }
+                }
+            }
+        }
+        to_fetch
+    }
+
+    pub fn should_fetch_artwork(url: &str) -> bool {
+        let Some(lock) = STATE.get() else {
+            return false;
+        };
+        let Ok(mut st) = lock.lock() else {
+            return false;
+        };
+        if !st.artwork_mode {
+            st.artwork_url = Some(url.to_owned());
+            return false;
+        }
+        st.artwork_url.as_deref() != Some(url) || st.artwork_bytes.is_none()
+    }
+
+    pub fn set_artwork_bytes(url: Option<String>, bytes: Option<Vec<u8>>) {
+        if let Some(lock) = STATE.get() {
+            if let Ok(mut st) = lock.lock() {
+                st.artwork_url = url;
+                st.artwork_bytes = bytes;
+                sync_dwm_iconic_attributes(&st);
+            }
+        }
+    }
 }
 
-pub fn attach_taskbar_controls(app: AppHandle, window: &WebviewWindow) {
+pub fn attach_taskbar_controls(app: AppHandle, window: &WebviewWindow, artwork_mode: bool) {
     #[cfg(target_os = "windows")]
-    imp::attach(app, window);
+    imp::attach(app, window, artwork_mode);
     #[cfg(not(target_os = "windows"))]
-    let _ = (app, window);
+    let _ = (app, window, artwork_mode);
 }
 
 pub fn update_playback_state(playing: bool) {
@@ -322,4 +515,52 @@ pub fn update_playback_state(playing: bool) {
     imp::update_playing(playing);
     #[cfg(not(target_os = "windows"))]
     let _ = playing;
+}
+
+pub fn set_artwork_mode(enabled: bool, proxy_url: Option<String>) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(url) = imp::set_artwork_mode(enabled) {
+            update_artwork_from_url(proxy_url, Some(url));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (enabled, proxy_url);
+}
+
+pub fn update_artwork_from_url(proxy_url: Option<String>, cover_url: Option<String>) {
+    #[cfg(target_os = "windows")]
+    {
+        let Some(url) = cover_url.filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        else {
+            imp::set_artwork_bytes(None, None);
+            return;
+        };
+        if !imp::should_fetch_artwork(&url) {
+            return;
+        }
+        tauri::async_runtime::spawn(async move {
+            let Ok(client) = crate::downloader::build_http_client(proxy_url.as_deref()) else {
+                return;
+            };
+            let Ok(resp) = client
+                .get(&url)
+                .timeout(std::time::Duration::from_secs(8))
+                .send()
+                .await
+            else {
+                return;
+            };
+            if !resp.status().is_success() {
+                return;
+            }
+            if let Ok(bytes) = resp.bytes().await {
+                if !bytes.is_empty() && bytes.len() <= 10 * 1024 * 1024 {
+                    imp::set_artwork_bytes(Some(url), Some(bytes.to_vec()));
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (proxy_url, cover_url);
 }

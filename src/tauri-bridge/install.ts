@@ -1080,6 +1080,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                         payload.title = item.title || "BakaMusic";
                         payload.artist = item.artist || "";
                         payload.album = item.album || "";
+                        payload.platform = item.platform || "";
                         if (typeof item.artwork === "string" && /^https?:\/\//i.test(item.artwork)) {
                             payload.coverUrl = item.artwork;
                         }
@@ -1088,6 +1089,14 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                         }
                         shouldSend = true;
                     }
+                }
+                if ("repeatMode" in appState && typeof appState.repeatMode === "string") {
+                    payload.repeatMode = appState.repeatMode;
+                    shouldSend = true;
+                }
+                if ("lyricText" in appState && typeof appState.lyricText === "string") {
+                    payload.lyricText = appState.lyricText;
+                    shouldSend = true;
                 }
                 if ("duration" in appState && typeof appState.duration === "number" && Number.isFinite(appState.duration) && appState.duration > 0) {
                     payload.duration = appState.duration;

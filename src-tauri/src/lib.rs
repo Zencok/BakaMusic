@@ -10,6 +10,7 @@ pub mod smtc;
 pub mod state;
 pub mod taskbar;
 pub mod themepack;
+pub mod tray;
 pub mod updater;
 pub mod watcher;
 pub mod webdav;
@@ -17,9 +18,8 @@ pub mod webdav;
 use serde_json::json;
 use state::AppState;
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 fn dispatch_cli_args(app: &AppHandle, args: &[String]) {
@@ -57,108 +57,106 @@ fn dispatch_cli_args(app: &AppHandle, args: &[String]) {
     }
 }
 
+fn read_saved_size(
+    storage: &baka_storage::BakaStorage,
+    key: &str,
+    min_w: f64,
+    min_h: f64,
+    max_w: f64,
+    max_h: f64,
+) -> Option<(f64, f64)> {
+    let val = storage.get_config(key).ok().flatten()?;
+    let w = val.get("width").and_then(|v| v.as_f64())?;
+    let h = val.get("height").and_then(|v| v.as_f64())?;
+    if !w.is_finite() || !h.is_finite() || w < min_w || h < min_h {
+        return None;
+    }
+    Some((w.clamp(min_w, max_w), h.clamp(min_h, max_h)))
+}
+
+fn read_saved_position(storage: &baka_storage::BakaStorage, key: &str) -> Option<(f64, f64)> {
+    let val = storage.get_config(key).ok().flatten()?;
+    let x = val.get("x").and_then(|v| v.as_f64())?;
+    let y = val.get("y").and_then(|v| v.as_f64())?;
+    if !x.is_finite() || !y.is_finite() || x < -4000.0 || x > 8000.0 || y < -2000.0 || y > 4000.0 {
+        return None;
+    }
+    Some((x, y))
+}
+
+fn resolve_data_dir(app: &tauri::App) -> Result<std::path::PathBuf, std::io::Error> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let portable = dir.join("portable");
+            if portable.is_dir() {
+                return Ok(portable.join("userData"));
+            }
+        }
+    }
+    app.path()
+        .app_data_dir()
+        .map_err(|e| std::io::Error::other(format!("failed to resolve app data dir: {e}")))
+}
+
 /// Create `lyrics` or `minimode` windows lazily on first use instead of spawning
 /// three WebView2 processes at cold start.
 pub fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     if let Some(existing) = app.get_webview_window(label) {
         return Ok(existing);
     }
+    let storage = &app.state::<AppState>().storage;
     match label {
-        "lyrics" => WebviewWindowBuilder::new(app, "lyrics", WebviewUrl::App("lyrics.html".into()))
-            .title("BakaMusic Lyrics")
-            .inner_size(860.0, 140.0)
-            .min_inner_size(420.0, 88.0)
-            .resizable(true)
-            .decorations(false)
-            .transparent(true)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .shadow(false)
-            .visible(false)
-            .build()
-            .map_err(|e| format!("failed to create lyrics window: {e}")),
-        "minimode" => {
-            WebviewWindowBuilder::new(app, "minimode", WebviewUrl::App("minimode.html".into()))
-                .title("BakaMusic Mini")
-                .inner_size(360.0, 104.0)
-                .resizable(false)
+        "lyrics" => {
+            let (w, h) = read_saved_size(storage, "private.lyricWindowSize", 420.0, 88.0, 2560.0, 600.0)
+                .unwrap_or((940.0, 180.0));
+            let mut builder = WebviewWindowBuilder::new(app, "lyrics", WebviewUrl::App("lyrics.html".into()))
+                .title("BakaMusic Lyrics")
+                .inner_size(w, h)
+                .min_inner_size(420.0, 88.0)
+                .resizable(true)
                 .decorations(false)
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
-                .visible(false)
+                .shadow(false)
+                .visible(false);
+            if let Some((x, y)) = read_saved_position(storage, "private.lyricWindowPosition") {
+                builder = builder.position(x, y);
+            }
+            let win = builder
+                .build()
+                .map_err(|e| format!("failed to create lyrics window: {e}"))?;
+            let locked = storage
+                .get_config("lyric.lockLyric")
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if locked {
+                let _ = platform::set_lyrics_click_through(&win, true);
+            }
+            Ok(win)
+        }
+        "minimode" => {
+            let mut builder =
+                WebviewWindowBuilder::new(app, "minimode", WebviewUrl::App("minimode.html".into()))
+                    .title("BakaMusic Mini")
+                    .inner_size(360.0, 104.0)
+                    .resizable(false)
+                    .decorations(false)
+                    .transparent(true)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .visible(false);
+            if let Some((x, y)) = read_saved_position(storage, "private.minimodeWindowPosition") {
+                builder = builder.position(x, y);
+            }
+            builder
                 .build()
                 .map_err(|e| format!("failed to create minimode window: {e}"))
         }
         _ => Err(format!("Unknown auxiliary window label '{label}'")),
     }
-}
-
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-    let lyrics_item = MenuItem::with_id(app, "toggle_lyrics", "切换桌面歌词", true, None::<&str>)?;
-    let mini_item = MenuItem::with_id(app, "toggle_minimode", "切换迷你模式", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出 BakaMusic", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &lyrics_item, &mini_item, &quit_item])?;
-
-    let mut builder = TrayIconBuilder::with_id("main-tray")
-        .menu(&menu)
-        .tooltip("BakaMusic")
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
-            }
-            "toggle_lyrics" => {
-                if let Some(win) = app.get_webview_window("lyrics") {
-                    if win.is_visible().unwrap_or(false) {
-                        let _ = win.hide();
-                    } else {
-                        let _ = win.show();
-                    }
-                } else if let Ok(win) = ensure_aux_window(app, "lyrics") {
-                    let _ = win.show();
-                }
-            }
-            "toggle_minimode" => {
-                if let Some(win) = app.get_webview_window("minimode") {
-                    if win.is_visible().unwrap_or(false) {
-                        let _ = win.hide();
-                    } else {
-                        let _ = win.show();
-                    }
-                } else if let Ok(win) = ensure_aux_window(app, "minimode") {
-                    let _ = win.show();
-                }
-            }
-            "quit" => {
-                app.exit(0);
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                if let Some(win) = tray.app_handle().get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
-            }
-        });
-
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    let _ = builder.build(app)?;
-    Ok(())
 }
 
 pub fn run() {
@@ -173,19 +171,46 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| std::io::Error::other(format!("failed to resolve app data dir: {e}")))?;
+            let data_dir = resolve_data_dir(app)?;
             let state = AppState::initialize(data_dir, app.handle().clone())
                 .map_err(std::io::Error::other)?;
 
+            let artwork_thumb_mode = state
+                .storage
+                .get_config("normal.taskbarThumb")
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_str().map(|s| s == "artwork"))
+                .unwrap_or(false);
+            let saved_main_size =
+                read_saved_size(&state.storage, "private.mainWindowSize", 900.0, 600.0, 3840.0, 2160.0);
+            let restore_minimode = state
+                .storage
+                .get_config("private.minimode")
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
             if let Some(main_win) = app.get_webview_window("main") {
+                if let Some((w, h)) = saved_main_size {
+                    let _ = main_win.set_size(LogicalSize::new(w, h));
+                }
                 state.smtc.attach(app.handle().clone(), &main_win);
-                taskbar::attach_taskbar_controls(app.handle().clone(), &main_win);
+                taskbar::attach_taskbar_controls(
+                    app.handle().clone(),
+                    &main_win,
+                    artwork_thumb_mode,
+                );
             }
 
             app.manage(state);
+
+            if restore_minimode {
+                if let Ok(mini) = ensure_aux_window(app.handle(), "minimode") {
+                    let _ = mini.show();
+                }
+            }
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -198,12 +223,40 @@ pub fn run() {
                 let _ = handle.emit(commands::EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
             });
 
-            setup_tray(app)?;
+            // Windows fullscreen app/game guard: drop desktop lyric always-on-top during fullscreen
+            #[cfg(target_os = "windows")]
+            {
+                let fs_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut was_suppressed = false;
+                    let mut interval =
+                        tokio::time::interval(std::time::Duration::from_secs(1));
+                    loop {
+                        interval.tick().await;
+                        let Some(lyrics_win) = fs_handle.get_webview_window("lyrics") else {
+                            was_suppressed = false;
+                            continue;
+                        };
+                        if !lyrics_win.is_visible().unwrap_or(false) {
+                            was_suppressed = false;
+                            continue;
+                        }
+                        let suppressed = platform::is_fullscreen_app_active();
+                        if suppressed != was_suppressed {
+                            was_suppressed = suppressed;
+                            let _ = lyrics_win.set_always_on_top(!suppressed);
+                        }
+                    }
+                });
+            }
+
+            tray::setup_tray(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            let label = window.label();
+            match event {
+                WindowEvent::CloseRequested { api, .. } if label == "main" => {
                     let close_behavior = window
                         .app_handle()
                         .state::<AppState>()
@@ -218,6 +271,56 @@ pub fn run() {
                         let _ = window.hide();
                     }
                 }
+                WindowEvent::Resized(phys_size) => {
+                    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                    let logical: LogicalSize<f64> = phys_size.to_logical(scale);
+                    if label == "main"
+                        && !window.is_minimized().unwrap_or(false)
+                        && !window.is_maximized().unwrap_or(false)
+                        && logical.width >= 800.0
+                        && logical.height >= 500.0
+                    {
+                        let _ = window.app_handle().state::<AppState>().storage.set_config(
+                            "private.mainWindowSize",
+                            &json!({
+                                "width": logical.width.round() as i64,
+                                "height": logical.height.round() as i64,
+                            }),
+                        );
+                    } else if label == "lyrics"
+                        && logical.width >= 420.0
+                        && logical.height >= 88.0
+                    {
+                        let _ = window.app_handle().state::<AppState>().storage.set_config(
+                            "private.lyricWindowSize",
+                            &json!({
+                                "width": logical.width.round() as i64,
+                                "height": logical.height.round() as i64,
+                            }),
+                        );
+                    }
+                }
+                WindowEvent::Moved(phys_pos) => {
+                    if label == "lyrics" || label == "minimode" {
+                        let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                        let logical: LogicalPosition<f64> = phys_pos.to_logical(scale);
+                        if logical.x > -3000.0 && logical.y > -2000.0 {
+                            let key = if label == "lyrics" {
+                                "private.lyricWindowPosition"
+                            } else {
+                                "private.minimodeWindowPosition"
+                            };
+                            let _ = window.app_handle().state::<AppState>().storage.set_config(
+                                key,
+                                &json!({
+                                    "x": logical.x.round() as i64,
+                                    "y": logical.y.round() as i64,
+                                }),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

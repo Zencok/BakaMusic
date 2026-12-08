@@ -132,6 +132,22 @@ pub fn config_set(
         state.shortcuts.unregister_all(&app);
     }
 
+    if key == "lyric.lockLyric" {
+        if let Some(locked) = value.as_bool() {
+            if let Some(lyrics) = app.get_webview_window("lyrics") {
+                let _ = platform::set_lyrics_click_through(&lyrics, locked);
+            }
+        }
+        crate::tray::rebuild_tray(&app);
+    } else if key == "lyric.enableDesktopLyric" || key == "lyric.enableStatusBarLyric" {
+        crate::tray::rebuild_tray(&app);
+    } else if key == "normal.taskbarThumb" {
+        crate::taskbar::set_artwork_mode(
+            value.as_str() == Some("artwork"),
+            state.configured_proxy_url(),
+        );
+    }
+
     if key == "private.pluginMeta" || key.starts_with("network.proxy.") {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -1872,14 +1888,18 @@ pub struct SmtcUpdateInput {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub platform: Option<String>,
     pub cover_url: Option<String>,
     pub duration: Option<f64>,
     pub state: Option<String>,
     pub progress: Option<f64>,
+    pub repeat_mode: Option<String>,
+    pub lyric_text: Option<String>,
 }
 
 #[tauri::command]
 pub fn smtc_update(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
     payload: SmtcUpdateInput,
@@ -1899,10 +1919,26 @@ pub fn smtc_update(
             payload.duration,
         );
     }
+    if payload.cover_url.is_some() || payload.title.is_some() {
+        crate::taskbar::update_artwork_from_url(
+            state.configured_proxy_url(),
+            payload.cover_url.clone(),
+        );
+    }
+    let is_playing = payload.state.as_deref().map(|s| s == "playing");
     if let Some(playback_state) = payload.state.as_deref() {
         state.smtc.set_playback(playback_state, payload.progress);
         crate::taskbar::update_playback_state(playback_state == "playing");
     }
+    crate::tray::update_playback_info(
+        &app,
+        payload.title.as_deref(),
+        payload.artist.as_deref(),
+        payload.platform.as_deref(),
+        is_playing,
+        payload.repeat_mode.as_deref(),
+        payload.lyric_text.as_deref(),
+    );
     Ok(())
 }
 
