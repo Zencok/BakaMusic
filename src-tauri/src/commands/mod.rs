@@ -1901,6 +1901,7 @@ pub fn smtc_update(
     }
     if let Some(playback_state) = payload.state.as_deref() {
         state.smtc.set_playback(playback_state, payload.progress);
+        crate::taskbar::update_playback_state(playback_state == "playing");
     }
     Ok(())
 }
@@ -2098,4 +2099,44 @@ pub async fn proxy_register_cenc(
         .register_cenc_stream(url, &cek, headers.unwrap_or_default())
         .await
         .map_err(|e| CommandError::new(e.code, e.message))
+}
+
+// ---------------------------------------------------------------------------
+// Legacy Electron v1 -> Tauri v2 Automatic Migration
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn migration_get_pending_renderer_data(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> CmdResult<Option<crate::migration::idb::LegacyRendererSnapshot>> {
+    assert_window(&window, &["main"])?;
+    let storage = state.storage.clone();
+    let force_flag = force.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        crate::migration::read_pending_renderer_snapshot(&storage, force_flag)
+    })
+    .await
+    .map_err(|e| CommandError::new("migration_error", e.to_string()))?
+    .map_err(|e| CommandError::new("migration_error", e))
+}
+
+#[tauri::command]
+pub fn migration_mark_renderer_done(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    assert_window(&window, &["main"])?;
+    crate::migration::mark_renderer_migrated(&state.storage);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn migration_status(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<crate::migration::LegacyMigrationSummary> {
+    assert_window(&window, &["main"])?;
+    Ok(crate::migration::read_saved_summary(&state.storage))
 }

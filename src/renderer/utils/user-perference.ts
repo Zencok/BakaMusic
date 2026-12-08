@@ -211,3 +211,14 @@ export async function removeUserPreferenceIDB<
         return false;
     }
 }
+
+export async function bulkPutUserPreferencesIDB(
+    rows: Array<{ key: string; value: unknown }>,
+) {
+    if (!rows.length) {
+        return;
+    }
+    await upDB.transaction("readwrite", upDB.perference, async () => {
+        await upDB.perference.bulkPut(rows);
+    });
+}

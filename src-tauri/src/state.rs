@@ -68,6 +68,13 @@ impl AppState {
             BakaStorage::open(&db_path)
                 .map_err(|e| format!("failed to open sqlite storage: {e}"))?,
         );
+        let mut initial_playback_logs = Vec::new();
+        let _ = crate::migration::migrate_host_files_if_needed(
+            &storage,
+            &plugin_storage_root,
+            &themepacks_dir,
+            &mut initial_playback_logs,
+        );
         let plugins = Arc::new(PluginService::new());
 
         let snapshot_slot: Arc<Mutex<Option<Arc<PlaybackCoordinator>>>> =
@@ -111,7 +118,7 @@ impl AppState {
             smtc: MediaControlsBridge::default(),
             shortcuts: ShortcutManager::default(),
             now_playing: Mutex::new(NowPlayingState::default()),
-            playback_logs: Mutex::new(Vec::new()),
+            playback_logs: Mutex::new(initial_playback_logs),
         })
     }
 

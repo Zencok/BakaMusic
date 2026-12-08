@@ -119,4 +119,30 @@ export async function persistListeningStatisticsChanges(
     );
 }
 
+export async function importRawListeningStatisticsRows(
+    metaRows: Record<string, unknown>[],
+    entryRows: Record<string, unknown>[],
+) {
+    if (!metaRows.length && !entryRows.length) {
+        return;
+    }
+    await listeningStatisticsDB.transaction(
+        "readwrite",
+        listeningStatisticsDB.meta,
+        listeningStatisticsDB.entries,
+        async () => {
+            if (metaRows.length) {
+                await listeningStatisticsDB.meta.bulkPut(
+                    metaRows as unknown as IListeningStatisticsMeta[],
+                );
+            }
+            if (entryRows.length) {
+                await listeningStatisticsDB.entries.bulkPut(
+                    entryRows as unknown as IListeningStatisticsEntryRow[],
+                );
+            }
+        },
+    );
+}
+
 export default listeningStatisticsDB;

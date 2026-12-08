@@ -494,7 +494,9 @@ dependencies = [
  "tokio",
  "tokio-util",
  "window-vibrancy 0.6.0",
+ "windows 0.62.2",
  "zip",
+ "zstd",
 ]
 
 [[package]]

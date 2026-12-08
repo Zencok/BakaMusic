@@ -21,17 +21,28 @@ import { applyUiStyle } from "@renderer/utils/ui-style";
 import { toast } from "react-toastify";
 import setupKeyboardAccessibility from "@renderer/utils/accessibility";
 import mvOverlay from "@shared/mv-overlay/renderer-main";
+import { migrateLegacyRendererDataIfNeeded } from "../core/legacy-migration";
 
 
 setAutoFreeze(false);
 
 export default async function () {
     setupKeyboardAccessibility();
+    let migrationError: string | null = null;
+    const migratedFromLegacy = await migrateLegacyRendererDataIfNeeded().catch((error) => {
+        migrationError = error instanceof Error ? error.message : String(error);
+        return false;
+    });
     await Promise.all([
         AppConfig.setup(),
         setupI18n(),
         MusicSheet.frontend.setupMusicSheets(),
     ]);
+    if (migratedFromLegacy) {
+        toast.success("已自动从旧版 BakaMusic 迁移歌单、插件、主题与听歌统计");
+    } else if (migrationError) {
+        toast.warn(`旧版数据自动迁移失败：${migrationError}`);
+    }
     // Apply UI style as early as possible after config is ready
     applyUiStyle(AppConfig.getConfig("normal.uiStyle"));
     AppConfig.onConfigUpdate((patch, config) => {

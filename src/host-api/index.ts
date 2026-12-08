@@ -462,6 +462,34 @@ export const hostApi = {
     proxyRegisterCenc: (url: string, cek: string, headers?: Record<string, string>) =>
         invoke<string>("proxy_register_cenc", { url, cek, headers }),
 
+    migrationGetPendingRendererData: (force?: boolean) =>
+        invoke<{
+            localStorage: Record<string, string>;
+            musicSheetDb: {
+                sheets: Record<string, unknown>[];
+                musicStore: Record<string, unknown>[];
+                sheetMusic: Record<string, unknown>[];
+                localMusicStore: Record<string, unknown>[];
+            };
+            userPreferenceDb: Array<{ key: string; value: unknown }>;
+            listeningStatisticsDb: {
+                meta: Record<string, unknown>[];
+                entries: Record<string, unknown>[];
+            };
+        } | null>("migration_get_pending_renderer_data", { force }),
+    migrationMarkRendererDone: () => invoke<void>("migration_mark_renderer_done"),
+    migrationStatus: () =>
+        invoke<{
+            legacyDir?: string | null;
+            hostMigrated: boolean;
+            rendererMigrated: boolean;
+            configKeysImported: number;
+            pluginsImported: number;
+            pluginStoragesCopied: number;
+            themepacksCopied: number;
+            playbackLogsImported: number;
+        }>("migration_status"),
+
     onDownloadProgress: (
         cb: (payload: {
             taskId: string;

@@ -3,10 +3,12 @@
 pub mod commands;
 pub mod dlna;
 pub mod downloader;
+pub mod migration;
 pub mod platform;
 pub mod shortcuts;
 pub mod smtc;
 pub mod state;
+pub mod taskbar;
 pub mod themepack;
 pub mod updater;
 pub mod watcher;
@@ -180,6 +182,7 @@ pub fn run() {
 
             if let Some(main_win) = app.get_webview_window("main") {
                 state.smtc.attach(app.handle().clone(), &main_win);
+                taskbar::attach_taskbar_controls(app.handle().clone(), &main_win);
             }
 
             app.manage(state);
@@ -187,10 +190,12 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
+                let _ = migration::migrate_legacy_plugins_if_needed(&state).await;
                 if let Some(mpv) = state.mpv_backend.clone() {
                     let _ = mpv.refresh_capabilities().await;
                 }
                 let _ = state.restore_enabled_plugins().await;
+                let _ = handle.emit(commands::EVENT_PLUGINS_UPDATED, state.plugins.list_loaded());
             });
 
             setup_tray(app)?;
@@ -304,6 +309,9 @@ pub fn run() {
             commands::app_check_update,
             commands::proxy_register_qmc2,
             commands::proxy_register_cenc,
+            commands::migration_get_pending_renderer_data,
+            commands::migration_mark_renderer_done,
+            commands::migration_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BakaMusic Tauri application");
