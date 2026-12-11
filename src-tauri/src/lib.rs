@@ -3,17 +3,23 @@
 pub mod commands;
 pub mod dlna;
 pub mod downloader;
+pub mod dovi;
 pub mod migration;
 pub mod platform;
+mod playback_events;
 pub mod shortcuts;
 pub mod smtc;
 pub mod state;
 pub mod taskbar;
 pub mod themepack;
+pub mod transcode;
 pub mod tray;
 pub mod updater;
+pub mod video;
 pub mod watcher;
 pub mod webdav;
+#[cfg(windows)]
+mod webview_visibility;
 
 use serde_json::json;
 use state::AppState;
@@ -99,8 +105,11 @@ fn resolve_data_dir(app: &tauri::App) -> Result<std::path::PathBuf, std::io::Err
 }
 
 /// Create `lyrics` or `minimode` windows lazily on first use instead of spawning
-/// three WebView2 processes at cold start.
-pub fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+/// three WebView2 processes at cold start. Mini mode is prepared after startup.
+fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    // Preparation and a user request can race; build each auxiliary window once.
+    static CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = CREATION.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(existing) = app.get_webview_window(label) {
         return Ok(existing);
     }
@@ -145,6 +154,8 @@ pub fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, 
                     .resizable(false)
                     .decorations(false)
                     .transparent(true)
+                    .background_color(tauri::window::Color(0, 0, 0, 0))
+                    .shadow(false)
                     .always_on_top(true)
                     .skip_taskbar(true)
                     .visible(false);
@@ -159,8 +170,52 @@ pub fn ensure_aux_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, 
     }
 }
 
+fn verify_release_assets<R: tauri::Runtime>(context: &tauri::Context<R>) -> Result<serde_json::Value, String> {
+    if tauri::is_dev() {
+        return Err("This executable uses a development server instead of embedded assets".into());
+    }
+    let pages = ["index.html", "lyrics.html", "minimode.html"];
+    for page in pages {
+        let bytes = context.assets().get(&page.into())
+            .ok_or_else(|| format!("Missing embedded page: {page}"))?;
+        let html = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+        if html.contains("@vite/client") || html.contains("localhost:1420") {
+            return Err(format!("Development entry embedded in {page}"));
+        }
+        let mut scripts = 0;
+        for asset in html.split('"').filter(|part| part.starts_with("/assets/")) {
+            if asset.ends_with(".js") { scripts += 1; }
+            if context.assets().get(&asset.into()).is_none_or(|bytes| bytes.is_empty()) {
+                return Err(format!("Missing embedded asset referenced by {page}: {asset}"));
+            }
+        }
+        if scripts == 0 {
+            return Err(format!("No production scripts embedded for {page}"));
+        }
+    }
+    Ok(json!({ "production": true, "assets": pages }))
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let args: Vec<_> = std::env::args_os().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-release-assets") {
+        let result = (|| -> Result<(), String> {
+            let report_path = args.get(index + 1).ok_or("Missing release verification report path")?;
+            let report = verify_release_assets(&context)?;
+            std::fs::write(report_path, serde_json::to_vec(&report).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())
+        })();
+        if let Err(error) = result {
+            eprintln!("Release asset verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(webview_visibility::plugin());
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
@@ -207,18 +262,33 @@ pub fn run() {
             app.manage(state);
 
             if restore_minimode {
-                if let Ok(mini) = ensure_aux_window(app.handle(), "minimode") {
-                    let _ = mini.show();
-                }
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = commands::change_window_visibility(handle, "minimode".into(), Some(true)).await {
+                        eprintln!("Failed to restore mini mode: {}", error.message);
+                    }
+                });
             }
+
+            // Pay the WebView cold-start cost in the background, after the main
+            // window starts. Keep it hidden; visibility remains user controlled.
+            let mini_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let result = tauri::async_runtime::spawn_blocking(move || {
+                    ensure_aux_window(&mini_handle, "minimode")
+                }).await;
+                match result {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => eprintln!("Failed to prepare mini mode: {error}"),
+                    Err(error) => eprintln!("Mini mode preparation failed: {error}"),
+                }
+            });
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
                 let _ = migration::migrate_legacy_plugins_if_needed(&state).await;
-                if let Some(mpv) = state.mpv_backend.clone() {
-                    let _ = mpv.refresh_capabilities().await;
-                }
                 let _ = state.restore_enabled_plugins().await;
                 let _ = handle.emit(commands::EVENT_PLUGINS_UPDATED, state.all_plugin_descriptors());
             });
@@ -364,6 +434,12 @@ pub fn run() {
             commands::playback_snapshot,
             commands::playback_devices,
             commands::playback_command,
+            video::video_proxy_register,
+            video::video_proxy_release,
+            dovi::dovi_open,
+            dovi::dovi_probe,
+            dovi::dovi_command,
+            dovi::dovi_close,
             commands::playback_get_now_playing,
             commands::playback_publish_now_playing,
             commands::window_toggle,
@@ -419,6 +495,13 @@ pub fn run() {
             commands::local_read_lyric,
             commands::fs_trash,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running BakaMusic Tauri application");
+        .build(context)
+        .expect("error while building BakaMusic Tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.playback_events.stop();
+                }
+            }
+        });
 }

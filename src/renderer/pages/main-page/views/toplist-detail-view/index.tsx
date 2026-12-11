@@ -1,12 +1,16 @@
 import useTopListDetail from "./hooks/useTopListDetail";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import MusicSheetlikeView from "@/renderer/components/MusicSheetlikeView";
 import MusicSheetFavoriteOption from "@/renderer/components/MusicSheetFavoriteOption";
 
 export default function TopListDetailView() {
     const params = useParams();
-    const [topListDetail, state, loadMore] = useTopListDetail(
-        history.state?.usr?.toplist,
+    const location = useLocation();
+    const routeToplist = (location.state as { toplist?: IMusic.IMusicSheetItem } | null)?.toplist
+        ?? (history.state as { usr?: { toplist?: IMusic.IMusicSheetItem } } | null)?.usr?.toplist
+        ?? null;
+    const [topListDetail, state, loadMore, error] = useTopListDetail(
+        routeToplist,
         params?.platform ?? "",
     );
     const musicSheet = topListDetail ?? {
@@ -22,6 +26,7 @@ export default function TopListDetailView() {
                 musicSheet={musicSheet}
                 musicList={topListDetail?.musicList ?? []}
                 state={state}
+                error={error}
                 onLoadMore={loadMore}
                 options={topListDetail ? (
                     <MusicSheetFavoriteOption

@@ -2,8 +2,8 @@
 
 SAMPLE-AES playback for `apple-hls` version 1 descriptors. Business API calls
 belong to the registered plugin through `KeyProvider`. The adapter returns a
-seekable loopback MP4 containing the original encoded AAC, ALAC or E-AC-3
-samples. The desktop media player handles decoding and audio output.
+seekable loopback MP4 containing the original encoded AAC, ALAC, E-AC-3 or AC-4
+samples. The Rust audio engine handles decoding and audio output.
 
 `playlist.rs` validates finite byte-range playlists; `prepare.rs` indexes bounded
 fragment headers; `mp4.rs` and `mp4/` rebuild clear MP4 sample tables; `mod.rs`

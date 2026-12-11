@@ -1,8 +1,7 @@
 //! Engine-agnostic playback protocol and generation-safe coordinator.
 //!
-//! Phase 1 plugs `baka-mpv-worker` behind `PlaybackBackend`; Phase 2 plugs
-//! `baka-audio-worker` (Symphonia + E-AC-3/AC-4/AV3A + WASAPI + DSP) behind the
-//! exact same trait without modifying frontend commands or queue semantics.
+//! Audio engines implement `PlaybackBackend` without changing frontend commands
+//! or queue semantics. Load generations protect snapshots and stop requests.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,7 +9,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -192,7 +191,7 @@ pub trait PlaybackBackend: Send + Sync {
     fn execute(&self, generation: u64, command: PlaybackCommand) -> BoxFuture<'_, Result<PlaybackSnapshot>>;
 }
 
-/// Phase-0 stub backend so Tauri v2 host & UI wiring can be tested before M2 libmpv worker lands.
+/// Headless backend for protocol and coordinator tests.
 pub struct StubPlaybackBackend;
 
 impl PlaybackBackend for StubPlaybackBackend {
@@ -280,6 +279,7 @@ impl PlaybackBackend for StubPlaybackBackend {
 pub struct PlaybackCoordinator {
     backend: Arc<dyn PlaybackBackend>,
     generation: AtomicU64,
+    requested_source: Mutex<String>,
     snapshots: watch::Sender<PlaybackSnapshot>,
 }
 
@@ -289,6 +289,7 @@ impl PlaybackCoordinator {
         Self {
             backend,
             generation: AtomicU64::new(0),
+            requested_source: Mutex::new(String::new()),
             snapshots: tx,
         }
     }
@@ -311,10 +312,13 @@ impl PlaybackCoordinator {
 
     /// Publish an asynchronous snapshot emitted by the active backend (e.g. time progress, EOF, device hot-swap).
     /// Stale snapshots from older load generations are rejected automatically.
-    pub fn publish_snapshot(&self, snapshot: PlaybackSnapshot) {
-        if snapshot.generation >= self.generation.load(Ordering::Acquire) {
-            let _ = self.snapshots.send(snapshot);
+    pub fn publish_snapshot(&self, snapshot: PlaybackSnapshot) -> bool {
+        let source = self.requested_source.lock().unwrap_or_else(|p| p.into_inner());
+        if snapshot.generation != self.generation.load(Ordering::Acquire) || snapshot.source_id != *source {
+            return false;
         }
+        self.snapshots.send_replace(snapshot);
+        true
     }
 
     pub async fn list_audio_devices(&self) -> Result<Vec<AudioOutputDevice>> {
@@ -322,16 +326,25 @@ impl PlaybackCoordinator {
     }
 
     pub async fn send(&self, command: PlaybackCommand) -> Result<PlaybackSnapshot> {
-        let generation = match &command {
-            PlaybackCommand::Load { .. } | PlaybackCommand::Stop { .. } => {
-                self.generation.fetch_add(1, Ordering::AcqRel) + 1
+        let generation = {
+            let mut source = self.requested_source.lock().unwrap_or_else(|p| p.into_inner());
+            match &command {
+                PlaybackCommand::Load { source_id, .. } => {
+                    *source = source_id.clone();
+                    self.generation.fetch_add(1, Ordering::AcqRel) + 1
+                }
+                PlaybackCommand::Stop { source_id } => {
+                    if !source_id.is_empty() && *source != *source_id {
+                        return Err(PlaybackError::new("STALE_GENERATION", "Stop belongs to an older source"));
+                    }
+                    *source = source_id.clone();
+                    self.generation.fetch_add(1, Ordering::AcqRel) + 1
+                }
+                _ => self.generation.load(Ordering::Acquire),
             }
-            _ => self.generation.load(Ordering::Acquire),
         };
         let next = self.backend.execute(generation, command).await?;
-        if next.generation >= self.generation.load(Ordering::Acquire) {
-            let _ = self.snapshots.send(next.clone());
-        }
+        self.publish_snapshot(next.clone());
         Ok(next)
     }
 }
@@ -373,5 +386,22 @@ mod tests {
             .unwrap();
         assert_eq!(stopped.generation, 2);
         assert_eq!(stopped.state, PlaybackState::None);
+    }
+
+    #[tokio::test]
+    async fn retains_snapshot_without_subscribers_and_rejects_stale_stop_and_events() {
+        let coordinator = PlaybackCoordinator::new(Arc::new(StubPlaybackBackend));
+        for source_id in ["old", "new"] {
+            coordinator.send(PlaybackCommand::Load { source_id: source_id.into(),
+                url: "unused".into(), headers: HashMap::new() }).await.unwrap();
+        }
+        assert_eq!(coordinator.snapshot().source_id, "new");
+        assert!(coordinator.send(PlaybackCommand::Stop { source_id: "old".into() }).await.is_err());
+        assert_eq!(coordinator.current_generation(), 2);
+        for (generation, source_id) in [(1, "old"), (2, "old"), (3, "new")] {
+            assert!(!coordinator.publish_snapshot(PlaybackSnapshot { generation, source_id: source_id.into(),
+                ..PlaybackSnapshot::default() }));
+        }
+        assert_eq!(coordinator.snapshot().generation, 2);
     }
 }

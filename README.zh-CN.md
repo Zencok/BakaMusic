@@ -12,22 +12,22 @@
 
 **无广告、无内置在线音源、由插件扩展。**
 
-BakaMusic 是基于 Electron、React 和 TypeScript 的跨平台桌面音乐播放器。应用覆盖在线音乐、本地媒体、MV、逐字歌词、下载与主题定制，并通过插件连接用户选择的内容服务。
+BakaMusic 是基于 Rust、Tauri、React 和 TypeScript 的跨平台桌面音乐播放器。应用覆盖在线音乐、本地媒体、MV、逐字歌词、下载与主题定制，并通过插件连接用户选择的内容服务。
 
 > 使用前请阅读[法律声明与免责条款](#法律声明与免责条款)。本项目不内置在线音源；软件开源许可不包含对音乐、歌词、封面等第三方内容的使用授权。请尊重版权、支持正版。
 
 ## 功能亮点
 
 - **两套播放详情页**：可在经典沉浸式唱片界面与 AMLL 风格双栏界面间切换，支持动态背景、逐字歌词、全屏和完整播放控制。
-- **统一原生播放核心**：音频与 MV 均由 `libmpv + LibreMPEG` 播放，广泛兼容本地音乐与视频格式，并支持远程 HTTP、HLS、自定义请求头和多档画质。
-- **杜比与高动态范围**：支持 Dolby Atmos 等空间音频档位、AC-4/AC-3 等环绕声媒体，以及 Dolby Vision、HDR10 MV 的识别与原生渲染链路。
-- **全平台 MV**：Windows、macOS 和 Linux 均支持 MV 播放、清晰度切换、倍速、全屏及下载；音频与视频状态可同步到 Windows SMTC、macOS MediaPlayer 和 Linux MPRIS2。
+- **原生音频引擎**：采用 Rust 解码，支持 HTTP Range、请求头、重采样、变速和变调，并提供 DSD/DFF/DST、E-AC-3/JOC、AC-4/A-JOC 与 AV3A 适配。DTS 不受支持，AV3A 模型已内置。
+- **视频解码**：普通 MV 使用系统 WebView；单层 Dolby Vision Profile 5/8 通过系统 HEVC 解码和 GPU 转换输出 SDR BT.709。目前未实现原生 HDR10 显示输出。
+- **MV 播放**：支持清晰度切换、倍速、全屏和下载，编解码兼容性取决于操作系统与驱动。音频播放状态集成 Windows SMTC、macOS MediaPlayer 和 Linux MPRIS2。
 - **V2 插件体系**：内容插件按声明的能力提供搜索、歌单、榜单、歌词、MV、下载与识曲；播放解析插件可与兼容的内容插件显式绑定。现有 LX 脚本（含混淆脚本）仍可原样导入；自动识别失败时可显式选择 LX。停用的是旧版 Baka/MusicFree 插件。
 - **完整歌词体验**：支持 TTML、LRC、YRC、QRC、ESLRC 等格式，以及逐字、翻译、罗马音、Ruby 注音、背景人声、对唱、桌面歌词和迷你模式。
 - **本地库与下载**：提供本地媒体扫描、专辑/艺术家/文件夹浏览、断点续传、批量任务、标签与封面写入、歌词保存和可选下载后转码。
 - **个性化与数据管理**：提供玻璃/扁平界面、自动跟随系统的浅色/深色默认主题、V2 主题包、歌单与听歌统计、WebDAV 备份，以及简体中文、繁体中文和 English。
 
-> Dolby Vision、HDR10、Dolby Atmos 等能力取决于媒体源、操作系统、显示/音频设备及其驱动支持。
+> 环绕音频下混为立体声输出；原生 Dolby Vision 播放需要兼容的 HEVC 解码器和 GPU。
 
 ## 界面
 
@@ -69,12 +69,12 @@ BakaMusic 是基于 Electron、React 和 TypeScript 的跨平台桌面音乐播�
 | macOS x64、arm64 | DMG |
 | Linux amd64、arm64 | DEB / AppImage |
 
-完整发布包已包含对应平台的 libmpv 媒体运行时，无需单独安装播放组件。
+音频解码器内置于应用，视频解码依赖系统组件与显卡驱动。
+Linux 原生 Dolby Vision 播放还需要系统 GStreamer HEVC/VA-API 插件。
 
-媒体运行时固定使用 `runtime-mpv-2a4eb8067c-librempeg-9c00336e26-fb08030026`，
-五平台归档及清单均以不可变发布 URL 和 SHA-256 锁定。
-`npm run runtime:update-manifest` 默认仅刷新这个固定发布；升级需显式指定
-`--manifest-url`。Native 清单内容未变化时，不刷新 `updatedAt` 或生成空更新 PR。
+AV3A 模型权重和 LSF 码本已内置于应用。若需使用自定义资源，可将
+`model.bin` 和 `lsf.bin` 放在应用数据目录下的 `assets/av3a/` 中，或通过
+`BAKA_AV3A_MODEL_PATH` 与 `BAKA_AV3A_LSF_PATH` 指定。
 
 ## 插件与主题
 
@@ -98,47 +98,32 @@ V2 主题包使用 `bakamusic-theme@2` 规范，由 `config.json`、`index.css` 
 
 ## 本地开发
 
-要求 Node.js `24.19.0`（见 `.node-version`）及 npm。
-
-V2 运行时构建还需要 Rust `1.100.0` 和原生 C/C++ 工具链；Windows 使用 MSVC C++ Build Tools。启动与打包命令会自动构建，发行包自带对应平台的运行时。
+需要 Node.js `24.19.0`、Rust `1.100.0`，以及 Tauri 所需的原生工具链和系统库。
+Windows 使用 MSVC Build Tools，Linux 还需要 ALSA 开发头文件。
 
 ```bash
 npm install
-npm start
+npm run dev
 ```
 
 提交前运行：
 
 ```bash
-npm exec tsc -- --noEmit --pretty false
-npm exec eslint -- ./src
-npm test
+npm run check
+npm run build:web
+cargo build -p baka-music-desktop
 ```
 
-涉及窗口、preload、IPC、服务、native 或打包的变更还需运行：
-
-```bash
-npm run package
-npm run smoke:package
-```
-
-更多脚本与仓库边界见 [`AGENTS.md`](AGENTS.md)，版本变化见 [`changelog.md`](changelog.md)。
+`npm run build` 生成内嵌前端资源的 Windows 安装包。若单独构建生产版宿主，先运行
+`npm run build:web`，再运行 `cargo build --release -p baka-music-desktop --features custom-protocol`。
+`npm run prepare:release` 准备应用许可文件，AV3A 模型编译内置于应用。
 
 ## 架构
 
-```text
-src/main/               Electron 主进程与系统能力
-src/preload/            contextBridge 安全边界
-src/renderer/           主窗口 React 应用
-src/renderer-lrc/       桌面歌词窗口
-src/renderer-minimode/  迷你模式窗口
-src/shared/             跨进程契约与能力模块
-src/webworkers/         utilityProcess 后台任务
-src/amll-core/          AMLL 上游同步区
-res/                    语言、服务与运行时资源
-```
-
-Renderer 默认关闭 Node integration，并通过最小化 preload 接口调用主进程；插件、下载、文件任务及媒体服务运行在隔离进程中。生产包启用 ASAR 完整性与 Electron fuses。
+Tauri 宿主管理播放、存储、系统集成和插件执行，React 窗口通过类型化命令与事件访问宿主。
+音频使用 Rust 后端、代次校验与有界流式缓冲；普通视频使用 WebView，杜比视界采用系统
+HEVC、RPU 和 GPU 管线。插件在 QuickJS 沙箱中按声明能力执行，不能使用 Node/npm 全局对象。
+AMLL 上游同步区保持完整。
 
 ## 第三方与许可
 

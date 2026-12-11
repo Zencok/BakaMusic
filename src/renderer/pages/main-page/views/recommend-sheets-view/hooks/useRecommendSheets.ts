@@ -7,5 +7,5 @@ export default function useRecommendSheets(plugin: IPlugin.IPluginDelegate, tag:
         (cursor) => PluginManager.invoke(plugin, "discovery.playlists", { tag, cursor, limit: 50 }),
         undefined, [], tag !== null,
     );
-    return [load, snapshot.items, snapshot.status] as const;
+    return [load, snapshot.items, snapshot.status, snapshot.error] as const;
 }

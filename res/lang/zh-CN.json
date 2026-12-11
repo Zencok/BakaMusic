@@ -586,7 +586,7 @@
         "size_unknown": "未知大小",
         "captions": "字幕",
         "no_source": "该歌曲没有可用 MV",
-        "native_active": "正在使用 libmpv 播放"
+        "native_active": "正在使用 Rust 音频引擎播放"
     },
     "music_detail": {
         "search_lyric": "搜索歌词",

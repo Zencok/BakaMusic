@@ -16,7 +16,7 @@ export default function RemoteSheet() {
     const savedSheet = starredSheets.find((item) => item.platform === platform && item.id === targetId) as IMusic.IMusicSheetItem | undefined;
     const importedSheet = savedSheet?.isImported ? savedSheet : routeState?.sheetItem;
 
-    const [state, sheetItem, musicList, getSheetDetail] = usePluginSheetMusicList(
+    const [state, sheetItem, musicList, getSheetDetail, error] = usePluginSheetMusicList(
         platform ?? "",
         id ?? "",
         importedSheet,
@@ -26,6 +26,7 @@ export default function RemoteSheet() {
             musicSheet={sheetItem}
             musicList={musicList}
             state={state}
+            error={error}
             onLoadMore={() => {
                 getSheetDetail();
             }}

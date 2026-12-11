@@ -671,6 +671,25 @@ async fn encoded_codecs_ranges_and_release_remain_scoped() {
         );
     }
 }
+
+#[test]
+fn ac4_description_is_preserved_when_removing_encryption() {
+    // Container-only fixture: substitute a bounded opaque DSI, without claiming
+    // these synthetic packets contain decodable AC-4 audio.
+    let fixture = fixture("tone-eac3.m4a", 4);
+    let mut data = fixture.media[..fixture.init as usize].to_vec();
+    let codec_at = data.windows(4).position(|v| v == b"ec-3").unwrap();
+    data[codec_at..codec_at + 4].copy_from_slice(b"ac-4");
+    let config_at = data.windows(4).position(|v| v == b"dec3").unwrap();
+    data[config_at..config_at + 4].copy_from_slice(b"dac4");
+    let init = mp4::Init::parse(&data).unwrap();
+    assert_eq!(init.codec, "ac-4");
+    assert!(init.moov.windows(4).any(|v| v == b"ac-4"));
+    assert!(init.moov.windows(4).any(|v| v == b"dac4"));
+    assert!(!init.moov.windows(4).any(|v| v == b"sinf"));
+    data[config_at..config_at + 4].copy_from_slice(b"xxxx");
+    assert!(mp4::Init::parse(&data).is_err());
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn provider_revocation_and_clear_deny_existing_sessions() {
     let server = server(fixture("tone-aac.m4a", 8)).await;

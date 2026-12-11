@@ -105,6 +105,10 @@ export function isQualitySelectPopoverOpen() {
     return popoverStore.getValue() != null;
 }
 
+export function useQualitySelectPopoverOpen() {
+    return popoverStore.useSelector((value) => value != null);
+}
+
 export default function QualitySelectPopover() {
     const { t } = useTranslation();
     const popoverState = popoverStore.useValue();

@@ -1,0 +1,16 @@
+[package]
+name = "baka-dsd"
+description = "Pure-Rust DSF, DSDIFF (.dff), and DST lossless DSD streaming decoder to float PCM."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dsd-dst = "0.1.0"
+dsd-file = "0.1.0"
+dsd2pcm = { version = "0.2.1", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+dsd-file = { version = "0.1.0", features = ["write"] }

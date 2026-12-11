@@ -29,12 +29,14 @@ import { dlnaDeviceStore } from "./dlna-store";
 import type { DlnaDevice } from "@shared/dlna/common";
 import logger from "@shared/logger/renderer";
 import voidCallback from "@/common/void-callback";
+import { toast } from "react-toastify";
 import { delay } from "@/common/time-util";
 import { createUniqueMap } from "@/common/unique-map";
 import { getLinkedLyric } from "@renderer/core/link-lyric";
 import { fsUtil } from "@shared/utils/renderer";
 import PluginManager from "@shared/plugin-manager/renderer";
 import nativePlayback from "@shared/native-playback/renderer";
+import isLocalMusic from "@/renderer/utils/is-local-music";
 import {
     recordListeningDuration,
     recordPlayback,
@@ -48,10 +50,12 @@ import {
     bindMediaToPlugin,
     buildPlayByIdMusicItem,
     createMusicIdentifierBase,
+    extractLocalTrackPath,
     getPrefetchedMediaSource,
     invalidatePrefetchedMediaSources,
     getMediaPluginDelegate,
     matchesMusicIdentifier,
+    normalizeNativeSourceUrl,
     IPluginDelegateReference,
 } from "./plugin-media";
 import { shouldPersistPlaybackProgress } from "./progress-persistence";
@@ -221,6 +225,10 @@ class TrackPlayer {
 
     private lyricLoadAbortController: AbortController | null = null;
 
+    private consecutiveErrorSkips = 0;
+
+    private autoSkippingOnError = false;
+
     /** 用户选择的输出设备（空字符串表示跟随系统默认）。 */
     private preferredSinkId = "";
 
@@ -344,10 +352,22 @@ class TrackPlayer {
             const needSkip = AppConfig.getConfig("playMusic.playError") === "skip";
 
             this.resetProgress();
-            if (errorMusicItem && this.musicQueue.length > 1 && needSkip) {
+            this.consecutiveErrorSkips += 1;
+            const queueLength = this.musicQueue.length;
+            if (
+                errorMusicItem
+                && queueLength > 1
+                && needSkip
+                && this.consecutiveErrorSkips < queueLength
+            ) {
                 await delay(500);
                 if (this.isCurrentMusic(errorMusicItem)) {
-                    this.skipToNext();
+                    this.autoSkippingOnError = true;
+                    try {
+                        this.skipToNext();
+                    } finally {
+                        this.autoSkippingOnError = false;
+                    }
                 }
             }
         });
@@ -634,6 +654,9 @@ class TrackPlayer {
         if (this.pluginMigrationActive) {
             return;
         }
+        if (!this.autoSkippingOnError) {
+            this.consecutiveErrorSkips = 0;
+        }
         const { refreshSource, restartOnSameMedia = true, seekTo, quality: intendedQuality } = options;
         if (index === -1 && this.musicQueue.length === 0) {
             // 播放列表为空
@@ -858,6 +881,7 @@ class TrackPlayer {
         if (this.pluginMigrationActive) {
             return;
         }
+        this.consecutiveErrorSkips = 0;
         this.cancelMediaLoad();
         this.cancelLyricLoad();
         this.audioController.reset();
@@ -1144,18 +1168,14 @@ class TrackPlayer {
             let mediaSource: IPlugin.IMediaSourceResult | null = null;
             let realQuality = quality;
 
-            const downloadedData = getInternalData<IMusic.IMusicItemInternalData>(
+            const directResolved = await this.resolveDirectMediaSource(
                 currentMusic,
-                "downloadData",
+                quality,
+                signal,
             );
-            if (
-                downloadedData
-                && await this.withAbort(fsUtil.isFile(downloadedData.path), signal)
-            ) {
-                realQuality = downloadedData.quality;
-                mediaSource = {
-                    url: fsUtil.addFileScheme(downloadedData.path),
-                };
+            if (directResolved) {
+                realQuality = directResolved.quality;
+                mediaSource = directResolved.mediaSource;
             } else {
                 const resolved = await resolveMediaSourceWithFallback({
                     musicItem: currentMusic,
@@ -1235,6 +1255,7 @@ class TrackPlayer {
             await this.audioController.setSinkId(deviceId);
         } catch (e) {
             logger.logError("设置音频输出设备失败", toError(e));
+            toast.error(toError(e).message);
         }
     }
 
@@ -1354,6 +1375,7 @@ class TrackPlayer {
             await this.audioController.setAudioExclusive?.(enabled);
         } catch (e) {
             logger.logError("设置 WASAPI 独占模式失败", toError(e));
+            toast.error(toError(e).message);
         }
     }
 
@@ -1496,6 +1518,57 @@ class TrackPlayer {
     }
 
 
+    private async resolveDirectMediaSource(
+        musicItem: IMusic.IMusicItem,
+        quality: IMusic.IQualityKey,
+        signal: AbortSignal,
+    ): Promise<{
+        quality: IMusic.IQualityKey;
+        mediaSource: IPlugin.IMediaSourceResult | null;
+    } | null> {
+        // 1. 判断是否已下载（原生音频引擎直接读取真实本地路径，不能转为 WebView 的 asset URL）。
+        const downloadedData = getInternalData<IMusic.IMusicItemInternalData>(
+            musicItem,
+            "downloadData",
+        );
+        if (downloadedData) {
+            const { quality: downloadedQuality, path: _path } = downloadedData;
+            if (await this.withAbort(fsUtil.isFile(_path), signal)) {
+                return {
+                    quality: downloadedQuality,
+                    mediaSource: {
+                        url: normalizeNativeSourceUrl(_path),
+                    },
+                };
+            }
+        }
+
+        // 2. 本地音乐不走在线插件换源链路，直接解析本地文件。
+        if (isLocalMusic(musicItem)) {
+            const resolved = await this.withAbort(
+                PluginManager.invoke(
+                    getMediaPluginDelegate(musicItem),
+                    "media.resolve",
+                    { entity: musicItem, quality },
+                ).catch(() => null),
+                signal,
+            );
+            const fallbackPath = extractLocalTrackPath(musicItem);
+            const url = resolved?.url ? normalizeNativeSourceUrl(resolved.url) : fallbackPath;
+            return {
+                quality,
+                mediaSource: url
+                    ? {
+                        ...(resolved ?? {}),
+                        url,
+                    }
+                    : null,
+            };
+        }
+
+        return null;
+    }
+
     private async fetchMediaSource(
         musicItem: IMusic.IMusicItem,
         quality: IMusic.IQualityKey | undefined,
@@ -1512,23 +1585,13 @@ class TrackPlayer {
         let mediaSource: IPlugin.IMediaSourceResult | null = null;
         let realQuality: IMusic.IQualityKey = qualityOrder[0] ?? quality ?? defaultQuality;
 
-        // 1. 判断是否已下载
-        const downloadedData = getInternalData<IMusic.IMusicItemInternalData>(
+        const directResolved = await this.resolveDirectMediaSource(
             musicItem,
-            "downloadData",
+            realQuality,
+            signal,
         );
-        if (downloadedData) {
-            const { quality, path: _path } = downloadedData;
-            if (await this.withAbort(fsUtil.isFile(_path), signal)) {
-                return {
-                    quality,
-                    mediaSource: {
-                        url: fsUtil.addFileScheme(_path),
-                    },
-                };
-            } else {
-                // TODO 删除
-            }
+        if (directResolved) {
+            return directResolved;
         }
 
         // Listening recognition and other quick-play entry points may have
@@ -1701,6 +1764,9 @@ class TrackPlayer {
     }
 
     private setPlayerState(playerState: PlayerState) {
+        if (playerState === PlayerState.Playing) {
+            this.consecutiveErrorSkips = 0;
+        }
         if (
             this.playerState === PlayerState.Playing &&
             playerState !== PlayerState.Playing

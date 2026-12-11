@@ -9,6 +9,7 @@ import Loading from "@/renderer/components/Loading";
 import useSearch from "../../hooks/useSearch";
 import SwitchCase from "@/renderer/components/SwitchCase";
 import SheetResult from "./SheetResult";
+import ErrorAlert from "@/renderer/components/ErrorAlert";
 
 type SearchAction = ReturnType<typeof useSearch>;
 
@@ -54,6 +55,12 @@ function SearchResultBodyComponent(props: ISearchResultBodyProps) {
 
     return (
         <>
+            <ErrorAlert
+                message={currentResult?.error}
+                onRetry={pluginHash ? () => {
+                    void search(data.length ? undefined : query, type, pluginHash);
+                } : undefined}
+            ></ErrorAlert>
             <Condition
                 condition={
                     currentResult?.state !== RequestStateCode.PENDING_FIRST_PAGE ||

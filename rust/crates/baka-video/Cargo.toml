@@ -1,0 +1,17 @@
+[package]
+name = "baka-video"
+description = "Native Dolby Vision SDR playback and audio-clock scheduling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baka-audio-engine.workspace = true
+baka-playback.workspace = true
+baka-dovi-core = { git = "https://github.com/Zencok/baka-dovi", rev = "314dd4c4309b05d97609f7cfe92750ac9292a837" }
+baka-dovi-container = { git = "https://github.com/Zencok/baka-dovi", rev = "314dd4c4309b05d97609f7cfe92750ac9292a837" }
+baka-dovi-hwdec = { git = "https://github.com/Zencok/baka-dovi", rev = "314dd4c4309b05d97609f7cfe92750ac9292a837" }
+baka-dovi-gpu = { git = "https://github.com/Zencok/baka-dovi", rev = "314dd4c4309b05d97609f7cfe92750ac9292a837" }
+wgpu = "24"
+tokio = { version = "1", features = ["sync", "rt", "time"] }

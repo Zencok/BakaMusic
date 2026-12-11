@@ -59,7 +59,7 @@ impl DownloadManager {
 }
 
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = baka_plugin_host::http_client_builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(300));
     if let Some(proxy) = proxy_url.filter(|s| !s.trim().is_empty()) {
@@ -518,4 +518,18 @@ pub fn overwrite_embedded_lyric(file_path: &str, lyric_content: &str) -> Result<
     tag.insert_text(ItemKey::Lyrics, lyric_content.to_owned());
     tag.save_to_path(audio_path, WriteOptions::default())
         .map_err(|e| format!("failed to save embedded lyric: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn http_clients_build_without_global_tls_provider() {
+        for proxy in [None, Some("http://127.0.0.1:7890")] {
+            let client = build_http_client(proxy).expect("explicit TLS configuration");
+            assert!(client.get("https://example.com/cover.jpg").build().is_ok());
+        }
+        assert!(build_http_client(Some("http://[")).is_err());
+    }
 }

@@ -416,10 +416,8 @@ html[data-ui-style="glass"] {
   .music-bar-motion-layer {
     opacity: 1;
     visibility: visible;
-    transform: translate3d(0, 0, 0);
+    transform: none;
     transform-origin: center bottom;
-    backface-visibility: hidden;
-    will-change: transform, opacity;
     transition:
       opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
       transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -441,7 +439,7 @@ html[data-ui-style="glass"] {
     .music-bar-motion-layer {
       opacity: 0;
       visibility: hidden;
-      transform: translate3d(0, 12px, 0);
+      transform: translateY(12px);
       pointer-events: none;
       transition:
         opacity 150ms cubic-bezier(0.4, 0, 1, 1),
@@ -465,7 +463,7 @@ html[data-ui-style="glass"] {
     .music-bar-motion-layer {
       opacity: 1;
       visibility: visible;
-      transform: translate3d(0, 0, 0);
+      transform: none;
       pointer-events: auto;
     }
 

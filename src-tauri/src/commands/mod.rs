@@ -4,7 +4,7 @@ use crate::{
     dlna::{DlnaCommand, DlnaDeviceInfo, DlnaSnapshot},
     downloader::{self, DownloadFileRequest, FetchedCoverImage, PostprocessPayload},
     platform,
-    state::{AppState, EVENT_NOW_PLAYING, EVENT_PLAYBACK_SNAPSHOT, NowPlayingState},
+    state::{AppState, EVENT_NOW_PLAYING, NowPlayingState},
     themepack::{self, ThemeContents},
     updater::{self, UpdateCheckResult},
     webdav::{self, WebdavConnection},
@@ -1084,7 +1084,6 @@ pub async fn playback_devices(
 
 #[tauri::command]
 pub async fn playback_command(
-    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
     command: PlaybackCommand,
@@ -1095,7 +1094,8 @@ pub async fn playback_command(
         .send(command)
         .await
         .map_err(|e| CommandError::new(e.code, e.message))?;
-    let _ = app.emit(EVENT_PLAYBACK_SNAPSHOT, &snapshot);
+    // The native backend publishes before completing each command. Publishing
+    // its reply again could overwrite a newer callback from the same source.
     Ok(snapshot)
 }
 
@@ -1125,37 +1125,60 @@ pub fn playback_publish_now_playing(
 // Window controls
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
-pub fn window_toggle(app: AppHandle, window: WebviewWindow, label: String) -> CmdResult<bool> {
-    assert_window(&window, &["main", "minimode"])?;
+pub(crate) async fn change_window_visibility(
+    app: AppHandle,
+    label: String,
+    requested: Option<bool>,
+) -> CmdResult<bool> {
+    change_window_visibility_then(app, label, requested, |_, _| Ok(())).await
+}
+
+pub(crate) async fn change_window_visibility_then(
+    app: AppHandle,
+    label: String,
+    requested: Option<bool>,
+    on_changed: impl FnOnce(&AppHandle, bool) -> CmdResult<()> + Send + 'static,
+) -> CmdResult<bool> {
     if !matches!(label.as_str(), "lyrics" | "minimode" | "main") {
         return Err(CommandError::new("invalid_params", "Unknown window label"));
     }
-    let target = if let Some(existing) = app.get_webview_window(&label) {
-        existing
-    } else if label != "main" {
-        crate::ensure_aux_window(&app, &label)
-            .map_err(|e| CommandError::new("window_error", e))?
-    } else {
-        return Err(CommandError::new("window_missing", "Window 'main' not found"));
-    };
-    let visible = target
-        .is_visible()
-        .map_err(|e| CommandError::new("window_error", e.to_string()))?;
-    if visible {
-        target
-            .hide()
-            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
-        Ok(false)
-    } else {
-        target
-            .show()
-            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
-        if label == "main" {
-            let _ = target.set_focus();
+    tauri::async_runtime::spawn_blocking(move || {
+        static AUX_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = (label != "main").then(|| AUX_WINDOWS.lock().unwrap_or_else(|p| p.into_inner()));
+        let window_error = |error: tauri::Error| CommandError::new("window_error", error.to_string());
+        let target = match app.get_webview_window(&label) {
+            Some(existing) => existing,
+            None if requested == Some(false) => return Ok(false),
+            None if label != "main" => crate::ensure_aux_window(&app, &label)
+                .map_err(|error| CommandError::new("window_error", error))?,
+            None => return Err(CommandError::new("window_missing", "Window 'main' not found")),
+        };
+        let visible = match requested {
+            Some(value) => value,
+            None => !target.is_visible().map_err(window_error)?,
+        };
+        if visible {
+            target.show().map_err(window_error)?;
+            if requested.is_some() {
+                target.unminimize().map_err(window_error)?;
+            }
+            if label == "main" {
+                target.set_focus().map_err(window_error)?;
+            }
+        } else {
+            target.hide().map_err(window_error)?;
         }
-        Ok(true)
-    }
+        on_changed(&app, visible)?;
+        Ok(visible)
+    })
+    .await
+    .map_err(|error| CommandError::new("window_error", error.to_string()))?
+}
+
+#[tauri::command]
+pub async fn window_toggle(app: AppHandle, window: WebviewWindow, label: String) -> CmdResult<bool> {
+    assert_window(&window, &["main", "minimode"])?;
+    change_window_visibility(app, label, None).await
 }
 
 #[tauri::command]
@@ -1173,43 +1196,14 @@ pub fn window_set_lyrics_click_through(
 }
 
 #[tauri::command]
-pub fn window_set_visible(
+pub async fn window_set_visible(
     app: AppHandle,
     window: WebviewWindow,
     label: String,
     visible: bool,
 ) -> CmdResult<bool> {
     assert_window(&window, &["main", "lyrics", "minimode"])?;
-    if !matches!(label.as_str(), "lyrics" | "minimode" | "main") {
-        return Err(CommandError::new("invalid_params", "Unknown window label"));
-    }
-    let target = match app.get_webview_window(&label) {
-        Some(existing) => existing,
-        None if !visible => return Ok(false),
-        None if label != "main" => crate::ensure_aux_window(&app, &label)
-            .map_err(|e| CommandError::new("window_error", e))?,
-        None => {
-            return Err(CommandError::new(
-                "window_missing",
-                format!("Window '{label}' not found"),
-            ));
-        }
-    };
-    if visible {
-        target
-            .show()
-            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
-        let _ = target.unminimize();
-        if label == "main" {
-            let _ = target.set_focus();
-        }
-        Ok(true)
-    } else {
-        target
-            .hide()
-            .map_err(|e| CommandError::new("window_error", e.to_string()))?;
-        Ok(false)
-    }
+    change_window_visibility(app, label, Some(visible)).await
 }
 
 #[tauri::command]
@@ -1747,177 +1741,14 @@ pub async fn download_overwrite_lyric(
 pub async fn download_transcode(
     window: WebviewWindow,
     file_path: String,
-    options: baka_mpv_worker::transcode::TranscodeOptions,
-) -> CmdResult<baka_mpv_worker::transcode::TranscodeResult> {
+    options: crate::transcode::TranscodeOptions,
+) -> CmdResult<crate::transcode::TranscodeResult> {
     assert_window(&window, &["main"])?;
-    use baka_mpv_worker::transcode::{
-        TranscodeResult, build_output_path, is_mp4_family_container, probe_mp4_audio_codec,
-        resolve_transcode_target,
-    };
-
-    let input_path = PathBuf::from(&file_path);
-    if !input_path.is_file() || options.mode != "auto" || !is_mp4_family_container(&input_path) {
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name: None,
-            format: None,
-            error: None,
-        });
-    }
-
-    let probe_path = input_path.clone();
-    let codec_name = tokio::task::spawn_blocking(move || probe_mp4_audio_codec(&probe_path))
-        .await
-        .ok()
-        .flatten();
-
-    let Some(target) = resolve_transcode_target(&input_path, codec_name.as_deref(), &options)
-    else {
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: None,
-            error: None,
-        });
-    };
-
-    let Some(worker_exe) = baka_mpv_worker::discover_worker_executable() else {
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: None,
-            error: Some("baka-mpv-worker executable not found for transcoding".into()),
-        });
-    };
-    let Some(mpv_lib) = baka_mpv_worker::discover_mpv_library() else {
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: None,
-            error: Some("libmpv runtime not found for transcoding".into()),
-        });
-    };
-    let mpv_dir = mpv_lib
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let final_output = build_output_path(&input_path, target.extension);
-    let temp_output = PathBuf::from(format!(
-        "{}.transcoding.{}",
-        final_output.to_string_lossy(),
-        target.extension
-    ));
-    let _ = tokio::fs::remove_file(&temp_output).await;
-
-    let mut cmd = tokio::process::Command::new(&worker_exe);
-    cmd.env("BAKAMUSIC_MPV_DIR", &mpv_dir)
-        .arg("--transcode")
-        .arg(&input_path)
-        .arg(&temp_output)
-        .arg(target.format)
-        .arg(target.encoder)
-        .arg(&target.encoder_options);
-    #[cfg(target_os = "macos")]
-    {
-        let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
-        let combined = if existing.is_empty() {
-            mpv_dir.to_string_lossy().into_owned()
-        } else {
-            format!("{}:{existing}", mpv_dir.display())
-        };
-        cmd.env("DYLD_LIBRARY_PATH", combined);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
-        let combined = if existing.is_empty() {
-            mpv_dir.to_string_lossy().into_owned()
-        } else {
-            format!("{}:{existing}", mpv_dir.display())
-        };
-        cmd.env("LD_LIBRARY_PATH", combined);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let output = match cmd.output().await {
-        Ok(o) => o,
-        Err(err) => {
-            let _ = tokio::fs::remove_file(&temp_output).await;
-            return Ok(TranscodeResult {
-                file_path,
-                transcoded: false,
-                codec_name,
-                format: Some(target.format.to_owned()),
-                error: Some(format!("failed to spawn transcode worker: {err}")),
-            });
-        }
-    };
-
-    if !output.status.success() {
-        let _ = tokio::fs::remove_file(&temp_output).await;
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: Some(target.format.to_owned()),
-            error: Some(if stderr.is_empty() {
-                format!("transcode worker exited with {}", output.status)
-            } else {
-                stderr
-            }),
-        });
-    }
-
-    let valid_size = tokio::fs::metadata(&temp_output)
-        .await
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
-    if !valid_size {
-        let _ = tokio::fs::remove_file(&temp_output).await;
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: Some(target.format.to_owned()),
-            error: Some("transcode produced empty output".into()),
-        });
-    }
-
-    if final_output.exists() && final_output != input_path {
-        let _ = tokio::fs::remove_file(&final_output).await;
-    }
-    if let Err(err) = tokio::fs::rename(&temp_output, &final_output).await {
-        let _ = tokio::fs::remove_file(&temp_output).await;
-        return Ok(TranscodeResult {
-            file_path,
-            transcoded: false,
-            codec_name,
-            format: Some(target.format.to_owned()),
-            error: Some(format!("failed to finalize transcoded file: {err}")),
-        });
-    }
-
-    if options.delete_source && final_output != input_path {
-        let _ = tokio::fs::remove_file(&input_path).await;
-    }
-
-    Ok(TranscodeResult {
-        file_path: final_output.to_string_lossy().into_owned(),
-        transcoded: true,
-        codec_name,
-        format: Some(target.format.to_owned()),
-        error: None,
+    tokio::task::spawn_blocking(move || {
+        crate::transcode::transcode_file(std::path::Path::new(&file_path), &options)
     })
+    .await
+    .map_err(|error| CommandError::new("transcode_error", error.to_string()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2129,17 +1960,10 @@ pub fn window_set_material(
     assert_window(&window, &["main"])?;
     #[cfg(target_os = "windows")]
     {
-        if enabled {
-            let tint = if scheme.as_deref() == Some("dark") {
-                Some((18, 24, 42, 190))
-            } else {
-                Some((244, 247, 255, 195))
-            };
-            Ok(window_vibrancy::apply_acrylic(&window, tint).is_ok())
-        } else {
-            let _ = window_vibrancy::clear_acrylic(&window);
-            Ok(false)
-        }
+        // Legacy Win32 SetWindowCompositionAttribute acrylic causes severe DWM/WebView2
+        // compositing lag on Windows 10/11. Built-in CSS glass surfaces handle styling cleanly.
+        let _ = (window_vibrancy::clear_acrylic(&window), enabled, scheme);
+        Ok(false)
     }
     #[cfg(target_os = "macos")]
     {

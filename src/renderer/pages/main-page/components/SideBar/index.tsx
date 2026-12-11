@@ -152,7 +152,10 @@ export default function SideBar() {
     }>;
 
     return (
-        <aside className="side-bar-container">
+        <aside
+            className="side-bar-container"
+            onContextMenuCapture={(event) => event.preventDefault()}
+        >
             <div className="side-bar-scroll-region">
                 <div className="side-bar-navigation">
                     {navigationGroups.map((group) => (

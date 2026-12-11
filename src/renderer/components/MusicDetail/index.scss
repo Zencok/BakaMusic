@@ -23,7 +23,6 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     isolation: isolate;
-    -webkit-app-region: no-drag;
 
     // Page open/close: full-height sheet that expands upward from the bottom edge
     // (music bar handoff). Page motion stays on the container; the only child
@@ -48,21 +47,6 @@
 
     &[data-page-motion="hidden"] {
         display: none;
-    }
-
-    // keepMounted leaves this overlay on top of the app. Electron drag hit-testing
-    // ignores pointer-events/inert, so every drag region must be withdrawn while
-    // hidden — and exit fill ends at visibility:hidden so the layer cannot steal
-    // title-bar drags after close.
-    &[data-page-motion="enter"],
-    &.music-detail--exit,
-    &[inert] {
-        -webkit-app-region: no-drag !important;
-
-        &,
-        & * {
-            -webkit-app-region: no-drag !important;
-        }
     }
 
     // Promote compositing while immersive or page sheet motion is in flight.
@@ -465,18 +449,7 @@
     // Extend through shell padding so the full top chrome remains draggable.
     margin: -28px -32px 0;
     padding: 28px 32px 0;
-    -webkit-app-region: drag !important;
-}
-
-// Native drag hit-testing resolves by paint order, so this layer must sit above
-// every topbar child: the whole strip is then draggable and each control carves
-// its own hole below. A painted box is required or the region is not emitted.
-.music-detail-topbar-drag-region {
-    position: absolute;
-    inset: 0;
-    z-index: 5;
-    background: rgba(0, 0, 0, 0.001);
-    -webkit-app-region: drag !important;
+    -webkit-app-region: no-drag;
 }
 
 .music-detail-topbar {
@@ -487,7 +460,6 @@
     gap: 18px;
     opacity: 1;
     transform-origin: top center;
-    -webkit-app-region: drag !important;
     transition:
         opacity 220ms ease 40ms,
         transform 320ms var(--md-ease-out) 20ms;
@@ -505,8 +477,6 @@
     min-width: 0;
 }
 
-// Sits above the drag layer but declares no app-region, so it neither punches a
-// hole nor blocks dragging: only the controls inside it opt out.
 .music-detail-topbar-right {
     position: relative;
     z-index: 6;

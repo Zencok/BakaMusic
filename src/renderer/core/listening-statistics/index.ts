@@ -315,13 +315,14 @@ export async function migrateListeningStatisticsChecked(
 
 export function useListeningStatistics() {
     const statistics = listeningStatisticsStore.useValue();
+    const { entries, recentKeys } = statistics;
     const recentEntries = useMemo(
-        () => getRecentListeningEntries(statistics),
-        [statistics],
+        () => getRecentListeningEntries({ entries, recentKeys }),
+        [entries, recentKeys],
     );
     const mostPlayedEntries = useMemo(
-        () => getMostPlayedEntries(statistics),
-        [statistics],
+        () => getMostPlayedEntries({ entries }),
+        [entries],
     );
 
     return {

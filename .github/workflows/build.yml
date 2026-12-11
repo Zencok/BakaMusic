@@ -53,6 +53,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run test:video
+      - run: npm run test:plugins
       - run: npm run build:web
       - run: cargo test --workspace
-      - run: cargo build -p baka-mpv-worker -p baka-music-desktop
+      - run: cargo build --release -p baka-music-desktop --features custom-protocol
+      - name: Verify embedded frontend assets
+        shell: bash
+        run: target/release/baka-music-desktop${{ runner.os == 'Windows' && '.exe' || '' }} --verify-release-assets "$RUNNER_TEMP/baka-release-assets.json"

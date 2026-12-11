@@ -1,5 +1,5 @@
 import "./index.scss";
-import { MeshGradientRenderer } from "@amll-core/bg-render/mesh-renderer/index";
+import ClassicAmlLBackground from "./background";
 import { isPlaybackActive, RepeatMode } from "@/common/constant";
 import { secondsToDuration } from "@/common/time-util";
 import SvgAsset from "@/renderer/components/SvgAsset";
@@ -23,13 +23,12 @@ import trackPlayer from "@renderer/core/track-player";
 import {
     useCurrentMusic,
     usePlayerState,
-    useProgress,
+    useProgressWhenActive,
     useQuality,
     useRepeatMode,
     useVolume,
 } from "@renderer/core/track-player/hooks";
 import AppConfig from "@shared/app-config/renderer";
-import nodeRuntime from "@shared/node-runtime/renderer";
 import { appUtil, appWindowUtil } from "@shared/utils/renderer";
 import {
     useCallback,
@@ -68,60 +67,6 @@ interface IClassicAmlLDetailProps {
     onClose: () => void;
 }
 
-const MAX_MESH_ARTWORK_CACHE_SIZE = 8;
-const meshArtworkCache = new Map<string, Promise<string> | string>();
-
-function cacheMeshArtwork(key: string, value: Promise<string> | string) {
-    if (meshArtworkCache.has(key)) {
-        meshArtworkCache.delete(key);
-    }
-    meshArtworkCache.set(key, value);
-    while (meshArtworkCache.size > MAX_MESH_ARTWORK_CACHE_SIZE) {
-        const oldestKey = meshArtworkCache.keys().next().value;
-        if (typeof oldestKey !== "string") {
-            break;
-        }
-        meshArtworkCache.delete(oldestKey);
-    }
-}
-
-async function resolveMeshArtwork(artwork: string) {
-    if (!/^https?:\/\//i.test(artwork)) {
-        return artwork;
-    }
-
-    const cached = meshArtworkCache.get(artwork);
-    if (typeof cached === "string") {
-        cacheMeshArtwork(artwork, cached);
-        return cached;
-    }
-    if (cached) {
-        return cached;
-    }
-
-    const task = nodeRuntime.fetchCoverImage(artwork, "compatible-jpeg")
-        .then(({ dataBase64, mimeType }) => `data:${mimeType};base64,${dataBase64}`)
-        .catch(() => artwork);
-    cacheMeshArtwork(artwork, task);
-    const result = await task;
-    cacheMeshArtwork(artwork, result);
-    return result;
-}
-
-function loadMeshArtwork(artwork: string) {
-    return new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.decoding = "async";
-        if (/^https?:\/\//i.test(artwork)) {
-            image.crossOrigin = "anonymous";
-            image.referrerPolicy = "no-referrer";
-        }
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("Failed to decode mesh artwork"));
-        image.src = artwork;
-    });
-}
-
 function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
 }
@@ -131,112 +76,6 @@ function formatClassicDuration(seconds: number) {
         return `-${secondsToDuration(Math.abs(seconds))}`;
     }
     return secondsToDuration(seconds);
-}
-
-function ClassicAmlLBackground({ active, artwork }: Pick<
-    IClassicAmlLDetailProps,
-    "active" | "artwork"
->) {
-    const hostRef = useRef<HTMLDivElement>(null);
-    const rendererRef = useRef<MeshGradientRenderer | null>(null);
-    const artworkRequestRef = useRef(0);
-    const activeRef = useRef(active);
-    const [rendererReady, setRendererReady] = useState(false);
-    activeRef.current = active;
-
-    const syncAnimation = useCallback(() => {
-        const renderer = rendererRef.current;
-        if (!renderer) {
-            return;
-        }
-        renderer.setStaticMode(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-        if (activeRef.current && document.visibilityState === "visible") {
-            renderer.resume();
-        } else {
-            renderer.pause();
-        }
-    }, []);
-
-    useEffect(() => {
-        const host = hostRef.current;
-        if (!host) {
-            return;
-        }
-
-        try {
-            const canvas = document.createElement("canvas");
-            canvas.style.pointerEvents = "none";
-            canvas.style.zIndex = "1";
-            canvas.style.contain = "strict";
-            const renderer = new MeshGradientRenderer(canvas);
-            renderer.setRenderScale(1);
-            renderer.setFPS(60);
-            renderer.setFlowSpeed(1);
-            renderer.setHasLyric(true);
-            host.appendChild(canvas);
-            rendererRef.current = renderer;
-        } catch {
-            rendererRef.current = null;
-        }
-
-        return () => {
-            rendererRef.current?.dispose();
-            rendererRef.current = null;
-        };
-    }, []);
-
-    useEffect(() => {
-        const requestId = ++artworkRequestRef.current;
-        setRendererReady(false);
-        void resolveMeshArtwork(artwork).then(async (meshArtworkSource) => {
-            const renderer = rendererRef.current;
-            if (!renderer || requestId !== artworkRequestRef.current) {
-                return;
-            }
-
-            const meshArtwork = await loadMeshArtwork(meshArtworkSource);
-            if (renderer !== rendererRef.current || requestId !== artworkRequestRef.current) {
-                meshArtwork.src = "";
-                return;
-            }
-
-            try {
-                await renderer.setAlbum(meshArtwork);
-            } finally {
-                meshArtwork.src = "";
-            }
-            syncAnimation();
-            if (requestId === artworkRequestRef.current) {
-                setRendererReady(true);
-            }
-        }).catch(() => undefined);
-
-        return () => {
-            if (requestId === artworkRequestRef.current) {
-                artworkRequestRef.current += 1;
-            }
-        };
-    }, [artwork, syncAnimation]);
-
-    useEffect(() => {
-        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-        syncAnimation();
-        document.addEventListener("visibilitychange", syncAnimation);
-        reducedMotion.addEventListener("change", syncAnimation);
-        return () => {
-            document.removeEventListener("visibilitychange", syncAnimation);
-            reducedMotion.removeEventListener("change", syncAnimation);
-        };
-    }, [active, syncAnimation]);
-
-    return (
-        <div
-            ref={hostRef}
-            className="classic-amll-background"
-            data-renderer-ready={rendererReady ? "true" : "false"}
-            aria-hidden="true"
-        ></div>
-    );
 }
 
 interface IClassicSliderProps {
@@ -705,8 +544,8 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
     );
 }
 
-function ClassicProgress({ qualityLabel }: Pick<IClassicAmlLDetailProps, "qualityLabel">) {
-    const { currentTime, duration } = useProgress();
+function ClassicProgress({ active, qualityLabel }: Pick<IClassicAmlLDetailProps, "active" | "qualityLabel">) {
+    const { currentTime, duration } = useProgressWhenActive(active);
     const [showRemaining, setShowRemaining] = useState(false);
     const { t } = useTranslation();
     const canSeek = Number.isFinite(duration) && duration > 0;
@@ -961,6 +800,7 @@ function ClassicWindowControls({ active }: Pick<IClassicAmlLDetailProps, "active
     return (
         <div
             className="classic-amll-window-controls"
+            data-tauri-drag-region="true"
             data-hidden={hidden ? "true" : "false"}
             onMouseEnter={() => setHidden(false)}
             onMouseLeave={() => {
@@ -1048,6 +888,7 @@ export default function ClassicAmlLDetail({
         <div
             ref={layoutRef}
             className="classic-amll-layout"
+            data-tauri-drag-region="true"
             data-hide-lyric={lyricVisible ? "false" : "true"}
         >
             <ClassicAmlLBackground active={active} artwork={artwork}></ClassicAmlLBackground>
@@ -1078,14 +919,14 @@ export default function ClassicAmlLDetail({
 
             <div className="classic-amll-controls">
                 <ClassicMusicInfo album={album} artist={artist} title={title}></ClassicMusicInfo>
-                <ClassicProgress qualityLabel={qualityLabel}></ClassicProgress>
+                <ClassicProgress active={active} qualityLabel={qualityLabel}></ClassicProgress>
                 <ClassicTransport></ClassicTransport>
                 <ClassicVolume></ClassicVolume>
             </div>
 
             <div className="classic-amll-lyric" inert={!lyricVisible}>
                 <Lyric
-                    active={active}
+                    active={active && lyricVisible}
                     playerReady={playerReady}
                     classicAmll
                     alignPosition={lyricAlignPosition}

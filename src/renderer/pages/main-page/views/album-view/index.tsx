@@ -24,7 +24,7 @@ export default function AlbumView() {
         } as IAlbum.IAlbumItem;
     }, [params?.platform, params?.id, location.state]);
 
-    const [requestState, albumItem, musicList, getAlbumDetail] =
+    const [requestState, albumItem, musicList, getAlbumDetail, error] =
         useAlbumDetail(originalAlbumItem);
     const displayAlbumItem = albumItem ?? originalAlbumItem;
 
@@ -35,6 +35,7 @@ export default function AlbumView() {
                 musicList={musicList}
                 onLoadMore={getAlbumDetail}
                 state={requestState}
+                error={error}
                 options={displayAlbumItem.id !== "" ? (
                     <MusicSheetFavoriteOption
                         musicSheet={displayAlbumItem}

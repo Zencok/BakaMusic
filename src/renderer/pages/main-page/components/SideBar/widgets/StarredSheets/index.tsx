@@ -37,7 +37,7 @@ export default function StarredSheets() {
                         <CollapsiblePanel className="side-bar-sheet-list" open={open}>
                             {starredSheets.map((item) => (
                                 <ListItem
-                                    key={item.id}
+                                    key={`${item.platform}:${item.id}`}
                                     iconName={"musical-note"}
                                     onClick={() => {
                                         if (
@@ -48,20 +48,20 @@ export default function StarredSheets() {
                                         ) {
                                             const favoriteType = item.$$favoriteType;
                                             if (favoriteType === "album") {
-                                                navigate(`/main/album/${item.platform}/${item.id}`, {
+                                                navigate(`/main/album/${encodeURIComponent(item.platform)}/${encodeURIComponent(item.id)}`, {
                                                     state: {
                                                         albumItem: item,
                                                     },
                                                 });
                                             } else if (favoriteType === "toplist") {
-                                                navigate(`/main/toplist-detail/${item.platform}`, {
+                                                navigate(`/main/toplist-detail/${encodeURIComponent(item.platform)}`, {
                                                     state: {
                                                         toplist: item,
                                                     },
                                                 });
                                             } else {
                                                 // 旧收藏项和远程歌单继续走歌单详情。
-                                                navigate(`/main/musicsheet/${item.platform}/${item.id}`, {
+                                                navigate(`/main/musicsheet/${encodeURIComponent(item.platform)}/${encodeURIComponent(item.id)}`, {
                                                     state: {
                                                         sheetItem: item,
                                                     },

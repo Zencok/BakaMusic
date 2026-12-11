@@ -1,4 +1,5 @@
 import BoundedLruCache, { estimateStringBytes } from "./bounded-lru-cache";
+import processArtwork from "./artwork-processing-queue";
 
 const MIN_ARTWORK_DATA_URL_LENGTH_TO_OPTIMIZE = 24 * 1024;
 const MAX_LOCAL_ARTWORK_THUMBNAIL_SIZE = 160;
@@ -38,7 +39,12 @@ function loadImage(src: string) {
         const image = new Image();
         image.decoding = "async";
         image.onload = () => resolve(image);
-        image.onerror = reject;
+        image.onerror = (event) => {
+            image.onload = null;
+            image.onerror = null;
+            image.src = "";
+            reject(event);
+        };
         image.src = src;
     });
 }
@@ -64,10 +70,11 @@ export default async function optimizeArtworkDataUrl(src?: string | null) {
         return cached;
     }
 
-    const task = (async () => {
+    const task = processArtwork(async () => {
         let canvas: HTMLCanvasElement | null = null;
+        let image: HTMLImageElement | null = null;
         try {
-            const image = await loadImage(src);
+            image = await loadImage(src);
             const width = image.naturalWidth;
             const height = image.naturalHeight;
 
@@ -123,8 +130,13 @@ export default async function optimizeArtworkDataUrl(src?: string | null) {
                 canvas.width = 0;
                 canvas.height = 0;
             }
+            if (image) {
+                image.onload = null;
+                image.onerror = null;
+                image.src = "";
+            }
         }
-    })();
+    }, { retainedBytes: estimateStringBytes(src), fallback: () => src });
 
     setCachedArtwork(
         cacheKey,

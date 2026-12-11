@@ -24,7 +24,10 @@ hotkeys.filter = (event) => {
 };
 
 class ShortCut {
-    private localShortCutCallbackMap = new Map<string, (...args: any[]) => void>();
+    private localShortCutCallbackMap = new Map<string, {
+        binding: string;
+        callback: (evt: KeyboardEvent) => void;
+    }>();
 
     setup() {
         try {
@@ -32,7 +35,7 @@ class ShortCut {
             for (const shortCutKey of shortCutKeys) {
                 const localShortCutConfig = shortCuts?.[shortCutKey]?.local;
                 if (localShortCutConfig?.length) {
-                    this.registerLocalShortCut(shortCutKey, localShortCutConfig);
+                    this.bindLocalShortCut(shortCutKey, localShortCutConfig);
                 }
             }
         } catch {
@@ -41,19 +44,32 @@ class ShortCut {
     }
 
 
-    registerLocalShortCut(key: IShortCutKeys, shortCut: string[]) {
-        if (!shortCut?.length) {
-            return;
+    private unbindLocalShortCut(key: IShortCutKeys) {
+        const previous = this.localShortCutCallbackMap.get(key);
+        if (previous) {
+            hotkeys.unbind(previous.binding, "all", previous.callback);
+            this.localShortCutCallbackMap.delete(key);
         }
-        this.unregisterLocalShortCut(key);
+    }
+
+    private bindLocalShortCut(key: IShortCutKeys, shortCut: string[]) {
+        this.unbindLocalShortCut(key);
         const callback = (evt: KeyboardEvent) => {
             if (AppConfig.getConfig("shortCut.enableLocal")) {
                 evt.preventDefault();
                 messageBus.sendCommand(shortCutKeysCommands[key]);
             }
         };
-        this.localShortCutCallbackMap.set(key as string, callback);
-        hotkeys(shortCut.join("+"), "all", callback);
+        const binding = shortCut.join("+");
+        this.localShortCutCallbackMap.set(key, { binding, callback });
+        hotkeys(binding, "all", callback);
+    }
+
+    registerLocalShortCut(key: IShortCutKeys, shortCut: string[]) {
+        if (!shortCut?.length) {
+            return;
+        }
+        this.bindLocalShortCut(key, shortCut);
 
         const shortCuts = AppConfig.getConfig("shortCut.shortcuts");
         AppConfig.setConfig({
@@ -68,15 +84,10 @@ class ShortCut {
     }
 
     unregisterLocalShortCut(key: IShortCutKeys) {
+        this.unbindLocalShortCut(key);
         const shortCuts = AppConfig.getConfig("shortCut.shortcuts");
         const prevShortCut = shortCuts?.[key]?.local;
         if (prevShortCut?.length) {
-            const callback = this.localShortCutCallbackMap.get(key as string);
-            if (callback) {
-                hotkeys.unbind(prevShortCut.join("+"), "all", callback);
-            }
-            this.localShortCutCallbackMap.delete(key as string);
-
             AppConfig.setConfig({
                 "shortCut.shortcuts": {
                     ...(shortCuts || {} as any),

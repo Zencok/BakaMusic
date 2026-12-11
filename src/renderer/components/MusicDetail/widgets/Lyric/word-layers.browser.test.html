@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Playback detail lyric word layers</title>
+<div class="music-detail-lyric-stage" style="width: 640px; height: 480px">
+    <div class="apple-music-lyric-player"></div>
+</div>
+<output id="result">Running</output>
+<script type="module">
+    import "@amll-core/styles/index.css";
+    import classes from "@amll-core/styles/lyric-player.module.css";
+    import { DomLyricPlayer } from "@amll-core/lyric-player/dom/index";
+    import "@renderer/components/AppleMusicLyricPlayer/index.scss";
+    import "./index.scss";
+    import { observeLyricAnimationBudget } from "@renderer/components/AppleMusicLyricPlayer/animation-budget";
+
+    const player = new DomLyricPlayer();
+    const stage = document.querySelector(".apple-music-lyric-player");
+    const result = document.querySelector("#result");
+    const stopAnimationBudget = observeLyricAnimationBudget(player.getElement());
+    function check(condition, message) {
+        if (!condition) throw new Error(message);
+    }
+
+    try {
+        stage.append(player.getElement());
+        player.setLyricLines(["first", "second"].flatMap((label, index) => [{
+            startTime: index * 3000, endTime: (index + 1) * 3000,
+            words: [
+                { word: `${label} `, startTime: index * 3000, endTime: index * 3000 + 400 },
+                { word: "sustain", startTime: index * 3000 + 400, endTime: (index + 1) * 3000 },
+            ],
+            isBG: false, isDuet: false, translatedLyric: "", romanLyric: "",
+        }, {
+            startTime: index * 3000 + 800, endTime: index * 3000 + 2400,
+            words: [{ word: "backing", startTime: index * 3000 + 800, endTime: index * 3000 + 2400 }],
+            isBG: true, isDuet: false, translatedLyric: "", romanLyric: "",
+        }]));
+
+        for (const [time, label, playing] of [[1200, "first", true], [3500, "second", false], [1200, "first", true]]) {
+            if (playing) player.resume(); else player.pause();
+            player.setCurrentTime(time, true);
+            player.update(0);
+            await new Promise(queueMicrotask);
+            const wrappers = [...stage.getElementsByClassName(classes.emphasizeWrapper)];
+            check(wrappers.length > 0, "No word groups rendered");
+            check(wrappers.every((word) => !word.getAnimations().length), "Word groups now own animations");
+            check(wrappers.every((word) => getComputedStyle(word).willChange === "auto"), "Static word groups request layers");
+            const active = stage.querySelector(`.${classes.lyricMainLine}.${classes.active}`);
+            check(active?.textContent.includes(label), "Seek did not activate the expected lyric line");
+            const effects = active.getAnimations({ subtree: true });
+            for (const name of ["float-word", "fade-word-", "emphasize-word-"]) {
+                check(effects.some((effect) => effect.id.startsWith(name)), `Missing child effect: ${name}`);
+            }
+            const running = effects.some((effect) => effect.id === "float-word" && effect.playState === "running");
+            check(running === playing, "Word animation did not follow playback state");
+            if (time === 1200) {
+                const activeLines = stage.querySelectorAll(`.${classes.lyricMainLine}.${classes.active}`);
+                check(activeLines.length === 2, "Overlapping backing vocal lost its active state");
+                check([...activeLines].every((line) => line.getAnimations({ subtree: true })
+                    .some((effect) => effect.id === "float-word" && effect.playState === "running")),
+                "Backing vocal animations were released while singing");
+            }
+            const idleTransforms = player.getElement().getAnimations({ subtree: true }).filter((effect) => {
+                const line = effect.effect?.target?.closest(`.${classes.lyricMainLine}`);
+                return line && !line.classList.contains(classes.active)
+                    && effect.playState === "paused"
+                    && (effect.id === "float-word" || effect.id.startsWith("emphasize-word-"));
+            });
+            check(idleTransforms.length === 0, "Inactive word transforms retain compositor layers");
+            check([...active.querySelectorAll("span")].every((word) => (
+                getComputedStyle(word).willChange === "auto"
+                && getComputedStyle(word).backfaceVisibility === "visible"
+            )), "Word glyphs still request permanent compositor layers");
+        }
+        player.setCurrentTime(7000, true);
+        player.update(0);
+        await new Promise(queueMicrotask);
+        // Deliver real WAAPI completion events without waiting for a song's
+        // interlude. They must release reverse motion even without DOM changes.
+        for (const effect of player.getElement().getAnimations({ subtree: true })) {
+            if (effect.playState === "running" && (effect.id === "float-word" || effect.id.startsWith("emphasize-word-"))) {
+                effect.finish();
+            }
+        }
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        check(!player.getElement().getAnimations({ subtree: true }).some((effect) => (
+            (effect.playState === "paused" || effect.playState === "finished")
+            && (effect.id === "float-word" || effect.id.startsWith("emphasize-word-"))
+            && !effect.effect?.target?.closest(`.${classes.lyricMainLine}`)?.classList.contains(classes.active)
+        )), "Completed inactive transforms survived the interlude");
+        result.textContent = "PASS";
+    } catch (error) {
+        result.textContent = `FAIL: ${error.message}`;
+        throw error;
+    } finally {
+        stopAnimationBudget();
+        player.resizeObserver.disconnect();
+        player.dispose();
+    }
+</script>

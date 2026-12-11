@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+baka-dsd.workspace = true
+id3 = { version = "1.16.4", default-features = false }
 lofty = "0.22"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
@@ -14,4 +16,5 @@ thiserror = "2"
 walkdir = "2"
 
 [dev-dependencies]
+dsd-file = { version = "0.1.0", features = ["write"] }
 tempfile = "3"

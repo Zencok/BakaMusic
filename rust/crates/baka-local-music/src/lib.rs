@@ -8,6 +8,7 @@ use lofty::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -15,7 +16,8 @@ use thiserror::Error;
 use walkdir::WalkDir;
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav", "ape", "wv", "aiff", "aif",
+    "mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav", "ape", "wv", "aiff", "aif", "dsf",
+    "dff",
 ];
 
 #[derive(Debug, Error)]
@@ -42,6 +44,7 @@ pub struct LocalTrackMeta {
     pub modified_ms: i64,
     pub sample_rate: Option<u32>,
     pub bitrate: Option<u32>,
+    pub bit_depth: Option<u32>,
     pub extension: String,
 }
 
@@ -57,6 +60,29 @@ fn stable_local_id(path: &Path) -> String {
     let digest = Sha256::digest(normalized.as_bytes());
     let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
     format!("local:{hex}")
+}
+
+fn dsd_tag(path: &Path, metadata: &baka_dsd::DsdMetadata) -> Option<id3::Tag> {
+    const LIMIT: u64 = 1024 * 1024;
+    let bytes = if let Some(bytes) = &metadata.id3_bytes {
+        bytes.clone()
+    } else {
+        let mut file = std::fs::File::open(path).ok()?;
+        file.seek(SeekFrom::Start(metadata.id3_offset?)).ok()?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT).read_to_end(&mut bytes).ok()?;
+        bytes
+    };
+    if bytes.len() < 10 || &bytes[..3] != b"ID3" || bytes[6..10].iter().any(|b| b & 0x80 != 0) {
+        return None;
+    }
+    let size = bytes[6..10]
+        .iter()
+        .fold(0usize, |size, b| (size << 7) | *b as usize);
+    if size + 10 > bytes.len() || size + 10 > LIMIT as usize {
+        return None;
+    }
+    id3::Tag::read_from2(std::io::Cursor::new(bytes)).ok()
 }
 
 pub fn probe_audio_file(path: &Path) -> Option<LocalTrackMeta> {
@@ -88,32 +114,67 @@ pub fn probe_audio_file(path: &Path) -> Option<LocalTrackMeta> {
     let mut duration = 0.0;
     let mut sample_rate = None;
     let mut bitrate = None;
+    let mut bit_depth = None;
 
-    if let Ok(reader) = Probe::open(path) {
-        if let Ok(tagged) = reader.read() {
-            let props = tagged.properties();
+    if matches!(extension.as_str(), "dsf" | "dff")
+        && let Ok(dsd) = baka_dsd::probe_dsd_file(path)
+    {
+        duration = dsd.duration_secs;
+        sample_rate = Some(dsd.dsd_rate);
+        bitrate = Some((dsd.dsd_rate / 1000) * u32::from(dsd.channels));
+        bit_depth = Some(1);
+        if let Some(tag) = dsd_tag(path, &dsd) {
+            use id3::TagLike;
+            if let Some(value) = tag.title().map(str::trim).filter(|value| !value.is_empty()) {
+                title = value.to_owned();
+            }
+            if let Some(value) = tag
+                .artist()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                artist = value.to_owned();
+            }
+            if let Some(value) = tag.album().map(str::trim).filter(|value| !value.is_empty()) {
+                album = value.to_owned();
+            }
+        }
+    }
+
+    if let Ok(reader) = Probe::open(path)
+        && let Ok(tagged) = reader.read()
+    {
+        let props = tagged.properties();
+        if bit_depth.is_none() {
+            bit_depth = props.bit_depth().map(u32::from);
+        }
+        if duration <= 0.0 {
             duration = props.duration().as_secs_f64();
+        }
+        if sample_rate.is_none() {
             sample_rate = props.sample_rate();
+        }
+        if bitrate.is_none() {
             bitrate = props.audio_bitrate();
+        }
 
-            if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
-                if let Some(t) = tag.title() {
-                    let trimmed = t.trim();
-                    if !trimmed.is_empty() {
-                        title = trimmed.to_owned();
-                    }
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(t) = tag.title() {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    title = trimmed.to_owned();
                 }
-                if let Some(a) = tag.artist() {
-                    let trimmed = a.trim();
-                    if !trimmed.is_empty() {
-                        artist = trimmed.to_owned();
-                    }
+            }
+            if let Some(a) = tag.artist() {
+                let trimmed = a.trim();
+                if !trimmed.is_empty() {
+                    artist = trimmed.to_owned();
                 }
-                if let Some(al) = tag.album() {
-                    let trimmed = al.trim();
-                    if !trimmed.is_empty() {
-                        album = trimmed.to_owned();
-                    }
+            }
+            if let Some(al) = tag.album() {
+                let trimmed = al.trim();
+                if !trimmed.is_empty() {
+                    album = trimmed.to_owned();
                 }
             }
         }
@@ -131,6 +192,7 @@ pub fn probe_audio_file(path: &Path) -> Option<LocalTrackMeta> {
         modified_ms,
         sample_rate,
         bitrate,
+        bit_depth,
         extension,
     })
 }
@@ -160,6 +222,44 @@ pub fn scan_directory(dir: &Path, max_files: usize) -> Result<Vec<LocalTrackMeta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scans_dsf_and_dff_properties_and_embedded_id3() {
+        use id3::TagLike;
+        let mut tag = id3::Tag::new();
+        tag.set_title("DSD title");
+        tag.set_artist("DSD artist");
+        tag.set_album("DSD album");
+        let mut bytes = Vec::new();
+        tag.write_to(&mut bytes, id3::Version::Id3v24).unwrap();
+        let channels = vec![vec![0x69; 8192], vec![0x69; 8192]];
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, media) in [
+            (
+                "dsf",
+                dsd_file::dsf::build_dsf(2_822_400, &channels, Some(&bytes)),
+            ),
+            (
+                "dff",
+                dsd_file::dff::build_dff(2_822_400, &channels, Some(&bytes)),
+            ),
+        ] {
+            let path = dir.path().join(format!("track.{extension}"));
+            std::fs::write(&path, media).unwrap();
+            let meta = probe_audio_file(&path).unwrap();
+            assert_eq!(
+                (
+                    meta.title.as_str(),
+                    meta.artist.as_str(),
+                    meta.album.as_str()
+                ),
+                ("DSD title", "DSD artist", "DSD album")
+            );
+            assert_eq!(meta.sample_rate, Some(2_822_400));
+            assert_eq!(meta.bit_depth, Some(1));
+            assert!(meta.duration > 0.02);
+        }
+    }
 
     #[test]
     fn scans_supported_audio_files_and_ignores_others() {

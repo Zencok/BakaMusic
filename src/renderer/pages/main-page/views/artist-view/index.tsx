@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Body from "./components/Body";
 import { initQueryResult, queryResultStore } from "./store";
 import PluginManager from "@shared/plugin-manager/renderer";
+import ErrorAlert from "@/renderer/components/ErrorAlert";
 
 function isBlankAvatar(avatar?: string | null): boolean {
     const text = (avatar ?? "").trim();
@@ -38,10 +39,16 @@ export default function ArtistView() {
             ...artistInState,
             platform: params?.platform ?? (artistInState as IArtist.IArtistItem).platform ?? "",
             id: (artistInState as IArtist.IArtistItem).id ?? params?.id ?? "",
+            name: (artistInState as IArtist.IArtistItem).name ?? "",
+            avatar: (artistInState as IArtist.IArtistItem).avatar ?? "",
+            type: "artist",
+            kind: "artist",
         } as IArtist.IArtistItem;
     }, [params?.platform, params?.id, location.state]);
 
     const [artistItem, setArtistItem] = useState(routeArtistItem);
+    const [metadataError, setMetadataError] = useState<string>();
+    const [metadataAttempt, setMetadataAttempt] = useState(0);
 
     // Sync route identity into local state
     useEffect(() => {
@@ -58,7 +65,11 @@ export default function ArtistView() {
 
     // Song-context navigation often has id only; fetch avatar/description (wy/kg getArtistInfo).
     useEffect(() => {
-        if (!routeArtistItem.platform || !routeArtistItem.id) {
+        setMetadataError(undefined);
+        if (!routeArtistItem.platform || routeArtistItem.id === "") {
+            return;
+        }
+        if (!PluginManager.isSupportFeatureMethod(routeArtistItem.platform, "entities.get")) {
             return;
         }
         if (!isBlankAvatar(routeArtistItem.avatar) && routeArtistItem.description) {
@@ -85,19 +96,25 @@ export default function ArtistView() {
                             ? String(prev.avatar).trim()
                             : "",
                 }));
-            } catch {
-                // ignore — header keeps fallback cover
+            } catch (error) {
+                if (!cancelled) {
+                    setMetadataError(error instanceof Error ? error.message : String(error));
+                }
             }
         })();
 
         return () => {
             cancelled = true;
         };
-    }, [routeArtistItem]);
+    }, [routeArtistItem, metadataAttempt]);
 
     return (
         <div id="page-container" className="page-container artist-view--container">
             <Header artistItem={artistItem}></Header>
+            <ErrorAlert
+                message={metadataError}
+                onRetry={() => setMetadataAttempt((attempt) => attempt + 1)}
+            ></ErrorAlert>
             <Body artistItem={artistItem}></Body>
         </div>
     );

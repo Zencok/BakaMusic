@@ -7,9 +7,14 @@ import { useCurrentMusic } from "@renderer/core/track-player/hooks";
 import normalizeArtworkDisplaySrc, {
     getArtworkCacheKey,
 } from "@/renderer/utils/normalize-artwork-display-src";
+import processArtwork from "@/renderer/utils/artwork-processing-queue";
+import { estimateStringBytes } from "@/renderer/utils/bounded-lru-cache";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
-import { getCurrentPanel } from "@/renderer/components/Panel";
-import { isQualitySelectPopoverOpen } from "@/renderer/components/QualitySelectPopover";
+import { getCurrentPanel, useCurrentPanelType } from "@/renderer/components/Panel";
+import {
+    isQualitySelectPopoverOpen,
+    useQualitySelectPopoverOpen,
+} from "@/renderer/components/QualitySelectPopover";
 import useAppConfig from "@/hooks/useAppConfig";
 import LiquidGlassFilter, { useMusicBarLiquidGlass } from "./LiquidGlassFilter";
 import {
@@ -185,6 +190,8 @@ export default function MusicBar() {
         DEFAULT_MUSIC_BAR_STYLES.light,
     );
     const [appearanceTick, setAppearanceTick] = useState(0);
+    const currentPanelType = useCurrentPanelType();
+    const qualityPopoverOpen = useQualitySelectPopoverOpen();
     // Detail open: dock auto-hides; hover / pinned overlays reveal it
     const [autoHideRevealed, setAutoHideRevealed] = useState(false);
     const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -230,10 +237,12 @@ export default function MusicBar() {
             }
         };
         syncPinned();
+        // Volume bubble portals straight into document.body; Panel and Quality popover
+        // come from reactive stores above, so avoid observing the entire document subtree.
         const observer = new MutationObserver(syncPinned);
-        observer.observe(document.body, { childList: true, subtree: true });
+        observer.observe(document.body, { childList: true });
         return () => observer.disconnect();
-    }, [autoHide]);
+    }, [autoHide, currentPanelType, qualityPopoverOpen]);
 
     useEffect(() => {
         return () => {
@@ -263,7 +272,11 @@ export default function MusicBar() {
             }
 
             const resolvedArtwork = nextArtwork ?? artwork;
-            const nextStyles = await extractMusicBarStyle(resolvedArtwork);
+            const nextStyles = await processArtwork(() => extractMusicBarStyle(resolvedArtwork), {
+                retainedBytes: estimateStringBytes(resolvedArtwork ?? ""),
+                fallback: () => (resolvedArtwork && getCachedMusicBarPalette(resolvedArtwork))
+                    || DEFAULT_MUSIC_BAR_STYLES,
+            });
             if (aborted) {
                 return;
             }

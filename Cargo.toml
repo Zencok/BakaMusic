@@ -10,8 +10,11 @@ members = [
     "rust/crates/baka-plugin-service",
     "rust/crates/baka-storage",
     "rust/crates/baka-local-music",
+    "rust/crates/baka-dsd",
+    "rust/crates/baka-eac3",
+    "rust/crates/baka-audio-engine",
+    "rust/crates/baka-video",
     "rust/crates/baka-playback",
-    "rust/crates/baka-mpv-worker",
     "rust/crates/baka-installer",
 ]
 
@@ -19,7 +22,7 @@ members = [
 rquickjs-sys = { path = "rust/vendor/rquickjs-sys" }
 
 [workspace.package]
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.6"
 edition = "2024"
 rust-version = "1.100.0"
 publish = false
@@ -33,8 +36,13 @@ baka-proxy = { path = "rust/crates/baka-proxy" }
 baka-plugin-service = { path = "rust/crates/baka-plugin-service" }
 baka-storage = { path = "rust/crates/baka-storage" }
 baka-local-music = { path = "rust/crates/baka-local-music" }
+baka-dsd = { path = "rust/crates/baka-dsd" }
+baka-eac3 = { path = "rust/crates/baka-eac3" }
+baka-audio-engine = { path = "rust/crates/baka-audio-engine" }
+baka-video = { path = "rust/crates/baka-video" }
+baka-ac4-core = "=0.2.2"
+baka-av3a-core = "=0.1.2"
 baka-playback = { path = "rust/crates/baka-playback" }
-baka-mpv-worker = { path = "rust/crates/baka-mpv-worker" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 
 [profile.release]

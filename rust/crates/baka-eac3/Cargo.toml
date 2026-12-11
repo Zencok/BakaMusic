@@ -1,0 +1,12 @@
+[package]
+name = "baka-eac3"
+version.workspace = true
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+description = "Bounded native E-AC-3 and JOC speaker PCM adapter"
+
+[dependencies]
+openjoc-api = { git = "https://github.com/chyinan/OpenJOC", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false }
+openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false }
+openjoc-container = { git = "https://github.com/chyinan/OpenJOC", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false }

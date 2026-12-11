@@ -20,6 +20,7 @@ import getCompactArtworkSrc from "@/renderer/utils/get-compact-artwork-src";
 import { setFallbackAlbum } from "@/renderer/utils/img-on-error";
 import BottomLoadingState from "@/renderer/components/BottomLoadingState";
 import Empty from "@/renderer/components/Empty";
+import ErrorAlert from "@/renderer/components/ErrorAlert";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import { normalizeNumber } from "@/common/normalize-util";
 import { getDiscoveryMetaText } from "../../../discovery-pages";
@@ -124,7 +125,7 @@ export default function Body(props: IBodyProps) {
     const tagPanelId = useId();
     const tagButtonRef = useRef<HTMLButtonElement | null>(null);
 
-    const [query, sheets, status] = useRecommendSheets(plugin, selectedTag);
+    const [query, sheets, status, error] = useRecommendSheets(plugin, selectedTag);
 
     const navigate = useNavigate();
     const { t } = useTranslation();
@@ -225,11 +226,20 @@ export default function Body(props: IBodyProps) {
                 </button>
             </div>
             <div className="list-container">
+                <ErrorAlert
+                    message={error}
+                    onRetry={() => {
+                        void query();
+                    }}
+                ></ErrorAlert>
                 <Condition
                     condition={status !== RequestStateCode.PENDING_FIRST_PAGE}
                     falsy={<Loading></Loading>}
                 >
-                    <Condition condition={sheets.length} falsy={<Empty></Empty>}>
+                    <Condition
+                        condition={sheets.length}
+                        falsy={status === RequestStateCode.ERROR ? null : <Empty></Empty>}
+                    >
                         <div className="recommend-editorial-grid">
                             {sheets.map((sheet, index) => (
                                 <RecommendSheetCard

@@ -3,6 +3,7 @@ import Store from "@/common/store";
 
 export interface IPluginTopListResult {
     state: RequestStateCode;
+    error?: string;
     data: IMusic.IMusicSheetGroupItem[];
 }
 

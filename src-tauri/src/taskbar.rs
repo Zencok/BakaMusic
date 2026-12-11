@@ -11,7 +11,7 @@ mod imp {
     use serde_json::json;
     use std::{
         ffi::c_void,
-        sync::{Mutex, OnceLock},
+        sync::{Arc, Mutex, MutexGuard, OnceLock},
     };
     use tauri::{AppHandle, Emitter, WebviewWindow};
     use windows::{
@@ -38,12 +38,13 @@ mod imp {
             },
             UI::{
                 Shell::{
-                    ITaskbarList3, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THUMBBUTTON,
+                    DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass,
+                    THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THBN_CLICKED, THUMBBUTTON,
                     TaskbarList,
                 },
                 WindowsAndMessaging::{
-                    CallWindowProcW, CreateIconIndirect, GWLP_WNDPROC, GetClientRect, HICON,
-                    ICONINFO, RegisterWindowMessageW, SetWindowLongPtrW, WM_COMMAND, WNDPROC,
+                    CreateIconIndirect, GetClientRect, HICON, ICONINFO, RegisterWindowMessageW,
+                    WM_COMMAND, WM_NCDESTROY,
                 },
             },
         },
@@ -60,20 +61,130 @@ mod imp {
     struct TaskbarState {
         app: AppHandle,
         hwnd: isize,
-        orig_wndproc: isize,
         taskbar_created_msg: u32,
         icon_prev: isize,
         icon_play: isize,
         icon_pause: isize,
         icon_next: isize,
-        buttons_added: bool,
-        is_playing: bool,
-        artwork_mode: bool,
-        artwork_bytes: Option<Vec<u8>>,
-        artwork_url: Option<String>,
+        refreshes: RefreshQueue,
+        artwork: Mutex<Artwork>,
     }
 
-    static STATE: OnceLock<Mutex<TaskbarState>> = OnceLock::new();
+    enum Refresh {
+        Playback(bool),
+        TaskbarCreated,
+        Artwork,
+    }
+
+    #[derive(Default)]
+    struct PendingRefresh {
+        scheduled: bool,
+        playing: bool,
+        buttons_dirty: bool,
+        needs_add: bool,
+        artwork_dirty: bool,
+    }
+
+    struct RefreshQueue(Mutex<PendingRefresh>);
+
+    impl RefreshQueue {
+        fn new() -> Self {
+            Self(Mutex::new(PendingRefresh {
+                needs_add: true,
+                ..PendingRefresh::default()
+            }))
+        }
+
+        fn pending(&self) -> MutexGuard<'_, PendingRefresh> {
+            self.0.lock().unwrap_or_else(|error| error.into_inner())
+        }
+
+        fn request(&self, refresh: Refresh) -> bool {
+            let mut pending = self.pending();
+            match refresh {
+                Refresh::Playback(playing) => {
+                    if pending.playing == playing {
+                        return false;
+                    }
+                    pending.playing = playing;
+                    pending.buttons_dirty = true;
+                }
+                Refresh::TaskbarCreated => {
+                    pending.buttons_dirty = true;
+                    pending.needs_add = true;
+                    pending.artwork_dirty = true;
+                }
+                Refresh::Artwork => pending.artwork_dirty = true,
+            }
+            !std::mem::replace(&mut pending.scheduled, true)
+        }
+
+        fn drain(
+            &self,
+            mut publish_buttons: impl FnMut(bool, bool) -> bool,
+            mut publish_artwork: impl FnMut(),
+        ) {
+            loop {
+                let (buttons, artwork) = {
+                    let mut pending = self.pending();
+                    if !pending.buttons_dirty && !pending.artwork_dirty {
+                        pending.scheduled = false;
+                        return;
+                    }
+                    let buttons = std::mem::take(&mut pending.buttons_dirty)
+                        .then(|| (pending.playing, std::mem::take(&mut pending.needs_add)));
+                    (buttons, std::mem::take(&mut pending.artwork_dirty))
+                };
+                if let Some((playing, add)) = buttons
+                    && !publish_buttons(playing, add)
+                    && add
+                {
+                    self.pending().needs_add = true;
+                }
+                if artwork {
+                    publish_artwork();
+                }
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Artwork {
+        enabled: bool,
+        bytes: Option<Arc<[u8]>>,
+        url: Option<String>,
+    }
+
+    impl TaskbarState {
+        fn request_refresh(&'static self, refresh: Refresh) {
+            if !self.refreshes.request(refresh) {
+                return;
+            }
+            if let Err(error) = self.app.run_on_main_thread(move || {
+                self.refreshes.drain(
+                    |playing, add| publish_buttons(self, playing, add),
+                    || sync_dwm_iconic_attributes(self),
+                );
+            }) {
+                self.refreshes.pending().scheduled = false;
+                eprintln!("Failed to schedule taskbar refresh: {error}");
+            }
+        }
+
+        fn preview(&self) -> Option<Arc<[u8]>> {
+            let artwork = self
+                .artwork
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if artwork.enabled {
+                artwork.bytes.clone()
+            } else {
+                None
+            }
+        }
+    }
+
+    static STATE: OnceLock<TaskbarState> = OnceLock::new();
 
     fn to_wide_tooltip(text: &str) -> [u16; 260] {
         let mut buf = [0u16; 260];
@@ -178,11 +289,7 @@ mod imp {
     }
 
     /// Decode JPEG/PNG/WebP cover image bytes via Windows WIC and scale aspect-fit into a 32-bit BGRA HBITMAP.
-    unsafe fn decode_artwork_to_hbitmap(
-        raw: &[u8],
-        max_w: u32,
-        max_h: u32,
-    ) -> Option<HBITMAP> {
+    unsafe fn decode_artwork_to_hbitmap(raw: &[u8], max_w: u32, max_h: u32) -> Option<HBITMAP> {
         if raw.is_empty() || max_w == 0 || max_h == 0 {
             return None;
         }
@@ -260,11 +367,7 @@ mod imp {
     }
 
     fn sync_dwm_iconic_attributes(state: &TaskbarState) {
-        let enable: i32 = if state.artwork_mode && state.artwork_bytes.is_some() {
-            1
-        } else {
-            0
-        };
+        let enable = i32::from(state.preview().is_some());
         let hwnd = HWND(state.hwnd as *mut c_void);
         unsafe {
             let _ = DwmSetWindowAttribute(
@@ -283,24 +386,24 @@ mod imp {
         }
     }
 
-    fn apply_buttons(state: &mut TaskbarState, force_add: bool) {
+    fn publish_buttons(state: &TaskbarState, playing: bool, add: bool) -> bool {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let Ok(taskbar): Result<ITaskbarList3, _> =
                 CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)
             else {
-                return;
+                return false;
             };
             if taskbar.HrInit().is_err() {
-                return;
+                return false;
             }
             let hwnd = HWND(state.hwnd as *mut c_void);
-            let play_icon = if state.is_playing {
+            let play_icon = if playing {
                 HICON(state.icon_pause as *mut c_void)
             } else {
                 HICON(state.icon_play as *mut c_void)
             };
-            let play_tip = if state.is_playing { "暂停" } else { "播放" };
+            let play_tip = if playing { "暂停" } else { "播放" };
 
             let buttons = [
                 THUMBBUTTON {
@@ -329,15 +432,10 @@ mod imp {
                 },
             ];
 
-            if force_add || !state.buttons_added {
-                if taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
-                    state.buttons_added = true;
-                } else {
-                    let _ = taskbar.ThumbBarUpdateButtons(hwnd, &buttons);
-                }
-            } else {
-                let _ = taskbar.ThumbBarUpdateButtons(hwnd, &buttons);
+            if add && taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
+                return true;
             }
+            taskbar.ThumbBarUpdateButtons(hwnd, &buttons).is_ok()
         }
     }
 
@@ -346,67 +444,62 @@ mod imp {
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
+        subclass: usize,
+        _: usize,
     ) -> LRESULT {
-        let orig = if let Some(lock) = STATE.get() {
-            if let Ok(mut st) = lock.lock() {
-                if msg == st.taskbar_created_msg && st.taskbar_created_msg != 0 {
-                    apply_buttons(&mut st, true);
-                    sync_dwm_iconic_attributes(&st);
-                } else if msg == WM_DWMSENDICONICTHUMBNAIL {
-                    let max_w = ((lparam.0 >> 16) & 0xffff) as u32;
-                    let max_h = (lparam.0 & 0xffff) as u32;
-                    if let Some(ref bytes) = st.artwork_bytes {
-                        if let Some(hbmp) =
-                            unsafe { decode_artwork_to_hbitmap(bytes, max_w, max_h) }
-                        {
-                            unsafe {
-                                let _ = DwmSetIconicThumbnail(hwnd, hbmp, 0);
-                                let _ = DeleteObject(hbmp.into());
-                            }
-                            return LRESULT(0);
-                        }
-                    }
-                } else if msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
-                    if let Some(ref bytes) = st.artwork_bytes {
-                        let mut rect = RECT::default();
-                        let _ = unsafe { GetClientRect(hwnd, &mut rect) };
-                        let w = ((rect.right - rect.left).max(200) as u32).min(640);
-                        let h = ((rect.bottom - rect.top).max(200) as u32).min(640);
-                        if let Some(hbmp) = unsafe { decode_artwork_to_hbitmap(bytes, w, h) } {
-                            unsafe {
-                                let _ = DwmSetIconicLivePreviewBitmap(hwnd, hbmp, None, 0);
-                                let _ = DeleteObject(hbmp.into());
-                            }
-                            return LRESULT(0);
-                        }
-                    }
-                } else if msg == WM_COMMAND {
-                    let cmd_id = (wparam.0 & 0xffff) as u32;
-                    let bus_cmd = match cmd_id {
-                        BTN_PREV => Some("SkipToPrevious"),
-                        BTN_PLAY_PAUSE => Some("TogglePlayerState"),
-                        BTN_NEXT => Some("SkipToNext"),
-                        _ => None,
-                    };
-                    if let Some(command) = bus_cmd {
-                        let _ = st.app.emit(BUS_COMMAND_EVENT, json!({ "command": command }));
-                        return LRESULT(0);
-                    }
-                }
-                st.orig_wndproc
-            } else {
-                0
+        if msg == WM_NCDESTROY {
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass_wndproc), subclass);
             }
-        } else {
-            0
-        };
-
-        if orig != 0 {
-            let prev: WNDPROC = unsafe { std::mem::transmute(orig) };
-            unsafe { CallWindowProcW(prev, hwnd, msg, wparam, lparam) }
-        } else {
-            LRESULT(0)
+        } else if let Some(state) = STATE.get() {
+            if msg == state.taskbar_created_msg && msg != 0 {
+                state.request_refresh(Refresh::TaskbarCreated);
+            } else if matches!(
+                msg,
+                WM_DWMSENDICONICTHUMBNAIL | WM_DWMSENDICONICLIVEPREVIEWBITMAP
+            ) && let Some(bytes) = state.preview()
+            {
+                let thumbnail = msg == WM_DWMSENDICONICTHUMBNAIL;
+                let (width, height) = if thumbnail {
+                    (
+                        ((lparam.0 >> 16) & 0xffff) as u32,
+                        (lparam.0 & 0xffff) as u32,
+                    )
+                } else {
+                    let mut rect = RECT::default();
+                    let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+                    (
+                        (rect.right - rect.left).clamp(200, 640) as u32,
+                        (rect.bottom - rect.top).clamp(200, 640) as u32,
+                    )
+                };
+                if let Some(bitmap) = unsafe { decode_artwork_to_hbitmap(&bytes, width, height) } {
+                    unsafe {
+                        if thumbnail {
+                            let _ = DwmSetIconicThumbnail(hwnd, bitmap, 0);
+                        } else {
+                            let _ = DwmSetIconicLivePreviewBitmap(hwnd, bitmap, None, 0);
+                        }
+                        let _ = DeleteObject(bitmap.into());
+                    }
+                    return LRESULT(0);
+                }
+            } else if msg == WM_COMMAND && ((wparam.0 >> 16) & 0xffff) as u32 == THBN_CLICKED {
+                let command = match (wparam.0 & 0xffff) as u32 {
+                    BTN_PREV => Some("SkipToPrevious"),
+                    BTN_PLAY_PAUSE => Some("TogglePlayerState"),
+                    BTN_NEXT => Some("SkipToNext"),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    let _ = state
+                        .app
+                        .emit(BUS_COMMAND_EVENT, json!({ "command": command }));
+                    return LRESULT(0);
+                }
+            }
         }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 
     pub fn attach(app: AppHandle, window: &WebviewWindow, artwork_mode: bool) {
@@ -424,80 +517,217 @@ mod imp {
             let icon_pause = create_glyph_icon("pause").0 as isize;
             let icon_next = create_glyph_icon("next").0 as isize;
 
-            let orig = SetWindowLongPtrW(
-                hwnd,
-                GWLP_WNDPROC,
-                subclass_wndproc as *const () as isize,
-            );
-
-            let mut st = TaskbarState {
+            if let Err(error) = SetWindowSubclass(hwnd, Some(subclass_wndproc), 1, 0).ok() {
+                eprintln!("Failed to attach taskbar controls: {error}");
+                return;
+            }
+            let state = STATE.get_or_init(|| TaskbarState {
                 app,
                 hwnd: raw_hwnd.0 as isize,
-                orig_wndproc: orig,
                 taskbar_created_msg,
                 icon_prev,
                 icon_play,
                 icon_pause,
                 icon_next,
-                buttons_added: false,
-                is_playing: false,
-                artwork_mode,
-                artwork_bytes: None,
-                artwork_url: None,
-            };
-            apply_buttons(&mut st, true);
-            sync_dwm_iconic_attributes(&st);
-            let _ = STATE.set(Mutex::new(st));
+                refreshes: RefreshQueue::new(),
+                artwork: Mutex::new(Artwork {
+                    enabled: artwork_mode,
+                    ..Artwork::default()
+                }),
+            });
+            state.request_refresh(Refresh::TaskbarCreated);
         }
     }
 
     pub fn update_playing(playing: bool) {
-        if let Some(lock) = STATE.get() {
-            if let Ok(mut st) = lock.lock() {
-                if st.is_playing != playing {
-                    st.is_playing = playing;
-                    apply_buttons(&mut st, false);
-                }
-            }
+        if let Some(state) = STATE.get() {
+            state.request_refresh(Refresh::Playback(playing));
         }
     }
 
     pub fn set_artwork_mode(enabled: bool) -> Option<String> {
-        let mut to_fetch = None;
-        if let Some(lock) = STATE.get() {
-            if let Ok(mut st) = lock.lock() {
-                if st.artwork_mode != enabled {
-                    st.artwork_mode = enabled;
-                    sync_dwm_iconic_attributes(&st);
-                    if enabled && st.artwork_bytes.is_none() {
-                        to_fetch = st.artwork_url.clone();
-                    }
-                }
+        let state = STATE.get()?;
+        let to_fetch = {
+            let mut artwork = state
+                .artwork
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if artwork.enabled == enabled {
+                return None;
             }
-        }
+            artwork.enabled = enabled;
+            if enabled && artwork.bytes.is_none() {
+                artwork.url.clone()
+            } else {
+                None
+            }
+        };
+        state.request_refresh(Refresh::Artwork);
         to_fetch
     }
 
     pub fn should_fetch_artwork(url: &str) -> bool {
-        let Some(lock) = STATE.get() else {
+        let Some(state) = STATE.get() else {
             return false;
         };
-        let Ok(mut st) = lock.lock() else {
-            return false;
+        let (fetch, clear_preview) = {
+            let mut artwork = state
+                .artwork
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut clear_preview = false;
+            if artwork.url.as_deref() != Some(url) {
+                artwork.url = Some(url.to_owned());
+                clear_preview = artwork.bytes.take().is_some() && artwork.enabled;
+            }
+            (artwork.enabled && artwork.bytes.is_none(), clear_preview)
         };
-        if !st.artwork_mode {
-            st.artwork_url = Some(url.to_owned());
-            return false;
+        if clear_preview {
+            state.request_refresh(Refresh::Artwork);
         }
-        st.artwork_url.as_deref() != Some(url) || st.artwork_bytes.is_none()
+        fetch
     }
 
     pub fn set_artwork_bytes(url: Option<String>, bytes: Option<Vec<u8>>) {
-        if let Some(lock) = STATE.get() {
-            if let Ok(mut st) = lock.lock() {
-                st.artwork_url = url;
-                st.artwork_bytes = bytes;
-                sync_dwm_iconic_attributes(&st);
+        let Some(state) = STATE.get() else {
+            return;
+        };
+        let bytes = bytes.map(Arc::from);
+        {
+            let mut artwork = state
+                .artwork
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if url.is_some() && url != artwork.url {
+                return;
+            }
+            let refresh = artwork.enabled && (artwork.bytes.is_some() || bytes.is_some());
+            artwork.url = url;
+            artwork.bytes = bytes;
+            if !refresh {
+                return;
+            }
+        }
+        state.request_refresh(Refresh::Artwork);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, SendMessageW, WM_GETTEXTLENGTH, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+            },
+            core::w,
+        };
+
+        #[test]
+        fn playback_change_during_shell_publication_writes_the_newest_icon_last() {
+            let queue = RefreshQueue::new();
+            assert!(queue.request(Refresh::TaskbarCreated));
+            assert!(!queue.request(Refresh::Playback(true)));
+            let mut calls = Vec::new();
+            let mut displayed_icon = None;
+            queue.drain(
+                |playing, add| {
+                    if playing {
+                        assert!(!queue.request(Refresh::Playback(true)));
+                        assert!(!queue.request(Refresh::Playback(false)));
+                    }
+                    displayed_icon = Some(if playing { "pause" } else { "play" });
+                    calls.push((playing, add));
+                    true
+                },
+                || {},
+            );
+            assert_eq!(displayed_icon, Some("play"));
+            assert_eq!(calls, [(true, true), (false, false)]);
+            assert!(!queue.request(Refresh::Playback(false)));
+        }
+
+        #[test]
+        fn artwork_change_between_dwm_attribute_writes_is_applied_after_invalidation() {
+            let queue = RefreshQueue::new();
+            assert!(queue.request(Refresh::Artwork));
+            let mut enabled = true;
+            let mut attributes = (false, false);
+            let mut invalidations = Vec::new();
+            queue.drain(
+                |_, _| panic!("unexpected button refresh"),
+                || {
+                    let snapshot = enabled;
+                    attributes.0 = snapshot;
+                    if snapshot {
+                        enabled = false;
+                        assert!(!queue.request(Refresh::Artwork));
+                        assert!(!queue.request(Refresh::Artwork));
+                    }
+                    attributes.1 = snapshot;
+                    invalidations.push(attributes);
+                },
+            );
+            assert_eq!(invalidations, [(true, true), (false, false)]);
+        }
+
+        #[test]
+        fn explorer_recreation_forces_an_add_but_a_failed_add_waits_for_new_work() {
+            let queue = RefreshQueue::new();
+            let mut attempts = 0;
+            assert!(queue.request(Refresh::TaskbarCreated));
+            queue.drain(
+                |_, add| {
+                    assert!(add);
+                    attempts += 1;
+                    match attempts {
+                        1 => {
+                            assert!(!queue.request(Refresh::TaskbarCreated));
+                            true
+                        }
+                        2 => false,
+                        _ => panic!("failed add retried without new work"),
+                    }
+                },
+                || {},
+            );
+            assert_eq!(attempts, 2);
+            assert!(!queue.request(Refresh::Playback(false)));
+            assert!(queue.request(Refresh::Playback(true)));
+            queue.drain(
+                |playing, add| {
+                    assert!(playing && add);
+                    attempts += 1;
+                    true
+                },
+                || panic!("unexpected artwork refresh"),
+            );
+            assert_eq!(attempts, 3);
+        }
+
+        #[test]
+        fn forwards_native_messages_even_before_taskbar_state_is_available() {
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    w!("STATIC"),
+                    w!("Playback"),
+                    WS_OVERLAPPEDWINDOW,
+                    0,
+                    0,
+                    100,
+                    60,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                SetWindowSubclass(hwnd, Some(subclass_wndproc), 1, 0)
+                    .ok()
+                    .unwrap();
+                let length = SendMessageW(hwnd, WM_GETTEXTLENGTH, None, None);
+                DestroyWindow(hwnd).unwrap();
+                assert_eq!(length, LRESULT(8));
             }
         }
     }

@@ -18,9 +18,8 @@ import {
     startMusicVideoDownload,
     type IVideoDownloadTask,
 } from "@renderer/utils/download-music-video";
-import nativePlayback from "@shared/native-playback/renderer";
-import { getGlobalContext } from "@shared/global-context/renderer";
-import { isNativeVideoFrame } from "@shared/native-playback/video-frame";
+import { createWebVideoPlayer } from "./web-video";
+import { finishVideoClose } from "./close-transition";
 import nodeRuntime from "@shared/node-runtime/renderer";
 import type {
     INativeVideoSource,
@@ -46,7 +45,6 @@ export interface IMvPlayerProps {
 }
 
 const VIDEO_SPEED_PRESETS = [2, 1.5, 1.25, 1, 0.75, 0.5] as const;
-const softwareVideo = getGlobalContext().platform === "darwin";
 
 type VideoCandidate = IPlugin.IVideoQualityOption & {
     source?: IPlugin.IVideoSourceResult;
@@ -88,7 +86,8 @@ function isDolbyVision(option: IPlugin.IVideoQualityOption) {
 function getDynamicRange(option: VideoCandidate): IPlugin.VideoDynamicRange | undefined {
     if (option.source?.dynamicRange) return option.source.dynamicRange;
     if (option.dynamicRange) return option.dynamicRange;
-    return isDolbyVision(option) ? "dolby-vision" : undefined;
+    return isDolbyVision(option) || (option.source && isDolbyVision({ ...option, ...option.source }))
+        ? "dolby-vision" : undefined;
 }
 
 function getQualityRank(option: VideoCandidate) {
@@ -272,33 +271,6 @@ function getSurfaceBounds(
     };
 }
 
-function waitForRendererPaint() {
-    return new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
-    });
-}
-
-function waitForOpacityTransition(element: HTMLElement | null, fallbackMs: number) {
-    if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        return waitForRendererPaint();
-    }
-    return new Promise<void>((resolve) => {
-        let settled = false;
-        const finish = () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            element.removeEventListener("transitionend", onTransitionEnd);
-            resolve();
-        };
-        const onTransitionEnd = (event: TransitionEvent) => {
-            if (event.target === element && event.propertyName === "opacity") finish();
-        };
-        const timer = window.setTimeout(finish, fallbackMs);
-        element.addEventListener("transitionend", onTransitionEnd);
-    });
-}
-
 function handleMenuNavigation(event: ReactKeyboardEvent<HTMLDivElement>) {
     const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(
         "[role^='menuitem']",
@@ -322,6 +294,11 @@ function handleMenuNavigation(event: ReactKeyboardEvent<HTMLDivElement>) {
 
 export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayerProps) {
     const { t } = useTranslation();
+    const webVideoRef = useRef<HTMLVideoElement>(null);
+    const nativeCanvasRef = useRef<HTMLCanvasElement>(null);
+    const nativePlayback = useMemo(() => createWebVideoPlayer(
+        () => webVideoRef.current, () => nativeCanvasRef.current,
+    ), []);
     const playerRef = useRef<HTMLDivElement>(null);
     const surfaceRef = useRef<HTMLDivElement>(null);
     const closeCurtainRef = useRef<HTMLDivElement>(null);
@@ -342,6 +319,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
         `video-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
     ).current;
     const activeSessionRef = useRef("");
+    const sourceSwitchRef = useRef(0);
     const previousVolumeRef = useRef(Math.max(audioSession.initialVolume, 0.82));
     const currentVolumeRef = useRef(
         audioSession.initialMuted ? 0 : audioSession.initialVolume,
@@ -351,8 +329,6 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
     const [nativeSessionId, setNativeSessionId] = useState("");
     const [nativeOpened, setNativeOpened] = useState(false);
     const [nativeFrameReady, setNativeFrameReady] = useState(false);
-    const videoCanvasRef = useRef<HTMLCanvasElement>(null);
-    const softwareFrameReadyRef = useRef(false);
     const [nativeSurfaceRevealed, setNativeSurfaceRevealed] = useState(false);
     const [sources, setSources] = useState<PlayerVideoSource[]>([]);
     const [activeSourceKey, setActiveSourceKey] = useState("");
@@ -404,7 +380,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
             ...command,
             sourceId: nativeSessionId,
         } as Parameters<typeof nativePlayback.videoCommand>[0]);
-    }, [nativeOpened, nativeSessionId]);
+    }, [nativeOpened, nativeSessionId, nativePlayback]);
 
     const togglePlayback = useCallback(() => {
         if (!nativeOpened) return;
@@ -492,30 +468,13 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
         setClosing(true);
         clearControlsTimer();
 
-        void (async () => {
-            // Fade Chromium's curtain over the still-playing native HWND first.
-            // Once opaque, the popup and transparent cutout can be removed
-            // without exposing either DWM or the HWND teardown frame.
-            await waitForOpacityTransition(closeCurtainRef.current, 120);
+        void finishVideoClose(closeCurtainRef.current, playerRef.current, () => {
             setCloseCovered(true);
-            await waitForRendererPaint();
             const sourceId = nativeSessionId || activeSessionRef.current;
-            if (sourceId) {
-                await nativePlayback.updateVideoSurface({
-                    sourceId,
-                    bounds: getSurfaceBounds(surfaceRef.current, playerRef.current),
-                    visible: false,
-                }).catch(() => undefined);
-                // Hiding the HWND is the visual boundary. Runtime teardown can
-                // finish after the modal starts leaving instead of stalling the
-                // close animation on the utility-process exit.
-                void nativePlayback.closeVideo(sourceId).catch(() => undefined);
-            }
             setExiting(true);
-            await waitForOpacityTransition(playerRef.current, 150);
-            onClose();
-        })();
-    }, [clearControlsTimer, nativeSessionId, onClose]);
+            if (sourceId) return nativePlayback.closeVideo(sourceId);
+        }, onClose).catch((reason) => toast.error(String(reason)));
+    }, [clearControlsTimer, nativeSessionId, nativePlayback, onClose]);
 
     const handleWheelVolume = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
         if (qualityMenuOpen || speedMenuOpen || downloadMenuOpen) return;
@@ -630,13 +589,12 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
 
     useEffect(() => {
         let canceled = false;
-        let videoOpened = false;
+        let reportedError = false;
         let audioSuspended = false;
         let audioRestored = false;
 
         setNativeOpened(false);
         setNativeFrameReady(false);
-        softwareFrameReadyRef.current = false;
         setNativeSurfaceRevealed(false);
         setNativeSessionId("");
         setSources([]);
@@ -668,11 +626,15 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                 const snapshot = event.snapshot;
                 setCurrentTime(snapshot.currentTime);
                 setDuration(snapshot.duration);
+                if (nativePlayback.hasFrame) setNativeFrameReady(true);
+                if (snapshot.ended) {
+                    setPlaying(false);
+                    setLoading(false);
+                    return;
+                }
                 if (snapshot.state === "playing") {
                     setPlaying(true);
-                    const frameReady = softwareVideo
-                        ? softwareFrameReadyRef.current
-                        : snapshot.currentTime > 0;
+                    const frameReady = nativePlayback.hasFrame;
                     if (frameReady) setNativeFrameReady(true);
                     setLoading(!frameReady);
                     setError(false);
@@ -685,6 +647,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                 return;
             }
             if (event.type === "error") {
+                reportedError = true;
                 setLoading(false);
                 setNativeFrameReady(false);
                 setNativeSurfaceRevealed(false);
@@ -693,7 +656,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                 toast.error(event.error || t("mv_player.error"));
                 return;
             }
-            if (event.type === "closed" && videoOpened) {
+            if (event.type === "closed") {
                 restoreAudio();
                 if (!closingRef.current) {
                     setNativeOpened(false);
@@ -704,31 +667,6 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
             }
         });
 
-        const removeFrameListener = softwareVideo ? nativePlayback.onVideoFrame((frame) => {
-            try {
-                if (canceled || frame.sourceId !== sessionId || !isNativeVideoFrame(frame)) return;
-                const canvas = videoCanvasRef.current;
-                const context = canvas?.getContext("2d", { alpha: false });
-                if (!canvas || !context) throw new Error("MV canvas context is unavailable");
-                if (canvas.width !== frame.width || canvas.height !== frame.height) {
-                    canvas.width = frame.width;
-                    canvas.height = frame.height;
-                }
-                context.putImageData(new ImageData(
-                    new Uint8ClampedArray(frame.pixels), frame.width, frame.height,
-                ), 0, 0);
-                softwareFrameReadyRef.current = true;
-                setNativeFrameReady(true);
-                setNativeSurfaceRevealed(true);
-                setLoading(false);
-            } catch {
-                setError(true);
-                setLoading(false);
-            } finally {
-                nativePlayback.acknowledgeVideoFrame(frame.sourceId, frame.frameId);
-            }
-        }) : () => undefined;
-
         const openNativeVideo = async () => {
             const previousSessionId = activeSessionRef.current;
             if (previousSessionId && previousSessionId !== sessionId) {
@@ -736,11 +674,9 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
             }
             if (canceled) return;
 
-            // Reserve the single native overlay session before resolving its
-            // sources and warming the libmpv popup below this transparent window.
+            // Reserve this session before resolving plugin sources.
             activeSessionRef.current = sessionId;
             await nativePlayback.prepareVideoOverlay(sessionId);
-            await waitForRendererPaint();
             if (canceled) {
                 await nativePlayback.closeVideo(sessionId).catch(() => undefined);
                 return;
@@ -772,11 +708,12 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                     dynamicRange: initialResult.dynamicRange,
                 }],
             );
+            const playableCandidates = candidates;
             const explicitCandidate = musicItem.videoQuality
-                ? candidates.find((candidate) => candidate.key === musicItem.videoQuality)
+                ? playableCandidates.find((candidate) => candidate.key === musicItem.videoQuality)
                 : undefined;
             const preferredCandidate = explicitCandidate
-                ?? [...candidates].sort((left, right) => getQualityRank(right) - getQualityRank(left))[0];
+                ?? [...playableCandidates].sort((left, right) => getQualityRank(right) - getQualityRank(left))[0];
             if (preferredCandidate && !preferredCandidate.source) {
                 const preferredResult = await PluginManager.invoke(pluginReference, "media.video", { entity: musicItem, quality: preferredCandidate.key }).catch(() => null);
                 if (preferredResult?.url) {
@@ -822,7 +759,6 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                     visible: false,
                 },
             });
-            videoOpened = true;
             if (speed !== 1) {
                 await nativePlayback.videoCommand({
                     operation: "speed",
@@ -830,7 +766,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                     speed,
                 });
             }
-            if (canceled) {
+            if (canceled || !nativePlayback.ownsSource(sessionId)) {
                 await nativePlayback.closeVideo(sessionId);
                 restoreAudio();
                 return;
@@ -839,9 +775,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
             setNativeOpened(true);
             setSources([initialSource]);
             setActiveSourceKey(initialSource.key);
-            // The runtime has accepted play, but the Win32 swap chain may not
-            // contain a decoded frame yet. Snapshot time advancing is the
-            // readiness signal that removes the loading cover.
+            // The media element reports readiness after decoding its first frame.
             setLoading(true);
             setPlaying(true);
 
@@ -877,8 +811,14 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
 
         void openNativeVideo().catch(async (reason) => {
             if (canceled) return;
-            await nativePlayback.closeVideo(sessionId).catch(() => undefined);
+            try {
+                await nativePlayback.closeVideo(sessionId);
+            } catch (closeError) {
+                toast.error(String(closeError));
+                return;
+            }
             restoreAudio();
+            if (canceled || reportedError || closingRef.current) return;
             setNativeOpened(false);
             setLoading(false);
             setPlaying(false);
@@ -889,160 +829,21 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
         return () => {
             canceled = true;
             removeVideoListener();
-            removeFrameListener();
             if (activeSessionRef.current === sessionId) {
                 activeSessionRef.current = "";
             }
-            if (videoOpened) {
-                void nativePlayback.closeVideo(sessionId).finally(restoreAudio);
-            } else {
-                void nativePlayback.closeVideo(sessionId);
-                restoreAudio();
-            }
+            void nativePlayback.closeVideo(sessionId).then(restoreAudio, (reason) => toast.error(String(reason)));
         };
     // Session settings are captured when this playback session starts; later changes use videoCommand.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [audioSession, musicItem, retryToken, sessionId, t]);
 
-    // Keep the native HWND mounted for pause, seek, source switching and menu
-    // interactions. Hiding it discards the last presented frame and exposes the
-    // black modal background, which makes every control action look like a
-    // playback failure.
+    // Keep the last decoded frame visible during pause, seek and quality changes.
     const surfaceVisible = nativeOpened && nativeFrameReady && !error && !closeCovered;
 
     useEffect(() => {
-        if (!nativeOpened || !nativeSessionId) return;
-        let frame = 0;
-        let disposed = false;
-        let syncVersion = 0;
-        const root = document.documentElement;
-        const clearRendererOverlay = () => {
-            delete root.dataset.nativeVideoOverlay;
-            for (const property of [
-                "--native-video-left",
-                "--native-video-top",
-                "--native-video-right",
-                "--native-video-bottom",
-                "--native-video-radius",
-                "--native-video-radius-near",
-                "--native-video-radius-mid",
-                "--native-video-radius-far",
-            ]) {
-                root.style.removeProperty(property);
-            }
-        };
-        const syncSurface = () => {
-            window.cancelAnimationFrame(frame);
-            frame = window.requestAnimationFrame(() => {
-                const version = ++syncVersion;
-                const bounds = getSurfaceBounds(surfaceRef.current, playerRef.current);
-                // Chromium anti-aliases the clip-path hole on its far edges.
-                // Keep the hole aligned to the visible card, while letting the
-                // native popup extend one CSS pixel underneath that edge so the
-                // compositor never exposes the light main-window surface.
-                const nativeBounds: INativeVideoSurfaceBounds = {
-                    ...bounds,
-                    width: bounds.width + 1,
-                    height: bounds.height + 1,
-                };
-                const sync = async () => {
-                    if (softwareVideo) {
-                        // Canvas and controls share Chromium's compositor. A
-                        // native cutout would erase the video we just painted.
-                        clearRendererOverlay();
-                        await nativePlayback.updateVideoSurface({
-                            sourceId: nativeSessionId,
-                            bounds,
-                            visible: surfaceVisible,
-                        });
-                        return;
-                    }
-                    if (surfaceVisible) {
-                        const clipRadius = bounds.borderRadius > 0
-                            ? Math.min(
-                                bounds.borderRadius,
-                                bounds.width / 2,
-                                bounds.height / 2,
-                            )
-                            : 0;
-                        root.style.setProperty("--native-video-left", `${bounds.x}px`);
-                        root.style.setProperty("--native-video-top", `${bounds.y}px`);
-                        root.style.setProperty(
-                            "--native-video-right",
-                            `${bounds.x + bounds.width}px`,
-                        );
-                        // Close the transparent cutout one pixel before the
-                        // native HWND's far edge. The bottom controls paint over
-                        // this overlap, preventing the overscanned video surface
-                        // from leaking through the card's anti-aliased edge.
-                        const maskedBottom = bounds.y + bounds.height - 1;
-                        root.style.setProperty(
-                            "--native-video-bottom",
-                            `${maskedBottom}px`,
-                        );
-                        root.style.setProperty("--native-video-radius", `${clipRadius}px`);
-                        root.style.setProperty(
-                            "--native-video-radius-near",
-                            `${clipRadius * 0.07612}px`,
-                        );
-                        root.style.setProperty(
-                            "--native-video-radius-mid",
-                            `${clipRadius * 0.29289}px`,
-                        );
-                        root.style.setProperty(
-                            "--native-video-radius-far",
-                            `${clipRadius * 0.61732}px`,
-                        );
-                        // Install the cutout before asking the main process to
-                        // show the HWND. Waiting for a renderer paint makes the
-                        // first visible compositor frame a real surface frame,
-                        // rather than the opaque modal canvas.
-                        root.dataset.nativeVideoOverlay = "true";
-                        await waitForRendererPaint();
-                        if (disposed || version !== syncVersion) return;
-                        await nativePlayback.updateVideoSurface({
-                            sourceId: nativeSessionId,
-                            bounds: nativeBounds,
-                            visible: true,
-                        });
-                        if (disposed || version !== syncVersion) return;
-                        // The HWND was primed behind the opaque player and has a
-                        // decoded frame already. One renderer paint barrier is
-                        // enough to expose the prepared surface atomically.
-                        await waitForRendererPaint();
-                        if (disposed || version !== syncVersion) return;
-                        setNativeSurfaceRevealed(true);
-                    } else {
-                        clearRendererOverlay();
-                        setNativeSurfaceRevealed(false);
-                        await nativePlayback.updateVideoSurface({
-                            sourceId: nativeSessionId,
-                            bounds: nativeBounds,
-                            visible: false,
-                        }).catch(() => undefined);
-                    }
-                };
-                void sync().catch(() => {
-                    if (disposed || version !== syncVersion) return;
-                    clearRendererOverlay();
-                    setNativeSurfaceRevealed(false);
-                });
-            });
-        };
-        const observer = new ResizeObserver(syncSurface);
-        if (surfaceRef.current) observer.observe(surfaceRef.current);
-        window.addEventListener("resize", syncSurface);
-        document.addEventListener("fullscreenchange", syncSurface);
-        syncSurface();
-        return () => {
-            disposed = true;
-            observer.disconnect();
-            window.removeEventListener("resize", syncSurface);
-            document.removeEventListener("fullscreenchange", syncSurface);
-            window.cancelAnimationFrame(frame);
-            clearRendererOverlay();
-        };
-    }, [nativeFrameReady, nativeOpened, nativeSessionId, surfaceVisible]);
+        setNativeSurfaceRevealed(surfaceVisible);
+    }, [surfaceVisible]);
 
     useEffect(() => {
         const generation = sizeProbeGenerationRef.current;
@@ -1270,7 +1071,10 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                     }}
                 >
                     <div ref={surfaceRef} className="mv-player-native-surface" aria-hidden="true">
-                        {softwareVideo ? <canvas ref={videoCanvasRef} className="mv-player-video-canvas" /> : null}
+                        <canvas ref={nativeCanvasRef} className="mv-player-video-canvas" style={{ display: "none" }} />
+                        <video ref={webVideoRef} className="mv-player-video-canvas" playsInline>
+                            <track kind="captions" />
+                        </video>
                     </div>
                     {displayLoading && !error ? (
                         <div className="mv-player-state" aria-live="polite">
@@ -1477,7 +1281,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                                                 ? `${source.width} × ${source.height}`
                                                 : source.height ? `${source.height}p` : "";
                                             const range = source.dynamicRange === "dolby-vision"
-                                                ? "Dolby Vision"
+                                                ? "Dolby Vision → SDR"
                                                 : source.dynamicRange === "hdr10" ? "HDR10" : "";
                                             const optionMeta = [
                                                 dimensions,
@@ -1519,7 +1323,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                                     aria-label={`${t("mv_player.video_quality")}: ${activeQualityLabel}`}
                                     aria-haspopup="menu"
                                     aria-expanded={qualityMenuOpen}
-                                    disabled={displayLoading || sources.length < 2}
+                                    disabled={(displayLoading && !error) || sources.length < 2}
                                     onClick={() => {
                                         setSpeedMenuOpen(false);
                                         setDownloadMenuOpen(false);
@@ -1542,7 +1346,7 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                                                 ? `${source.width} × ${source.height}`
                                                 : source.height ? `${source.height}p` : "";
                                             const range = source.dynamicRange === "dolby-vision"
-                                                ? "Dolby Vision"
+                                                ? "Dolby Vision → SDR"
                                                 : source.dynamicRange === "hdr10" ? "HDR10" : "";
                                             const optionMeta = [
                                                 dimensions,
@@ -1560,14 +1364,17 @@ export default function MvPlayer({ musicItem, audioSession, onClose }: IMvPlayer
                                                     onClick={() => {
                                                         setQualityMenuOpen(false);
                                                         if (selected || !nativeSessionId) return;
+                                                        const request = ++sourceSwitchRef.current;
                                                         setLoading(true);
                                                         void nativePlayback.selectVideoSource({
                                                             sourceId: nativeSessionId,
                                                             sourceKey: source.key,
                                                         }).then(() => {
+                                                            if (request !== sourceSwitchRef.current || !mountedRef.current) return;
                                                             setActiveSourceKey(source.key);
                                                             setLoading(false);
                                                         }).catch((reason) => {
+                                                            if (request !== sourceSwitchRef.current || !mountedRef.current) return;
                                                             setLoading(false);
                                                             toast.error(reason instanceof Error
                                                                 ? reason.message

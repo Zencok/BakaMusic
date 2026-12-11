@@ -707,7 +707,7 @@ function resolveTranscodeOptions(): IDownloadTranscodeOptions {
         mode: isDownloadTranscodeMode(mode) ? mode : "off",
         mp3Bitrate: isDownloadMp3Bitrate(mp3Bitrate)
             ? mp3Bitrate
-            : ("v0" satisfies DownloadMp3Bitrate),
+            : ("320k" satisfies DownloadMp3Bitrate),
         // The converted file replaces the download; keeping both would double
         // disk usage and make the local library scan see each track twice.
         deleteSource: true,

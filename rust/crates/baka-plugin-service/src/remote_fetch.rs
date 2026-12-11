@@ -22,7 +22,7 @@ fn validate_http_url(raw: &str) -> Result<Url, String> {
 }
 
 fn build_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = baka_plugin_host::http_client_builder()
         .timeout(Duration::from_secs(25))
         .user_agent("BakaMusic/2.0");
     if let Some(proxy) = proxy_url.filter(|s| !s.trim().is_empty()) {
@@ -104,4 +104,17 @@ pub async fn fetch_remote_plugins(
         url: base_url.to_string(),
         code: body,
     }])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remote_clients_build_without_global_tls_provider() {
+        for proxy in [None, Some("http://127.0.0.1:7890")] {
+            let client = build_client(proxy).expect("remote client must configure its TLS provider");
+            assert!(client.get("https://example.com/plugin.js").build().is_ok());
+        }
+    }
 }

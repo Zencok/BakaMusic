@@ -7,6 +7,7 @@ import {
     getCurrentWindow,
 } from "@tauri-apps/api/window";
 import { DownloadState, localPluginHash, PlayerState } from "@/common/constant";
+import { normalizePluginResult, resolvePluginProviderId } from "@/common/plugin-routing";
 import { hostApi, normalizeHostError, type PluginDescriptor } from "@/host-api";
 import type { IAppConfig } from "@/types/app-config";
 import type { IAppConfigUpdate } from "@shared/app-config/config-utils";
@@ -102,59 +103,6 @@ function descriptorToDelegate(desc: PluginDescriptor): IPlugin.IPluginDelegate {
     };
 }
 
-function stampEntity(value: unknown, providerId: string): unknown {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-        return value;
-    }
-    const obj = value as Record<string, unknown>;
-    if ("id" in obj || "title" in obj || "name" in obj) {
-        return {
-            ...obj,
-            platform: typeof obj.platform === "string" && obj.platform ? obj.platform : providerId,
-            $pluginDelegateHash: providerId,
-            $pluginDelegateId: providerId,
-        };
-    }
-    return obj;
-}
-
-function normalizePluginResult(capability: string, providerId: string, raw: unknown): unknown {
-    if (raw === null || raw === undefined || typeof raw !== "object") {
-        return raw;
-    }
-    if (Array.isArray(raw)) {
-        return raw.map((item) => stampEntity(item, providerId));
-    }
-    const record = raw as Record<string, unknown>;
-    if (
-        capability === "entities.get"
-        || capability === "collections.get"
-        || capability === "links.resolve"
-    ) {
-        return stampEntity(record, providerId);
-    }
-    if (capability === "recognition.identify" && Array.isArray(record.candidates)) {
-        return {
-            ...record,
-            candidates: record.candidates.map((item) => stampEntity(item, providerId)),
-        };
-    }
-    if (Array.isArray(record.items)) {
-        const next: Record<string, unknown> = {
-            ...record,
-            items: record.items.map((item) => stampEntity(item, providerId)),
-        };
-        if (record.entity && typeof record.entity === "object") {
-            next.entity = stampEntity(record.entity, providerId);
-        }
-        if (record.sheetItem && typeof record.sheetItem === "object") {
-            next.sheetItem = stampEntity(record.sheetItem, providerId);
-        }
-        return next;
-    }
-    return record;
-}
-
 function setupFramelessWindowDrag(windowLabel: WindowLabel) {
     if (typeof document === "undefined" || windowLabel === "lyrics") {
         // Lyrics window manages its own pointer drag, edge resize, and work-area snapping.
@@ -174,6 +122,7 @@ function setupFramelessWindowDrag(windowLabel: WindowLabel) {
         "[contenteditable=\"true\"]",
         ".rc-slider",
         ".no-drag",
+        "[data-no-drag=\"true\"]",
         ".header-search",
         ".header-navigator",
         ".right-part",
@@ -181,7 +130,7 @@ function setupFramelessWindowDrag(windowLabel: WindowLabel) {
 
     const dragContainerSelector = windowLabel === "main"
         ? ".header-container"
-        : ".minimode-container";
+        : ".minimode-page-container";
 
     document.addEventListener("mousedown", (event) => {
         if (event.button !== 0 || event.detail !== 1) {
@@ -239,7 +188,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 : "win32")
         : "win32";
     const globalContext: IGlobalContext = {
-        appVersion: "2.0.0-alpha.1",
+        appVersion: "2.0.0-alpha.6",
         platform: initialPlatform,
         appPath: {
             userData: "",
@@ -511,7 +460,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
             capability: IPlugin.Capability,
             request: Record<string, unknown>,
         ): Promise<PluginInvocationResult<unknown>> {
-            const providerId = String(delegate?.id ?? delegate?.platform ?? delegate?.hash ?? "").trim();
+            const providerId = resolvePluginProviderId(delegate);
             if (!providerId) {
                 return { ok: false, error: { code: "invalid_plugin", message: "Missing plugin identifier" } };
             }
@@ -531,12 +480,12 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                     }
                     if (capability === "media.resolve") {
                         const entity = request?.entity as Record<string, unknown> | undefined;
-                        const localPath = String(entity?.$$localPath ?? entity?.localPath ?? entity?.id ?? "");
+                        const localPath = resolveLocalEntityPath(entity);
                         return { ok: true, value: localPath ? { url: localPath } : null };
                     }
                     if (capability === "lyrics.get") {
                         const entity = request?.entity as Record<string, unknown> | undefined;
-                        const localPath = String(entity?.$$localPath ?? entity?.localPath ?? entity?.id ?? "");
+                        const localPath = resolveLocalEntityPath(entity);
                         if (!localPath) {
                             return { ok: true, value: null };
                         }
@@ -562,7 +511,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                 const result = await hostApi.pluginsInvoke(providerId, capability, request ?? {});
                 return {
                     ok: true,
-                    value: normalizePluginResult(capability, providerId, result),
+                    value: normalizePluginResult(capability, providerId, result, request),
                 };
             } catch (error) {
                 const normalized = normalizeHostError(error);
@@ -684,20 +633,20 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     w["@shared/native-playback"] = {
         async getCapabilities(): Promise<INativePlaybackCapabilities> {
             if (!isTauriRuntime()) {
-                return { available: false, engine: "libmpv", decoders: [] };
+                return { available: false, engine: "stub", decoders: [] };
             }
             try {
                 const caps = await hostApi.playbackCapabilities();
                 return {
                     available: caps.available,
-                    engine: "libmpv",
+                    engine: caps.engine,
                     systemMediaControls: true,
                     systemMediaControlsActive: true,
                     version: caps.version ?? undefined,
                     decoders: caps.decoders,
                 };
             } catch {
-                return { available: false, engine: "libmpv", decoders: [] };
+                return { available: false, engine: "stub", decoders: [] };
             }
         },
         async listAudioDevices() {
@@ -1081,6 +1030,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     let lastSmtcTrackKey = "";
     let lastSmtcState = "";
     let lastSmtcProgressSync = 0;
+    let lastSmtcDuration: number | undefined;
 
     const mapPlayerStateForSmtc = (state?: PlayerState): string | undefined => {
         if (state === PlayerState.Playing) return "playing";
@@ -1104,6 +1054,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                     const key = `${item.platform}:${item.id}:${item.title ?? ""}:${item.artist ?? ""}`;
                     if (key !== lastSmtcTrackKey) {
                         lastSmtcTrackKey = key;
+                        lastSmtcDuration = undefined;
                         payload.title = item.title || "BakaMusic";
                         payload.artist = item.artist || "";
                         payload.album = item.album || "";
@@ -1118,6 +1069,7 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                         }
                         if (typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0) {
                             payload.duration = item.duration;
+                            lastSmtcDuration = item.duration;
                         }
                         shouldSend = true;
                     }
@@ -1130,8 +1082,11 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
                     payload.lyricText = appState.lyricText;
                     shouldSend = true;
                 }
-                if ("duration" in appState && typeof appState.duration === "number" && Number.isFinite(appState.duration) && appState.duration > 0) {
+                if ("duration" in appState && typeof appState.duration === "number" && Number.isFinite(appState.duration) && appState.duration > 0
+                    && appState.duration !== lastSmtcDuration) {
                     payload.duration = appState.duration;
+                    lastSmtcDuration = appState.duration;
+                    shouldSend = true;
                 }
                 if ("playerState" in appState) {
                     const mapped = mapPlayerStateForSmtc(appState.playerState);
@@ -1312,12 +1267,34 @@ export function installTauriBridge(windowLabel: WindowLabel): void {
     const watcherRemoveListeners = new Set<(paths: string[]) => void>();
     let watchedDirectories: string[] = [];
 
-    const normalizeLocalTrack = (track: Record<string, unknown>) => ({
-        ...track,
-        platform: localPluginHash,
-        $$localPath: track.localPath ?? track.$$localPath ?? "",
-        localPath: track.localPath ?? track.$$localPath ?? "",
-    });
+    const resolveLocalEntityPath = (entity: Record<string, unknown> | undefined): string => {
+        if (!entity) return "";
+        for (const candidate of [entity.$$localPath, entity.localPath]) {
+            if (typeof candidate === "string" && candidate.trim()) {
+                return candidate.trim();
+            }
+        }
+        if (typeof entity.id === "string") {
+            const id = entity.id.trim();
+            if (id && !id.startsWith("local:")) {
+                return id;
+            }
+        }
+        return "";
+    };
+
+    const normalizeLocalTrack = (track: Record<string, unknown>) => {
+        const localPath = resolveLocalEntityPath({
+            localPath: track.localPath,
+            $$localPath: track.$$localPath,
+        });
+        return {
+            ...track,
+            platform: localPluginHash,
+            $$localPath: localPath,
+            localPath,
+        };
+    };
 
     if (windowLabel === "main" && isTauriRuntime()) {
         try {

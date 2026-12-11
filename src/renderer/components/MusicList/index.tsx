@@ -309,7 +309,7 @@ function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuI
                     if (isV2Media(musicItem)) {
                         void copyWithToast(buildMusicArtistCopyPayload({
                             ...musicItem,
-                            artists: [{ id: entry.artistId }],
+                            artists: [{ id: entry.artistId ?? entry.artistMid }],
                         }));
                         return;
                     }
@@ -1457,7 +1457,7 @@ function MusicListComponent(props: IMusicListProps) {
                     ></BottomLoadingState>
                 }
             >
-                <Empty></Empty>
+                {state === RequestStateCode.ERROR ? null : <Empty></Empty>}
             </Condition>
         </div>
     );

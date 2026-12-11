@@ -12,22 +12,22 @@
 
 **Ad-free, with no bundled online music sources. Extend it with plugins.**
 
-BakaMusic is a cross-platform desktop music player built with Electron, React and TypeScript. It supports online music, local media, music videos, word-by-word lyrics, downloads and custom themes, connecting to content services you choose through plugins.
+BakaMusic is a cross-platform desktop music player built with Rust, Tauri, React and TypeScript. It supports online music, local media, music videos, word-by-word lyrics, downloads and custom themes, connecting to content services you choose through plugins.
 
 > Read the [legal notice and disclaimer](#legal-notice-and-disclaimer) before use. BakaMusic does not bundle online music sources. Its open-source license does not grant rights to third-party music, lyrics, artwork or other content. Respect copyright and support authorized releases.
 
 ## Features
 
 - **Two player layouts**: Switch between an immersive record-style player and an AMLL-style two-column layout, with animated backgrounds, word-by-word lyrics, fullscreen mode and complete playback controls.
-- **Native playback engine**: Audio and music videos use `libmpv + LibreMPEG`, supporting a wide range of local audio and video formats, remote HTTP streams, HLS, custom request headers and multiple quality levels.
-- **Dolby and HDR support**: Recognizes spatial audio quality levels such as Dolby Atmos, surround media including AC-4/AC-3, and Dolby Vision/HDR10 music videos with native rendering.
-- **Music videos on every platform**: Playback, audio/video switching, speed controls, fullscreen mode and downloads on Windows, macOS and Linux. Media state integrates with Windows SMTC, macOS MediaPlayer and Linux MPRIS2.
+- **Native audio engine**: Rust decoding with HTTP Range seeking, custom headers, resampling, speed and pitch controls. Supports mainstream audio, DSD/DFF/DST and dedicated E-AC-3/JOC, AC-4/A-JOC and AV3A adapters. DTS is unsupported; AV3A models are built in.
+- **Video decoding**: Ordinary MVs use the system WebView. Single-layer Dolby Vision Profile 5/8 uses native HEVC decoding and GPU conversion to SDR BT.709. Native HDR10 display output is not implemented.
+- **Music videos**: Quality switching, speed controls, fullscreen and downloads. Codec availability depends on the operating system and drivers. Audio playback integrates with Windows SMTC, macOS MediaPlayer and Linux MPRIS2.
 - **V2 plugins**: Providers supply search, playlists, charts, lyrics, music videos, downloads and recognition through declared capabilities. Compatible resolvers can be explicitly bound to providers for playback. Existing LX scripts, including obfuscated scripts, remain importable without rewriting; select LX explicitly when automatic detection cannot identify the format. Legacy Baka/MusicFree plugins are retired.
 - **Rich lyrics**: Supports TTML, LRC, YRC, QRC and ESLRC, with word timing, translations, romanization, Ruby annotations and backing vocals, plus desktop lyrics and mini mode.
 - **Local library and downloads**: Scan local media; browse by album, artist or folder; manage playlists and download tasks; write tags and artwork; schedule playback to stop; optionally transcode after downloading.
 - **Personalization and data**: Glass and flat interfaces, automatic system light/dark themes, V2 theme packs, playlists, listening statistics, WebDAV backups, and English, Simplified Chinese and Traditional Chinese interfaces.
 
-> Dolby Vision, HDR10 and Dolby Atmos capabilities depend on the media source, operating system, display/audio equipment and driver support.
+> Surround audio is downmixed to stereo. Native Dolby Vision playback requires a compatible HEVC decoder and GPU.
 
 ## Screenshots
 
@@ -71,12 +71,12 @@ Get official builds from [GitHub Releases](https://github.com/Zencok/BakaMusic/r
 | macOS x64, arm64 | DMG |
 | Linux amd64, arm64 | DEB / AppImage |
 
-Official packages include the libmpv media runtime for their platform. No separate decoder installation is required.
+Audio codecs are built into the application. Video decoding uses operating-system components and graphics drivers.
+Native Dolby Vision on Linux also requires system GStreamer HEVC/VA-API plugins.
 
-The media runtime is pinned to `runtime-mpv-2a4eb8067c-librempeg-9c00336e26-fb08030026`.
-Platform archives and manifests use immutable release URLs and SHA-256 verification.
-`npm run runtime:update-manifest` refreshes this pinned release by default; upgrading requires an explicit `--manifest-url`.
-When native manifest contents are unchanged, the updater leaves `updatedAt` intact and does not create an empty update PR.
+AV3A model weights and LSF codebooks are built into the application. To use custom
+assets, place `model.bin` and `lsf.bin` in `assets/av3a/` under the application data
+directory, or set `BAKA_AV3A_MODEL_PATH` and `BAKA_AV3A_LSF_PATH`.
 
 ## Plugins and themes
 
@@ -98,46 +98,40 @@ Without a custom theme, the built-in light and dark themes follow your system ap
 
 ## Development
 
-Requires Node.js `24.19.0` (see `.node-version`), npm, Rust `1.100.0`, and a native C/C++ toolchain. On Windows, install the MSVC C++ build tools. Start and package commands build the native V2 runtime automatically; release packages include the runtime for their target platform.
+Requires Node.js `24.19.0`, Rust `1.100.0`, and the native toolchain and system libraries required by Tauri. Windows uses MSVC Build Tools; Linux also requires ALSA development headers.
 
 ```bash
 npm install
-npm start
+npm run dev
 ```
 
 Before submitting changes, run:
 
 ```bash
-npm exec tsc -- --noEmit --pretty false
-npm exec eslint -- ./src
-npm test
+npm run check
+npm run build:web
+cargo build -p baka-music-desktop
 ```
 
-For window, preload, IPC, service, native or packaging changes, also run:
-
-```bash
-npm run package
-npm run smoke:package
-```
-
-See [`AGENTS.md`](AGENTS.md) for more commands and repository boundaries, and [`changelog.md`](changelog.md) for version history (Chinese).
+`npm run build` creates the Windows installer with embedded frontend assets.
+Installer builds (`build`, `build:win`, `build:nsis`, `build:mac`, `build:linux`)
+automatically advance the prerelease number (for example, `alpha.3` to `alpha.4`),
+or the patch version for stable releases, before compilation. A failed build
+keeps its assigned version; the next build advances again. Development and
+`build:web` do not change the version. `--skip-app-build` repacks the existing
+Windows binary without advancing its version. For a
+standalone production host build, use `cargo build --release -p baka-music-desktop
+--features custom-protocol` after `npm run build:web`. `npm run prepare:release`
+stages application licenses; AV3A models are compiled into the application.
 
 ## Architecture
 
-```text
-src/main/               Electron main process and system integration
-src/preload/            contextBridge security boundary
-src/renderer/           Main-window React application
-src/renderer-lrc/       Desktop lyrics window
-src/renderer-minimode/  Mini-mode window
-src/shared/             Cross-process contracts and shared modules
-plugin-runtime/         Standalone Rust QuickJS V2 plugin service
-src/webworkers/         utilityProcess download and file tasks
-src/amll-core/          Complete AMLL upstream synchronization area
-res/                    Languages, services and runtime resources
-```
-
-Renderers have Node integration disabled and access the main process through minimal preload interfaces. Plugins, downloads, file watching and media services run in isolated processes. Plugins execute in the Rust QuickJS service using V2 capabilities and the native SDK; they cannot use Node/npm globals. The registry loads validated V2 artifacts, including unchanged-source LX compatibility wrappers, from `bakamusic-plugins-v2`. Old Baka/MusicFree scripts are retired; their directories and saved music references remain recoverable in plugin management. Install V2 packages explicitly; source names and URLs do not migrate ownership. Production packages use ASAR and Electron fuses.
+The Tauri host owns playback, storage, system integration and plugin execution.
+React windows communicate through typed host commands and events. Audio uses a
+Rust backend with generation-safe controls and bounded streaming buffers. Ordinary
+video uses a WebView media element; Dolby Vision has a native HEVC/RPU/GPU path.
+Plugins run in a QuickJS sandbox with declared capabilities and cannot use Node/npm
+globals. The complete AMLL synchronization area is preserved.
 
 ## Credits and license
 

@@ -353,28 +353,28 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 );
                 update_playback_info(app, None, None, None, None, Some(mode), None);
             }
-            "toggle_lyrics" => {
-                let storage = &app.state::<AppState>().storage;
-                let currently_enabled = storage
-                    .get_config("lyric.enableDesktopLyric")
-                    .ok()
-                    .flatten()
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let next = !currently_enabled;
-                let _ = storage.set_config("lyric.enableDesktopLyric", &json!(next));
-                let _ = app.emit(
-                    EVENT_CONFIG_UPDATED,
-                    json!({ "key": "lyric.enableDesktopLyric", "value": next }),
-                );
-                if next {
-                    if let Ok(win) = crate::ensure_aux_window(app, "lyrics") {
-                        let _ = win.show();
+            "toggle_lyrics" | "toggle_minimode" => {
+                let (label, key) = if event.id.as_ref() == "toggle_lyrics" {
+                    ("lyrics", "lyric.enableDesktopLyric")
+                } else {
+                    ("minimode", "private.minimode")
+                };
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let result = crate::commands::change_window_visibility_then(handle, label.into(), None, move |app, visible| {
+                        app.state::<AppState>().storage.set_config(key, &json!(visible))
+                            .map_err(|error| crate::commands::CommandError::new("storage_error", error.to_string()))?;
+                        if label == "lyrics" {
+                            app.emit(EVENT_CONFIG_UPDATED, json!({ "key": key, "value": visible }))
+                                .map_err(|error| crate::commands::CommandError::new("event_error", error.to_string()))?;
+                            rebuild_tray(app);
+                        }
+                        Ok(())
+                    }).await;
+                    if let Err(error) = result {
+                        eprintln!("Failed to toggle {label}: {}", error.message);
                     }
-                } else if let Some(win) = app.get_webview_window("lyrics") {
-                    let _ = win.hide();
-                }
-                rebuild_tray(app);
+                });
             }
             "toggle_lock_lyrics" => {
                 let storage = &app.state::<AppState>().storage;
@@ -394,24 +394,6 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                     let _ = platform::set_lyrics_click_through(&win, next);
                 }
                 rebuild_tray(app);
-            }
-            "toggle_minimode" => {
-                let storage = &app.state::<AppState>().storage;
-                let visible_now = if let Some(win) = app.get_webview_window("minimode") {
-                    if win.is_visible().unwrap_or(false) {
-                        let _ = win.hide();
-                        false
-                    } else {
-                        let _ = win.show();
-                        true
-                    }
-                } else if let Ok(win) = crate::ensure_aux_window(app, "minimode") {
-                    let _ = win.show();
-                    true
-                } else {
-                    false
-                };
-                let _ = storage.set_config("private.minimode", &json!(visible_now));
             }
             "open_settings" => {
                 show_main_window(app);

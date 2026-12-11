@@ -123,7 +123,7 @@ fn audio_description(entry: BoxRef<'_>) -> Result<(String, u32, usize)> {
     }
     let codec = String::from_utf8(child(sinf.body, b"frma")?.body.to_vec())
         .map_err(|_| "apple_invalid_codec")?;
-    if !matches!(codec.as_str(), "alac" | "mp4a" | "ec-3") || entry.kind != b"enca" {
+    if !matches!(codec.as_str(), "alac" | "mp4a" | "ec-3" | "ac-4") || entry.kind != b"enca" {
         return Err("apple_unsupported_codec".into());
     }
     let tenc = child(child(sinf.body, b"schi")?.body, b"tenc")?;
@@ -139,6 +139,14 @@ fn audio_description(entry: BoxRef<'_>) -> Result<(String, u32, usize)> {
     if codec == "ec-3" {
         let dec3 = child(config, b"dec3")?;
         validate_dec3_structure(dec3.body).map_err(|_| "apple_invalid_eac3_configuration")?;
+    }
+    if codec == "ac-4" {
+        // Preserve the opaque DSI for the audio decoder. Bound its allocation and
+        // require the fixed header; presentation/profile validation belongs to decoding.
+        let dac4 = child(config, b"dac4")?;
+        if !(3..=65536).contains(&dac4.body.len()) {
+            return Err("apple_invalid_ac4_configuration".into());
+        }
     }
     if codec == "alac" {
         let alac =

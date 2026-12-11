@@ -1,7 +1,7 @@
 {
   "name": "bakamusic-pc",
   "productName": "BakaMusic",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.6",
   "private": true,
   "type": "module",
   "description": "BakaMusic PC desktop client powered by Rust + Tauri v2 + React + AMLL.",
@@ -15,15 +15,19 @@
     "prepare:release": "node scripts/prepare-release-resources.mjs",
     "build": "node scripts/build-modern-installer.mjs",
     "build:win": "node scripts/build-modern-installer.mjs",
-    "build:nsis": "node scripts/prepare-release-resources.mjs && tauri build --bundles nsis",
-    "build:mac": "node scripts/prepare-release-resources.mjs --download-runtime && tauri build --bundles dmg",
-    "build:linux": "node scripts/prepare-release-resources.mjs --download-runtime && tauri build --bundles appimage,deb",
+    "build:nsis": "node scripts/build-version.mjs && node scripts/prepare-release-resources.mjs && tauri build --bundles nsis",
+    "build:mac": "node scripts/build-version.mjs && node scripts/prepare-release-resources.mjs && tauri build --bundles dmg",
+    "build:linux": "node scripts/build-version.mjs && node scripts/prepare-release-resources.mjs && tauri build --bundles appimage,deb",
     "typecheck": "tsc --noEmit --pretty false",
     "lint": "eslint ./src",
     "lint:fix": "eslint ./src --fix",
     "test:rust": "cargo test --workspace",
+    "test:video": "node --test src/renderer/components/Modal/templates/MvPlayer/web-video.test.mjs",
+    "test:plugins": "node --test src/tauri-bridge/plugin-routing.test.mjs src/renderer/pages/main-page/views/album-view/hooks/collection-details.test.mjs",
+    "test:performance": "node --test src/renderer/components/AppleMusicLyricPlayer/animation-budget.test.mjs src/renderer/components/AppleMusicLyricPlayer/line-play-state.test.mjs src/renderer/core/track-player/controller/snapshot-progress.test.mjs src/renderer/core/track-player/runtime-subscriptions.test.mjs src/shared/short-cut/short-cut-performance.test.mjs src/tauri-bridge/smtc-performance.test.mjs src/renderer/utils/artwork-memory.test.mjs src/renderer/components/MusicDetail/widgets/ClassicAmlLDetail/abortable-artwork.test.mjs src/renderer/components/AppleMusicLyricPlayer/resource-cache.test.mjs src/renderer/components/AppleMusicLyricPlayer/frame-clock.test.mjs src/renderer/components/MusicDetail/widgets/ClassicAmlLDetail/background-budget.test.mjs src/renderer/components/MusicDetail/titlebar.test.mjs",
+    "test:build": "node --test scripts/build-version.test.mjs",
     "check:rust": "cargo check --workspace",
-    "check": "npm run typecheck && npm run lint && npm run test:rust"
+    "check": "npm run typecheck && npm run lint && npm run test:video && npm run test:plugins && npm run test:performance && npm run test:build && npm run test:rust"
   },
   "author": {
     "name": "Zencok",

@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import useGetTopList from "./hooks/useGetTopList";
 import NoPlugin from "@/renderer/components/NoPlugin";
 import Empty from "@/renderer/components/Empty";
+import ErrorAlert from "@/renderer/components/ErrorAlert";
 import { useTranslation } from "react-i18next";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import { getDiscoveryMetaText } from "../discovery-pages";
@@ -96,37 +97,46 @@ function ToplistBody(props: IToplistBodyProps) {
     const topLists = pluginsTopListStore.useValue();
     const { plugin } = props;
     const getTopList = useGetTopList();
+    const topList = topLists[plugin.id];
 
     useEffect(() => {
-        getTopList(plugin.hash);
-    }, [getTopList, plugin.hash]);
+        void getTopList(plugin.id);
+    }, [getTopList, plugin.id]);
 
     return (
-        <Condition
-            condition={
-                topLists[plugin.hash]?.state !== RequestStateCode.PENDING_FIRST_PAGE
-            }
-            falsy={<Loading></Loading>}
-        >
+        <>
+            <ErrorAlert
+                message={topList?.error}
+                onRetry={() => {
+                    void getTopList(plugin.id);
+                }}
+            ></ErrorAlert>
             <Condition
-                condition={topLists[plugin.hash]?.data?.length}
-                falsy={<Empty></Empty>}
+                condition={
+                    topList?.state !== RequestStateCode.PENDING_FIRST_PAGE
+                }
+                falsy={<Loading></Loading>}
             >
-                {topLists[plugin.hash]?.data?.map((item, index) => (
-                    <ToplistGroupItem
-                        groupItem={item}
-                        key={index}
-                        platform={plugin.platform}
-                    ></ToplistGroupItem>
-                ))}
-                <BottomLoadingState
-                    state={topLists[plugin.id]?.state ?? RequestStateCode.IDLE}
-                    onLoadMore={() => {
-                        void getTopList(plugin.id);
-                    }}
-                />
+                <Condition
+                    condition={topList?.data?.length}
+                    falsy={topList?.state === RequestStateCode.ERROR ? null : <Empty></Empty>}
+                >
+                    {topList?.data?.map((item, index) => (
+                        <ToplistGroupItem
+                            groupItem={item}
+                            key={index}
+                            platform={plugin.platform}
+                        ></ToplistGroupItem>
+                    ))}
+                    <BottomLoadingState
+                        state={topList?.state ?? RequestStateCode.IDLE}
+                        onLoadMore={() => {
+                            void getTopList(plugin.id);
+                        }}
+                    />
+                </Condition>
             </Condition>
-        </Condition>
+        </>
     );
 }
 

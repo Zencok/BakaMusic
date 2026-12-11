@@ -3,6 +3,7 @@ import Condition from "@/renderer/components/Condition";
 import { RequestStateCode } from "@/common/constant";
 import Loading from "@/renderer/components/Loading";
 import MusicSheetlikeList from "@/renderer/components/MusicSheetlikeList";
+import ErrorAlert from "@/renderer/components/ErrorAlert";
 import "./index.scss";
 import { useNavigate } from "react-router-dom";
 
@@ -20,6 +21,10 @@ export default function AlbumResult(props: IBodyProps) {
 
     return (
         <div className="artist-view--album-result-container">
+            <ErrorAlert
+                message={queryResult.error}
+                onRetry={() => queryResult.load()}
+            ></ErrorAlert>
             <Condition
                 condition={
                     queryResult.state &&

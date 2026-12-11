@@ -38,7 +38,8 @@ export default function useGetTopList() {
                     ...previous,
                     [pluginId]: {
                         state: snapshot.status,
-                        data: [{ data: snapshot.items.map(normalizeTopListItem) }],
+                        error: snapshot.error,
+                        data: snapshot.items.length ? [{ data: snapshot.items.map(normalizeTopListItem) }] : [],
                     },
                 }));
             });

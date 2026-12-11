@@ -1,5 +1,6 @@
 import _trackPlayerStore from "@renderer/core/track-player/store";
-import { useCallback } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
+import useDocumentVisible from "@/hooks/useDocumentVisible";
 
 const {
     musicQueueStore,
@@ -17,7 +18,29 @@ const {
 
 export const useCurrentMusic = currentMusicStore.useValue;
 
-export const useProgress = progressStore.useValue;
+const subscribeInactiveProgress = () => () => {
+    // Inactive consumers have no progress subscription to release.
+};
+
+/** Keep the last visible frame and unsubscribe while an offstage view cannot paint. */
+export function useProgressWhenActive(active: boolean) {
+    const visible = useDocumentVisible();
+    const enabled = active && visible;
+    const lastProgress = useRef(progressStore.getValue());
+    const getSnapshot = useCallback(() => {
+        if (enabled) {
+            lastProgress.current = progressStore.getValue();
+        }
+        return lastProgress.current;
+    }, [enabled]);
+    return useSyncExternalStore(
+        enabled ? progressStore.subscribe : subscribeInactiveProgress,
+        getSnapshot,
+        getSnapshot,
+    );
+}
+
+export const useProgress = () => useProgressWhenActive(true);
 
 export const usePlayerState = playerStateStore.useValue;
 
@@ -39,18 +62,10 @@ export const useIsLyricLoading = () => currentLyricStore.useSelector(
     (lyric) => lyric === null,
 );
 
-/**
- * 进度每 200ms 更新一次。歌词面板在 MusicDetail 关闭后仍保持挂载
- * （AnimatedDiv keepMounted），inactive 时选出常量以彻底切断重渲染。
- */
+/** Offstage lyric views stop observing progress until visible again. */
 export const useProgressMsWhenActive = (active: boolean) => {
-    const selector = useCallback(
-        (progress: { currentTime: number }) => (
-            active ? Math.round((progress.currentTime ?? 0) * 1000) : 0
-        ),
-        [active],
-    );
-    return progressStore.useSelector(selector);
+    const progress = useProgressWhenActive(active);
+    return active ? Math.round((progress.currentTime ?? 0) * 1000) : 0;
 };
 
 export const useVolume = currentVolumeStore.useValue;

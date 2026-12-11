@@ -5,7 +5,7 @@ another plugin. Key callbacks and media requests retain its generation and the
 original workspace request guard. API credentials do not enter audio HTTP
 requests. Template JSON is size, base64 and register validated before Temari.
 
-Supported input is one audio track using AAC, ALAC or E-AC-3, a finite playlist
+Supported input is one audio track using AAC, ALAC, E-AC-3 or AC-4, a finite playlist
 with byte-range segments and optional explicit MAP, SAMPLE-AES
 streaming-keydelivery, key changes, tfhd/trun/trex sample metadata, senc/PIFF
 subsamples and coherent tfdt timelines. Master, live and discontinuous playlists,
@@ -15,9 +15,10 @@ share one validated clear audio configuration. Fragment and default description
 indexes must remain within that input table.
 
 The output is a flat, seekable MP4 with clear sample descriptions and rebuilt
-sample tables. AAC, ALAC and E-AC-3 packets retain their encoding; there is no PCM
+sample tables. AAC, ALAC, E-AC-3 and AC-4 packets retain their encoding; there is no PCM
 conversion or decoder dependency. E-AC-3 configuration validation checks bounded
-dec3 syntax; playback profile support belongs to the desktop media player.
+dec3 syntax; AC-4 retains its bounded opaque dac4 configuration. Playback profile
+support belongs to the Rust audio decoder.
 Container edit lists support one rate-1 entry. Fragmented zero-duration edits are
 materialized while preserving the media offset; incompatible timelines fail.
 

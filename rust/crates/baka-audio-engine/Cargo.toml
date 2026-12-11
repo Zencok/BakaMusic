@@ -1,0 +1,36 @@
+[package]
+name = "baka-audio-engine"
+description = "Phase 2 pure-Rust cross-platform audio playback engine implementing baka-playback::PlaybackBackend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baka-ac4-core.workspace = true
+baka-av3a-core.workspace = true
+baka-dsd.workspace = true
+baka-eac3.workspace = true
+baka-playback.workspace = true
+cpal = "0.15"
+rubato = { version = "0.16.2", default-features = false }
+reqwest = { workspace = true, features = ["blocking"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
+symphonia-opus = "0.1.1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Media_Audio",
+    "Win32_Foundation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }

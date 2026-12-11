@@ -1,4 +1,5 @@
 import Store from "@/common/store";
+import { resolvePluginProviderId } from "@/common/plugin-routing";
 import AppConfig from "@shared/app-config/renderer";
 import { filterQualityOrderByDeclaredQualities, getDeclaredQualityKeys } from "@/common/media-util";
 import useAppConfig from "@/hooks/useAppConfig";
@@ -174,7 +175,7 @@ function filterMediaQualityOrder(item: Partial<IMusic.IMusicItem>, order: IMusic
     return filterQualityOrderByDeclaredQualities(item, order);
 }
 function getPluginPrimaryKey(item: DelegateLike) {
-    return getPluginByPlatform(item.platform ?? item.hash ?? "")?.primaryKey ?? [];
+    return getPluginByPlatform(resolvePluginProviderId(item))?.primaryKey ?? [];
 }
 
 async function invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capability: T, request: IPlugin.Requests[T]): Promise<IPlugin.Results[T]> {
@@ -198,7 +199,7 @@ async function invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capa
 /** Fetch and validate a complete snapshot before the library applies one transaction. */
 async function importCollection(delegate: DelegateLike, url: string, _options?: IPlugin.IImportMusicSheetOptions): Promise<IPlugin.IImportMusicSheetResult> {
     const plugin = delegatePluginsStore.getValue().find((item) =>
-        item.id === (delegate.id ?? delegate.platform ?? delegate.hash),
+        item.id === resolvePluginProviderId(delegate),
     );
     if (!plugin || !pluginSupportsCapabilities(plugin, ["links.resolve", "collections.members"], "all", "provider")
         || AppConfig.getConfig("private.pluginMeta")?.[plugin.id]?.disabled) {

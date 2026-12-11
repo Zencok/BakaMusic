@@ -35,7 +35,7 @@ const _defaultAppConfig: IAppConfig =  {
     "download.fileNamingMaxLength": 200,
     "download.fileNamingBatchIndexFormat": "none",
     "download.transcodeMode": "off",
-    "download.transcodeMp3Bitrate": "v0",
+    "download.transcodeMp3Bitrate": "320k",
     "plugin.enableSourceFallback": true,
     "lyric.enableDesktopLyric": false,
     "lyric.lockLyric": false,

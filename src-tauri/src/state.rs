@@ -7,17 +7,17 @@ use crate::{
     smtc::MediaControlsBridge,
     watcher::LocalMusicWatcher,
 };
-use baka_mpv_worker::MpvProcessBackend;
-use baka_playback::{PlaybackBackend, PlaybackCoordinator, PlaybackSnapshot, StubPlaybackBackend};
+use baka_audio_engine::{RustNativePlaybackBackend, decoders::DecoderRuntimeConfig};
+use baka_playback::{PlaybackCoordinator, PlaybackSnapshot};
 use baka_plugin_service::{LoadPluginRequest, PluginDescriptor, PluginService};
 use baka_storage::BakaStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const EVENT_PLAYBACK_SNAPSHOT: &str = "baka://playback/snapshot";
 pub const EVENT_NOW_PLAYING: &str = "baka://playback/now-playing";
@@ -41,7 +41,7 @@ pub struct AppState {
     pub storage: Arc<BakaStorage>,
     pub plugins: Arc<PluginService>,
     pub playback: Arc<PlaybackCoordinator>,
-    pub mpv_backend: Option<Arc<MpvProcessBackend>>,
+    pub(crate) playback_events: crate::playback_events::SnapshotRelay,
     pub downloads: DownloadManager,
     pub watcher: LocalMusicWatcher,
     pub dlna: DlnaManager,
@@ -78,31 +78,37 @@ impl AppState {
         );
         let plugins = Arc::new(PluginService::new());
 
-        let snapshot_slot: Arc<Mutex<Option<Arc<PlaybackCoordinator>>>> =
-            Arc::new(Mutex::new(None));
+        let snapshot_slot: Arc<Mutex<Weak<PlaybackCoordinator>>> =
+            Arc::new(Mutex::new(Weak::new()));
         let slot_for_cb = snapshot_slot.clone();
         let handle_for_cb = app_handle.clone();
+        let playback_events = crate::playback_events::SnapshotRelay::start(move |payload| {
+            let _ = handle_for_cb.emit_str(EVENT_PLAYBACK_SNAPSHOT, payload);
+        }).map_err(|error| format!("failed to start playback event worker: {error}"))?;
+        let events_for_cb = playback_events.clone();
         let on_snapshot = Arc::new(move |snap: PlaybackSnapshot| {
             if let Some(coord) = slot_for_cb
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
+                .upgrade()
             {
-                coord.publish_snapshot(snap.clone());
+                if coord.publish_snapshot(snap.clone()) {
+                    events_for_cb.publish(snap);
+                }
             }
-            let _ = handle_for_cb.emit(EVENT_PLAYBACK_SNAPSHOT, &snap);
         });
 
-        let (backend, mpv_backend): (Arc<dyn PlaybackBackend>, Option<Arc<MpvProcessBackend>>) =
-            if let Some(mpv) = MpvProcessBackend::try_discover(on_snapshot) {
-                let arc = Arc::new(mpv);
-                (arc.clone(), Some(arc))
-            } else {
-                (Arc::new(StubPlaybackBackend), None)
-            };
+        let mut av3a_asset_dirs = vec![data_dir.join("assets").join("av3a")];
+        if let Ok(resources) = app_handle.path().resource_dir() {
+            av3a_asset_dirs.push(resources.join("assets").join("av3a"));
+            av3a_asset_dirs.push(resources.join("av3a"));
+        }
+        let backend = Arc::new(RustNativePlaybackBackend::new(
+            DecoderRuntimeConfig { av3a_asset_dirs }, on_snapshot,
+        ).map_err(|e| format!("failed to initialize native audio: {e}"))?);
 
         let playback = Arc::new(PlaybackCoordinator::new(backend));
-        *snapshot_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(playback.clone());
+        *snapshot_slot.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(&playback);
 
         Ok(Self {
             data_dir,
@@ -112,7 +118,7 @@ impl AppState {
             storage,
             plugins,
             playback,
-            mpv_backend,
+            playback_events,
             downloads: DownloadManager::default(),
             watcher: LocalMusicWatcher::default(),
             dlna: DlnaManager::default(),

@@ -245,3 +245,46 @@ export function getMediaPluginDelegate(
             : {}),
     };
 }
+
+/**
+ * Native audio playback expects raw filesystem paths, `file://`, or `http(s)://` URLs.
+ * Unwrap Tauri `convertFileSrc` URLs (`asset://` / `asset.localhost`) back to local paths.
+ */
+export function normalizeNativeSourceUrl(url: string): string {
+    const trimmed = url.trim();
+    if (!trimmed) {
+        return trimmed;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (
+            parsed.protocol === "asset:"
+            || ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname === "asset.localhost")
+        ) {
+            const decoded = decodeURIComponent(parsed.pathname);
+            return /^\/[a-zA-Z]:/.test(decoded) ? decoded.slice(1) : decoded;
+        }
+    } catch {
+        // Raw filesystem paths do not parse as URLs; pass them directly to Rust.
+    }
+    return trimmed;
+}
+
+/** Pick the direct local filesystem path stored on a local or downloaded track item. */
+export function extractLocalTrackPath(
+    mediaItem?: {
+        $$localPath?: unknown;
+        localPath?: unknown;
+        [key: string]: unknown;
+    } | null,
+): string {
+    if (!mediaItem) {
+        return "";
+    }
+    for (const candidate of [mediaItem.$$localPath, mediaItem.localPath]) {
+        if (typeof candidate === "string" && candidate.trim()) {
+            return normalizeNativeSourceUrl(candidate);
+        }
+    }
+    return "";
+}

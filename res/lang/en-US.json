@@ -586,7 +586,7 @@
         "size_unknown": "Size unknown",
         "captions": "Captions",
         "no_source": "This song has no available MV",
-        "native_active": "Playing with libmpv"
+        "native_active": "Playing with the Rust audio engine"
     },
     "music_detail": {
         "search_lyric": "Search Lyric",

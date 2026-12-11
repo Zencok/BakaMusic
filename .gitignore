@@ -18,7 +18,7 @@ node_modules/
 .eslintcache
 *.tsbuildinfo
 
-# Runtime downloads (mpv-libre-runtime unpacked locally) & local tool state
+# Local media fixtures and tool state
 res/.runtime/
 .cache/
 .idea/
@@ -48,3 +48,8 @@ UPSTREAM.md
 !rust/crates/baka-proxy/DESIGN.md
 !rust/crates/baka-proxy/src/apple/DESIGN.md
 !rust/vendor/temari/BAKA_PATCHES.md
+
+!rust/crates/baka-audio-engine/DESIGN.md
+!rust/crates/baka-dsd/DESIGN.md
+!rust/crates/baka-eac3/DESIGN.md
+!rust/crates/baka-video/DESIGN.md

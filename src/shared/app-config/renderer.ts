@@ -55,6 +55,7 @@ class AppConfig {
                 ...update.patch,
             };
         }
+        this.normalizeTranscodePreset();
         if (notify) {
             this.notifyCallbacks(update.patch);
         }
@@ -80,6 +81,7 @@ class AppConfig {
             ...defaultAppConfig,
             ...await mod.syncConfig(),
         };
+        this.normalizeTranscodePreset();
         for (const update of this.pendingUpdates) {
             this.applyUpdate(update, false);
         }
@@ -99,6 +101,12 @@ class AppConfig {
             });
         }
         await this.setupPromise;
+    }
+
+    private normalizeTranscodePreset() {
+        if (this.config["download.transcodeMp3Bitrate"] === "v0") {
+            this.config["download.transcodeMp3Bitrate"] = "320k";
+        }
     }
 
     public onConfigUpdate(callback: (patch: IAppConfig, config: IAppConfig) => void) {

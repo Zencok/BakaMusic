@@ -1,4 +1,5 @@
 import BoundedLruCache, { estimateStringBytes } from "./bounded-lru-cache";
+import processArtwork from "./artwork-processing-queue";
 
 const MAX_ARTWORK_NORMALIZE_CACHE_SIZE = 80;
 const MAX_ARTWORK_NORMALIZE_CACHE_BYTES = 32 * 1024 * 1024;
@@ -45,7 +46,12 @@ function loadImage(src: string) {
             image.referrerPolicy = "no-referrer";
         }
         image.onload = () => resolve(image);
-        image.onerror = reject;
+        image.onerror = (event) => {
+            image.onload = null;
+            image.onerror = null;
+            image.src = "";
+            reject(event);
+        };
         image.src = src;
     });
 }
@@ -64,6 +70,12 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
         return src;
     }
 
+    // JPEG has no alpha channel, so trimming cannot change it. Check its SOI
+    // bytes as well as the MIME type before bypassing the full decoded bitmap.
+    if (/^data:image\/jpe?g;base64,\/9j\//i.test(src)) {
+        return src;
+    }
+
     const cacheKey = getArtworkCacheKey(src);
     const cached = getCachedArtwork(cacheKey);
     if (typeof cached === "string") {
@@ -73,7 +85,7 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
         return cached;
     }
 
-    const task = (async () => {
+    const task = processArtwork(async () => {
         let analysisCanvas: HTMLCanvasElement | null = null;
         let outputCanvas: HTMLCanvasElement | null = null;
         let image: HTMLImageElement | null = null;
@@ -226,12 +238,12 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
             }
             // Release decoded image bitmap from native memory
             if (image) {
-                image.src = "";
                 image.onload = null;
                 image.onerror = null;
+                image.src = "";
             }
         }
-    })();
+    }, { retainedBytes: estimateStringBytes(src), fallback: () => src });
 
     setCachedArtwork(
         cacheKey,

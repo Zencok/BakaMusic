@@ -1,13 +1,15 @@
 import { getDefaultAlbumCover } from "@/renderer/utils/default-album-cover";
 import { PlayerState } from "@/common/constant";
-import { fsUtil } from "@shared/utils/renderer";
 import nativePlayback from "@shared/native-playback/renderer";
 import type { INativePlaybackSnapshot } from "@shared/native-playback/common";
 import logger from "@shared/logger/renderer";
 import type { IAudioController } from "@/types/audio-controller";
 import { normalizePitchSemitones } from "./pitch-shifter";
+import { normalizeNativeSourceUrl } from "../plugin-media";
 import { ErrorReason } from "../enum";
 import ControllerBase from "./controller-base";
+import { toast } from "react-toastify";
+import { toError } from "@/common/error-util";
 
 class LibmpvAudioController extends ControllerBase implements IAudioController {
     private readonly removeSnapshotListener: () => void;
@@ -20,12 +22,13 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
     private destroyed = false;
     private playRequested = false;
     private pendingSeek: number | null = null;
+    private lastProgress: { currentTime: number; duration: number } | null = null;
     private volume = 1;
     private speed = 1;
     private pitch = 0;
     private loop = false;
     private sinkId = "";
-    /** Windows WASAPI exclusive mode preference (applied via libmpv audio-exclusive). */
+    /** Windows WASAPI exclusive mode preference (applied by the native audio backend). */
     private audioExclusive = false;
     private _playerState = PlayerState.None;
 
@@ -82,7 +85,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
     ) {
         return nativePlayback.command(command).catch((error) => {
             if (reportError && command.sourceId === this.sourceId) {
-                logger.logError("libmpv playback command failed", error);
+                logger.logError("Native playback command failed", error);
                 this.onError?.(ErrorReason.EmptyResource, error);
             }
             throw error;
@@ -90,7 +93,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
     }
 
     private normalizeSourceUrl(url: string) {
-        return url.startsWith("file:") ? fsUtil.addFileScheme(url) : url;
+        return normalizeNativeSourceUrl(url);
     }
 
     private normalizeHeaders(trackSource: IMusic.IMusicSource) {
@@ -134,13 +137,14 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
                     semitones: this.pitch,
                 }, false);
             } catch (error) {
-                logger.logInfo("libmpv pitch filter is unavailable", error);
+                logger.logError("Native pitch control failed", error);
+                toast.error(toError(error).message);
                 this.pitch = 0;
                 this.onPitchChange?.(0);
             }
         }
         // Always send it: an empty id means "auto", and skipping the command
-        // would leave libmpv pinned to a previously selected device.
+        // would leave the audio backend pinned to a previously selected device.
         await this.runNativeCommand({
             operation: "output-device",
             sourceId,
@@ -154,6 +158,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
                 enabled: true,
             }, false).catch((error) => {
                 logger.logError("WASAPI exclusive mode failed to apply", error);
+                toast.error(toError(error).message);
             });
         }
         if (this.pendingSeek !== null) {
@@ -211,10 +216,17 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
                 return;
         }
         if (snapshot.duration > 0 || snapshot.currentTime > 0) {
-            this.onProgressUpdate?.({
+            const progress = {
                 currentTime: snapshot.currentTime,
                 duration: snapshot.duration || Infinity,
-            });
+            };
+            if (
+                this.lastProgress?.currentTime !== progress.currentTime
+                || this.lastProgress.duration !== progress.duration
+            ) {
+                this.lastProgress = progress;
+                this.onProgressUpdate?.(progress);
+            }
         }
         if (snapshot.ended) {
             this.playRequested = false;
@@ -235,7 +247,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
         this.updateMediaSession(musicItem);
         this.playerState = PlayerState.None;
         void this.stopNativeSource(oldSourceId).catch((error) => {
-            logger.logInfo("stale libmpv source cleanup finished with an error", error);
+            logger.logInfo("Stale native source cleanup finished with an error", error);
         });
     }
 
@@ -248,6 +260,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
         const generation = ++this.sourceGeneration;
         const sourceId = `track-${generation}-${Date.now()}`;
         this.sourceId = sourceId;
+        this.lastProgress = null;
         this.sourceAssigned = true;
         this.sourceLoaded = false;
         this.playRequested = false;
@@ -266,7 +279,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
     }
 
     /**
-     * Re-open the current track, e.g. after libmpv dropped it because the output
+     * Re-open the current track, e.g. after the audio backend dropped it because the output
      * device disappeared. Returns false when there is nothing to restore.
      *
      * `autoPlay` defaults to whether playback was requested before the reload:
@@ -301,7 +314,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
         this.playerState = PlayerState.Paused;
         navigator.mediaSession.playbackState = "paused";
         await this.stopNativeSource(oldSourceId).catch((error) => {
-            logger.logInfo("libmpv audio suspension finished with an error", error);
+            logger.logInfo("Native audio suspension finished with an error", error);
         });
     }
 
@@ -376,7 +389,8 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
             sourceId: this.sourceId,
             semitones: this.pitch,
         }, false).catch((error) => {
-            logger.logInfo("libmpv pitch filter is unavailable", error);
+            logger.logError("Native pitch control failed", error);
+            toast.error(toError(error).message);
             this.pitch = 0;
             this.onPitchChange?.(0);
         });
@@ -416,7 +430,7 @@ class LibmpvAudioController extends ControllerBase implements IAudioController {
         try {
             await this.runNativeCommand({
                 operation: "audio-exclusive",
-                sourceId: this.sourceId || "session",
+                sourceId: this.sourceId,
                 enabled: this.audioExclusive,
             }, false);
         } catch (error) {

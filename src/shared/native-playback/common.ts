@@ -45,7 +45,7 @@ export type NativePlaybackCommand =
     | { operation: "pitch"; sourceId: string; semitones: number }
     | { operation: "loop"; sourceId: string; enabled: boolean }
     | { operation: "output-device"; sourceId: string; deviceId: string }
-    /** Windows WASAPI exclusive mode via mpv audio-exclusive */
+    /** Windows WASAPI exclusive audio output preference. */
     | { operation: "audio-exclusive"; sourceId: string; enabled: boolean };
 
 export type NativePlaybackRuntimeCommand =
@@ -60,7 +60,7 @@ export type NativePlaybackRuntimeCommand =
 
 export interface INativePlaybackCapabilities {
     available: boolean;
-    engine: "libmpv";
+    engine: "libmpv" | "rust-native" | "stub";
     systemMediaControls?: boolean;
     systemMediaControlsActive?: boolean;
     version?: string;
@@ -69,9 +69,9 @@ export interface INativePlaybackCapabilities {
     decoders?: string[];
 }
 
-/** Entry from mpv `audio-device-list` (name is the value for `audio-device`). */
+/** Output device enumerated by the native audio backend. */
 export interface INativeAudioOutputDevice {
-    /** mpv device id, e.g. `auto` or `wasapi/{guid}` */
+    /** Opaque native device ID; `auto` follows the system default. */
     id: string;
     description: string;
 }

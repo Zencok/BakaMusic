@@ -6,7 +6,7 @@ use std::{
     future::{Future, poll_fn},
     sync::{
         Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
 };
@@ -69,7 +69,12 @@ impl From<String> for ScriptId {
 type LogSink = Arc<Mutex<Vec<String>>>;
 
 type CallWakers = Arc<Mutex<HashMap<u64, Waker>>>;
-struct RuntimeWake(Weak<Mutex<HashMap<u64, Waker>>>, AtomicU64);
+type BackgroundWaker = Arc<Mutex<Option<Waker>>>;
+struct RuntimeWake(
+    Weak<Mutex<HashMap<u64, Waker>>>,
+    AtomicU64,
+    Weak<Mutex<Option<Waker>>>,
+);
 impl Wake for RuntimeWake {
     fn wake(self: Arc<Self>) {
         self.wake_by_ref();
@@ -87,14 +92,22 @@ impl Wake for RuntimeWake {
                 waker.wake();
             }
         }
+        if let Some(bg) = self.2.upgrade() {
+            let waker = bg.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
     }
 }
 struct CallRegistration {
     calls: CallWakers,
+    active_calls: Arc<AtomicUsize>,
     id: u64,
 }
 impl Drop for CallRegistration {
     fn drop(&mut self) {
+        self.active_calls.fetch_sub(1, Ordering::AcqRel);
         let wakers: Vec<_> = {
             let mut calls = self.calls.lock().unwrap_or_else(|p| p.into_inner());
             calls.remove(&self.id);
@@ -118,6 +131,8 @@ pub struct PluginHost {
     call_scopes: crate::call_scope::CallScopes,
     lifecycle: Arc<Lifecycle>,
     background_abort: Mutex<Option<futures_util::future::AbortHandle>>,
+    background_waker: BackgroundWaker,
+    active_calls: Arc<AtomicUsize>,
     call_wakers: CallWakers,
     call_sequence: AtomicU64,
     id: ScriptId,
@@ -197,6 +212,8 @@ impl PluginHost {
             call_scopes,
             lifecycle,
             background_abort: Mutex::new(None),
+            background_waker: Arc::new(Mutex::new(None)),
+            active_calls: Arc::new(AtomicUsize::new(0)),
             call_wakers: Arc::new(Mutex::new(HashMap::new())),
             call_sequence: AtomicU64::new(0),
             id,
@@ -305,10 +322,8 @@ impl PluginHost {
         }
         let driver = self.runtime.drive();
         let calls = self.call_wakers.clone();
-        let registration = CallRegistration {
-            calls: calls.clone(),
-            id: self.call_sequence.fetch_add(1, Ordering::Relaxed),
-        };
+        let background_waker = self.background_waker.clone();
+        let active_calls = self.active_calls.clone();
         let deadline = self.deadline.clone();
         async move {
             let work = async move {
@@ -316,13 +331,12 @@ impl PluginHost {
                 let wake = Waker::from(Arc::new(RuntimeWake(
                     Arc::downgrade(&calls),
                     AtomicU64::new(0),
+                    Arc::downgrade(&background_waker),
                 )));
                 poll_fn(|cx| {
-                    let idle = {
-                        let mut calls = calls.lock().unwrap_or_else(|p| p.into_inner());
-                        calls.insert(registration.id, cx.waker().clone());
-                        calls.len() == 1
-                    };
+                    *background_waker.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some(cx.waker().clone());
+                    let idle = active_calls.load(Ordering::Acquire) == 0;
                     // Do not extend the deadline of an active foreground call.
                     // Refresh an idle host's budget only at an executor wake,
                     // never from inside its JS jobs (which may spin forever).
@@ -333,7 +347,7 @@ impl PluginHost {
                     driver.as_mut().poll(&mut Context::from_waker(&wake))
                 })
                 .await;
-                drop(registration);
+                *background_waker.lock().unwrap_or_else(|p| p.into_inner()) = None;
             };
             let _ = futures_util::future::Abortable::new(work, cancellation).await;
         }
@@ -488,8 +502,10 @@ impl PluginHost {
 
         let outcome = Arc::new(Mutex::new(None));
         let completed = outcome.clone();
+        self.active_calls.fetch_add(1, Ordering::AcqRel);
         let registration = CallRegistration {
             calls: self.call_wakers.clone(),
+            active_calls: self.active_calls.clone(),
             id: self.call_sequence.fetch_add(1, Ordering::Relaxed),
         };
         let completion_calls = registration.calls.clone();
@@ -499,6 +515,7 @@ impl PluginHost {
         let notifier = Arc::new(RuntimeWake(
             Arc::downgrade(&self.call_wakers),
             AtomicU64::new(0),
+            Weak::new(),
         ));
         let invocation = async {
             self.context.with(move |ctx| {
@@ -637,6 +654,14 @@ impl PluginHost {
             .cloned()
             .collect();
         for waker in wakers {
+            waker.wake();
+        }
+        let bg_waker = self
+            .background_waker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(waker) = bg_waker {
             waker.wake();
         }
         match raw {

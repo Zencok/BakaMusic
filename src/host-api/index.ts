@@ -218,6 +218,8 @@ export type PlaybackCommand =
     | { operation: "output-device"; sourceId: string; deviceId: string }
     | { operation: "audio-exclusive"; sourceId: string; enabled: boolean };
 
+type DoviCommand = PlaybackCommand | { operation: "visibility"; sourceId: string; visible: boolean; serial: number };
+
 export interface AudioOutputDevice {
     id: string;
     description: string;
@@ -319,6 +321,15 @@ export const hostApi = {
     playbackSnapshot: () => invoke<PlaybackSnapshot>("playback_snapshot"),
     playbackDevices: () => invoke<AudioOutputDevice[]>("playback_devices"),
     playbackCommand: (command: PlaybackCommand) => invoke<PlaybackSnapshot>("playback_command", { command }),
+    videoProxyRegister: (url: string, headers: Record<string, string>) =>
+        invoke<{ id: string; url: string }>("video_proxy_register", { url, headers }),
+    videoProxyRelease: (id: string) => invoke<void>("video_proxy_release", { id }),
+    doviOpen: (sourceId: string, url: string, headers: Record<string, string>, volume: number) =>
+        invoke<{ id: string; url: string }>("dovi_open", { sourceId, url, headers, volume }),
+    doviCommand: (id: string, command: DoviCommand) => invoke<void>("dovi_command", { id, command }),
+    doviClose: (id: string) => invoke<void>("dovi_close", { id }),
+    doviProbe: (url: string, headers: Record<string, string>) =>
+        invoke<boolean>("dovi_probe", { url, headers }),
     playbackGetNowPlaying: () => invoke<NowPlayingState>("playback_get_now_playing"),
     playbackPublishNowPlaying: (payload: NowPlayingState) =>
         invoke<void>("playback_publish_now_playing", { payload }),

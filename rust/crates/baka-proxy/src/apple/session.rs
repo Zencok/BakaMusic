@@ -68,7 +68,7 @@ impl MediaProxy {
             };
             data
         };
-        // All three supported codecs retain their original encoded samples.
+        // Supported codecs retain their original encoded samples.
         let codec = data.init.codec.clone();
         let total = data.total;
         let track = Arc::new(Track {
@@ -84,7 +84,7 @@ impl MediaProxy {
                 refreshed: false,
             }),
         });
-        source.as_object_mut().ok_or("apple_invalid_source")?.insert("audioInfo".into(),serde_json::json!({"codec":match codec.as_str() {"mp4a" => "aac", "ec-3" => "eac3", _ => codec.as_str()},"decoder":"platform","outputVerified":false}));
+        source.as_object_mut().ok_or("apple_invalid_source")?.insert("audioInfo".into(),serde_json::json!({"codec":match codec.as_str() {"mp4a" => "aac", "ec-3" => "eac3", "ac-4" => "ac4", _ => codec.as_str()},"decoder":"rust-native","outputVerified":false}));
         provider.check()?;
         guard.publish(|| self.register(source, Layout { track }, total, epoch))
     }
