@@ -26,6 +26,7 @@ const spatialAudioQualityKeys: IMusic.IQualityKey[] = [
     "dolby",
     "atmos",
     "atmos_plus",
+    "atmos_pro",
 ];
 
 export function isSpatialAudioQuality(quality: IMusic.IQualityKey) {

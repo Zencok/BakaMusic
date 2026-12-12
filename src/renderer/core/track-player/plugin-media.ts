@@ -35,6 +35,7 @@ type PrefetchedQualityKey =
     | "dolby"
     | "atmos"
     | "atmos_plus"
+    | "atmos_pro"
     | "master";
 
 const pluginDelegateIdKey = "$pluginDelegateId";

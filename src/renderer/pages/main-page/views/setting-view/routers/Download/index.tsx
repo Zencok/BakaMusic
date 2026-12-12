@@ -364,6 +364,7 @@ export default function Download() {
                         "dolby",
                         "atmos",
                         "atmos_plus",
+                        "atmos_pro",
                         "master",
                     ]}
                     renderItem={(item) => t("media.music_quality_" + item)}

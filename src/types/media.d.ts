@@ -145,7 +145,7 @@ declare namespace IMusic {
   }
 
   // 音质
-  export type IQualityKey = "96k" | "128k" | "192k" | "320k" | "flac" | "flac24bit" | "hires" | "vinyl" | "dolby" | "atmos" | "atmos_plus" | "master";
+  export type IQualityKey = "96k" | "128k" | "192k" | "320k" | "flac" | "flac24bit" | "hires" | "vinyl" | "dolby" | "atmos" | "atmos_plus" | "atmos_pro" | "master";
 
   /** 音质信息 */
   export type IQuality = Partial<Record<IQualityKey, { url?: string; size?: string | number }>>;

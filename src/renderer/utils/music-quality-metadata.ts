@@ -14,7 +14,7 @@ interface IMusicQualityInfo {
 }
 
 const qualityAbbr: Record<IMusic.IQualityKey, string> = {
-    "96k": "96K",
+    "96k": "LQ",
     "128k": "LQ",
     "192k": "MQ",
     "320k": "HQ",
@@ -24,7 +24,8 @@ const qualityAbbr: Record<IMusic.IQualityKey, string> = {
     "vinyl": "VN",
     "dolby": "DB",
     "atmos": "AT",
-    "atmos_plus": "A+",
+    "atmos_plus": "AP",
+    "atmos_pro": "PR",
     "master": "MS",
 };
 

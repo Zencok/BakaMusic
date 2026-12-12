@@ -34,6 +34,7 @@ export default function Playback() {
                         "dolby",
                         "atmos",
                         "atmos_plus",
+                        "atmos_pro",
                         "master",
                     ]}
                     renderItem={(it) => t("media.music_quality_" + it)}

@@ -62,6 +62,7 @@ export const qualityKeys: IMusic.IQualityKey[] = [
     "dolby",
     "atmos",
     "atmos_plus",
+    "atmos_pro",
     "master",
 ];
 
@@ -72,12 +73,13 @@ export const qualityText: Record<IMusic.IQualityKey, string> = {
     "192k": "中等音质 192K",
     "320k": "高清音质 320K",
     "flac": "高清音质 FLAC",
-    "flac24bit": "无损音质 FLAC Hires",
+    "flac24bit": "无损音质 FLAC 24bit",
     "hires": "无损音质 Hires",
     "vinyl": "无损音质 Vinyl",
     "dolby": "空间音频 Dolby",
     "atmos": "空间音频 Atmos",
-    "atmos_plus": "空间音频 Atmos 2.0",
+    "atmos_plus": "空间音频 Plus",
+    "atmos_pro": "空间音频 Pro",
     "master": "无损音质 Master",
 };
 

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
     formatQualitySize,
     getBestMusicQualityInfo,
+    getQualityAbbr,
 } = require("../src/renderer/utils/music-quality-metadata.ts");
 const {
     qualityKeys,
@@ -11,12 +12,22 @@ const {
 
 assert.equal(qualityKeys[0], "96k");
 assert.equal(qualityText["96k"], "流畅音质 96K");
-assert.deepEqual(qualityKeys.slice(-4), [
+assert.deepEqual(qualityKeys.slice(-5), [
     "dolby",
     "atmos",
     "atmos_plus",
+    "atmos_pro",
     "master",
 ]);
+assert.equal(qualityKeys.includes("dts"), false);
+assert.equal(getQualityAbbr("96k"), "LQ");
+assert.equal(getQualityAbbr("atmos_plus"), "AP");
+assert.equal(qualityText.atmos_pro, "空间音频 Pro");
+assert.equal(qualityText.atmos_plus, "空间音频 Plus");
+assert.equal(qualityText.flac24bit, "无损音质 FLAC 24bit");
+assert.equal(getBestMusicQualityInfo(music({
+    qualities: { atmos_plus: {}, atmos_pro: {} },
+})).label, "PR");
 assert.equal(qualityText.dolby, "空间音频 Dolby");
 assert.equal(qualityText.master, "无损音质 Master");
 
