@@ -536,9 +536,7 @@ mod tests {
                 socket.write_all(response.as_bytes()).unwrap();
                 std::thread::sleep(Duration::from_millis(100));
                 let _ = socket.shutdown(std::net::Shutdown::Write);
-                socket
-                    .set_read_timeout(Some(Duration::from_millis(100)))
-                    .unwrap();
+                // Keep the request timeout. macOS can reject setsockopt after shutdown.
                 // Let the client consume the response and close first. Dropping a
                 // Windows socket with an in-flight response can reset the reader.
                 let mut trailing = [0; 256];

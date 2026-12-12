@@ -145,7 +145,10 @@ module.exports = async function verifyPluginMigrationUI(session, { providerId, s
     await session.waitForState('({ready:[...document.querySelectorAll(".resolver-binding-select [role=option]")].some(node=>node.textContent.includes("Package resolver"))})', { ready: true }, "compatible resolver option is offered");
     await capture("plugin-manager-resolver-picker.png");
     await session.evaluate('[...document.querySelectorAll(".resolver-binding-select [role=option]")].find(node=>node.textContent.includes("Package resolver")).click()', "apply provider resolver choice");
-    await session.waitForState('({applied:document.querySelector(".plugin-card .resolver-binding-select .plugin-card-resolver-button")?.textContent.includes("Package resolver")})', { applied: true }, "provider playback resolver persists");
+    await session.waitForState(`({
+        applied: document.querySelector(".plugin-card .resolver-binding-select .plugin-card-resolver-button")?.textContent.includes("Package resolver"),
+        ready: !!document.querySelector("#plugin-manager-tab-resolver:enabled"),
+    })`, { applied: true, ready: true }, "provider playback resolver persists and tabs unlock");
     await session.evaluate('document.querySelector("#plugin-manager-tab-resolver").click()', "show resolver plugin tab");
     await session.waitForState(`(() => ({
         selected:document.querySelector("#plugin-manager-tab-resolver")?.getAttribute("aria-selected"),
@@ -153,7 +156,11 @@ module.exports = async function verifyPluginMigrationUI(session, { providerId, s
         hasRetiredCards:!!document.querySelector(".retired-plugin-card"),
     }))()`, { selected: "true", hasOriginalLX: true, hasRetiredCards: false }, "original LX stays installed separately");
     await session.evaluate('[...document.querySelectorAll(".plugin-card")].find(node=>node.textContent.includes("Package resolver")).querySelector(".resolver-binding-apply").click()', "apply resolver to all compatible providers");
-    await session.waitForState('({ready:!!document.querySelector(".resolver-binding-result")?.textContent, busy:!!document.querySelector(".plugin-card-resolver[aria-busy=true]")})', { ready: true, busy: false }, "resolver bulk application completes");
+    await session.waitForState(`({
+        ready: !!document.querySelector(".resolver-binding-result")?.textContent,
+        busy: !!document.querySelector(".plugin-card-resolver[aria-busy=true]"),
+        unlocked: !!document.querySelector("#plugin-manager-tab-provider:enabled"),
+    })`, { ready: true, busy: false, unlocked: true }, "resolver bulk application completes");
     await capture("plugin-manager-lx.png");
     await session.evaluate('document.querySelector("#plugin-manager-tab-provider").click()', "return to provider bindings");
     await session.evaluate('document.querySelector(".plugin-card .resolver-binding-select .plugin-card-resolver-button").click()', "restore original resolver through its picker");
@@ -171,9 +178,13 @@ module.exports = async function verifyPluginMigrationUI(session, { providerId, s
                 tx.objectStore("sheetMusic").put({sheetId:"package-migration",platform:"Legacy QQ",musicId:id,position:1,addedAt:1,batchIndex:1});
             }
         });db.close();
+        // Page.reload can return while this document still has a mounted app.
+        document.documentElement.dataset.beforeMigrationReload = "true";
     })()`, "seed another origin's legacy identities after package cleanup");
     await session.send("Page.reload", { ignoreCache: true });
-    await session.waitForState('({ready:!!document.querySelector(".app-container")})', { ready: true }, "startup replays completed package migration");
+    await session.waitForState(`({
+        ready: !document.documentElement.dataset.beforeMigrationReload && !!document.querySelector(".app-container"),
+    })`, { ready: true }, "wait for the reloaded app after startup migration");
     const replayed = await session.evaluate(`(async()=>{
         const open=name=>new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
         const db=await open("musicSheetDB");

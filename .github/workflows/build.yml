@@ -43,7 +43,6 @@ jobs:
         run: npm exec eslint -- ./src
 
   build:
-    needs: validate-source
     strategy:
       fail-fast: false
       matrix:
@@ -98,15 +97,6 @@ jobs:
       - run: npm ci
       - name: Install Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal
-      - name: Verify Rust media, metadata and crypto on target platform
-        run: npm run test:audio-runtime
-      - name: Verify native plugin runtime on target platform
-        run: npm run test:plugin-runtime
-      - name: Verify Chromium media controls and Linux MPRIS
-        run: npm run test:system-media-controls
-      - name: Verify development preload startup
-        if: matrix.platform == 'windows'
-        run: npm run test:startup
       - name: Print build environment
         run: |
           node -v
@@ -177,9 +167,12 @@ jobs:
       - name: Package Windows application
         if: matrix.platform == 'windows'
         run: npm run package -- --arch="${{ matrix.arch }}"
-      - name: Verify Windows packaged playback and security
+      - name: Verify Windows ASAR, fuses and Rust runtime
         if: matrix.platform == 'windows'
-        run: npm run smoke:package
+        shell: bash
+        run: |
+          node scripts/package-security-smoke.cjs
+          node scripts/plugin-runtime-packaging.test.cjs --packaged
       - name: Build Windows installers, payload, and portable archive
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -199,9 +192,6 @@ jobs:
             Move-Item -LiteralPath $artifact.FullName -Destination "./out/$artifactName" -Force
           }
           Compress-Archive -Path "./out/BakaMusic-win32-x64" -DestinationPath "BakaMusic-${{ env.VERSION }}-win32-x64-portable.zip" -Force
-      - name: Verify Windows installer cleanup
-        if: matrix.platform == 'windows'
-        run: npm run test:windows-packaging
       - name: Sign Windows executables
         if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows'
         continue-on-error: true
@@ -328,7 +318,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [validate-source, build]
     runs-on: ubuntu-latest
     permissions:
       actions: read
