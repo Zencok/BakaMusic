@@ -160,5 +160,29 @@ module.exports = async function verifyPluginMigrationUI(session, { providerId, s
     await session.waitForState('({ready:!!document.querySelector(".resolver-binding-select [role=option]")})', { ready: true }, "resolver picker opens for restoration");
     await session.evaluate(`[...document.querySelectorAll(".resolver-binding-select [role=option]")].find(node => node.textContent === ${JSON.stringify(originalResolverName)}).click()`, "restore original resolver after UI checks");
     await session.waitForState(`({restored:document.querySelector(".plugin-card .resolver-binding-select .plugin-card-resolver-button span")?.textContent === ${JSON.stringify(originalResolverName)}})`, { restored: true }, "original resolver restored");
-    return { readableLegacyName: true, migratedPlaylist: true, numericIdPreserved: true, lxRetained: true, narrowLayout: true, batchSelection: true, separateLogs: true, rightAlignedImports: true, resolverSelection: true, resolverApplyAll: true };
+    // A different origin may still contain old data after main deleted the package.
+    // Recreate that state before this origin has acknowledged startup replay.
+    await session.evaluate(`(async () => {
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("musicSheetDB");r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction(["musicStore","sheetMusic"],"readwrite");tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+            for(const id of [8,"8"]) {
+                tx.objectStore("musicStore").put({platform:"Legacy QQ",id,title:"Replay track",$$ref:1});
+                tx.objectStore("sheetMusic").put({sheetId:"package-migration",platform:"Legacy QQ",musicId:id,position:1,addedAt:1,batchIndex:1});
+            }
+        });db.close();
+    })()`, "seed another origin's legacy identities after package cleanup");
+    await session.send("Page.reload", { ignoreCache: true });
+    await session.waitForState('({ready:!!document.querySelector(".app-container")})', { ready: true }, "startup replays completed package migration");
+    const replayed = await session.evaluate(`(async()=>{
+        const open=name=>new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+        const db=await open("musicSheetDB");
+        const songs=await new Promise((resolve,reject)=>{const r=db.transaction("musicStore").objectStore("musicStore").getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});db.close();
+        const migrated=songs.filter(item=>item.platform===${JSON.stringify(providerId)}&&(item.id===8||item.id==="8"));
+        const journal=await open("pluginMigrationDB");
+        const count=await new Promise((resolve,reject)=>{const r=journal.transaction("completed").objectStore("completed").count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});journal.close();
+        return {typedIds:migrated.map(item=>typeof item.id).sort(),canonical:migrated.every(item=>item.providerId===item.platform&&item.kind==="music"),old:songs.some(item=>item.platform==="Legacy QQ"),acknowledged:count>0};
+    })()`, "verify durable automatic replay and typed canonical identities");
+    assert.deepEqual(replayed, {typedIds:["number","string"],canonical:true,old:false,acknowledged:true});
+    return { readableLegacyName: true, migratedPlaylist: true, numericIdPreserved: true, startupReplay: true, lxRetained: true, narrowLayout: true, batchSelection: true, separateLogs: true, rightAlignedImports: true, resolverSelection: true, resolverApplyAll: true };
 };

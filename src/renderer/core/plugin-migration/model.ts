@@ -1,5 +1,6 @@
 import { localPluginName, musicRefSymbol } from "@/common/constant";
 import { getMediaPrimaryKey } from "@/common/media-util";
+import { isEntityId } from "@/common/entity-identity";
 import type { ISheetMusicRelation, IStoredMusicItem } from "../music-sheet/database";
 import type { IListeningStatisticsState } from "../listening-statistics/model";
 
@@ -21,6 +22,7 @@ function owns(object: object, key: PropertyKey) {
 export class PluginIdentityMapper {
     readonly aliases: PluginAliases;
     readonly keyChanges = new Map<string, Set<string>>();
+    private readonly targets: Set<string>;
 
     constructor(aliases: PluginAliases) {
         if (!aliases || typeof aliases !== "object" || Array.isArray(aliases)) {
@@ -34,6 +36,7 @@ export class PluginIdentityMapper {
             throw new Error("plugin_migration_invalid_aliases");
         }
         this.aliases = Object.freeze(Object.fromEntries(entries));
+        this.targets = new Set(entries.map(([, to]) => to));
     }
 
     plugin(value: string) {
@@ -64,11 +67,22 @@ export class PluginIdentityMapper {
     }
 
     /** Only application-owned identity boundaries are visited; provider payloads stay opaque. */
-    media<T extends IMedia.IMediaBase>(item: T, keepIdentity = false): T {
+    media<T extends IMedia.IMediaBase>(item: T, keepIdentity = false, defaultKind = "music"): T {
         const mapped: IMedia.IMediaBase = { ...item };
         if (!keepIdentity && item.platform !== localPluginName) {
             mapped.platform = this.plugin(item.platform);
-            if (item.providerId === item.platform) mapped.providerId = mapped.platform;
+            if (owns(this.aliases, item.platform) || this.targets.has(item.platform)) {
+                if (item.providerId !== undefined && (typeof item.providerId !== "string"
+                    || this.plugin(item.providerId) !== mapped.platform)) {
+                    throw new Error("plugin_migration_conflicting_identity");
+                }
+                if (!isEntityId(item.id) || (item.kind !== undefined
+                    && !["music", "lyric", "album", "artist", "sheet", "chart"].includes(item.kind))) {
+                    throw new Error("plugin_migration_conflicting_identity");
+                }
+                mapped.providerId = mapped.platform;
+                mapped.kind = item.kind ?? defaultKind;
+            }
             if (item.ownerId === item.platform) mapped.ownerId = mapped.platform;
             this.remember(item, mapped);
         }
@@ -78,21 +92,31 @@ export class PluginIdentityMapper {
             }
         }
         if (item.$?.associatedLrc && typeof item.$.associatedLrc.platform === "string") {
-            mapped.$ = { ...item.$, associatedLrc: this.media(item.$.associatedLrc) };
+            mapped.$ = { ...item.$, associatedLrc: this.media(item.$.associatedLrc, false, "lyric") };
         }
         return mapped as T;
     }
 
     collection<T extends IMedia.IMediaBase>(item: T, keepIdentity = false): T {
-        const mapped: IMedia.IMediaBase = this.media(item, keepIdentity);
+        const mapped: IMedia.IMediaBase = this.media(item, keepIdentity,
+            item.$$favoriteType === "album" ? "album" : "sheet");
         // Imported metadata may name a remote owner while SQL owns the local sheet.
         if (typeof item.ownerId === "string") mapped.ownerId = this.plugin(item.ownerId);
         if (Array.isArray(item.importSources)) {
-            const sources = item.importSources.map((source: IMusic.IImportedSheetSource) => ({
-                ...source,
-                pluginHash: this.plugin(source.pluginHash),
-                platform: this.plugin(source.platform),
-            }));
+            const sources = item.importSources.map((source: IMusic.IImportedSheetSource & { providerId?: string }) => {
+                const platform = this.plugin(source.platform);
+                const matched = owns(this.aliases, source.platform) || this.targets.has(source.platform);
+                if (matched && source.providerId !== undefined && (typeof source.providerId !== "string"
+                    || this.plugin(source.providerId) !== platform)) {
+                    throw new Error("plugin_migration_conflicting_identity");
+                }
+                return {
+                    ...source,
+                    pluginHash: this.plugin(source.pluginHash),
+                    platform,
+                    ...(matched ? { providerId: platform } : {}),
+                };
+            });
             mapped.importSources = [...new Map(sources.map((source: IMusic.IImportedSheetSource) =>
                 [JSON.stringify([source.platform, source.input]), source])).values()];
         }
@@ -103,9 +127,7 @@ export class PluginIdentityMapper {
             const ownership = new Map<string, IMusic.ISheetTrackOwnership>();
             for (const entry of item.importOwnership as IMusic.ISheetTrackOwnership[]) {
                 const next = {
-                    ...entry,
-                    platform: this.plugin(entry.platform),
-                    ...((entry as IMedia.IMediaBase).providerId === entry.platform ? { providerId: this.plugin(entry.platform) } : {}),
+                    ...this.media(entry),
                     sourceKeys: union(entry.sourceKeys.map((key) => this.sourceKey(key))),
                 };
                 const key = identityKey(next);
@@ -141,16 +163,13 @@ export class PluginIdentityMapper {
     }
 
     relation(relation: ISheetMusicRelation): ISheetMusicRelation {
-        this.remember({ platform: relation.platform, id: relation.musicId,
-            ...(relation.providerId === relation.platform ? { providerId: relation.platform } : {}),
-        }, {
-            platform: this.plugin(relation.platform), id: relation.musicId,
-            ...(relation.providerId === relation.platform ? { providerId: this.plugin(relation.platform) } : {}),
+        const identity = this.media({ platform: relation.platform, id: relation.musicId,
+            ...(relation.providerId !== undefined ? { providerId: relation.providerId } : {}),
         });
         return {
             ...relation,
-            platform: this.plugin(relation.platform),
-            ...(relation.providerId === relation.platform ? { providerId: this.plugin(relation.platform) } : {}),
+            platform: identity.platform,
+            ...(identity.providerId !== undefined ? { providerId: identity.providerId } : {}),
             sourceKeys: union((relation.sourceKeys ?? []).map((key) => this.sourceKey(key))),
         };
     }

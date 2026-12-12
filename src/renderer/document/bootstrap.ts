@@ -20,6 +20,8 @@ import { applyUiStyle } from "@renderer/utils/ui-style";
 import { toast } from "react-toastify";
 import setupKeyboardAccessibility from "@renderer/utils/accessibility";
 import mvOverlay from "@shared/mv-overlay/renderer-main";
+import { migratePluginData } from "@renderer/core/plugin-migration";
+import { replayCompletedPluginMigrations } from "@renderer/core/plugin-migration/replay";
 
 
 setAutoFreeze(false);
@@ -58,6 +60,9 @@ export default async function () {
     // 音频设备移除策略由 TrackPlayer 基于 Chromium 的设备列表处理：
     // Chromium 在未授权媒体权限时只暴露每类一个占位设备，数量比较永远不会变化。
     await Downloader.setupDownloader();
+    await replayCompletedPluginMigrations(
+        await PluginManager.getCompletedRetiredMigrations(), migratePluginData,
+    );
     // 本地服务
     await ServiceManager.setup();
 

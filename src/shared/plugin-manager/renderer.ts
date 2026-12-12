@@ -15,6 +15,7 @@ interface IMod {
     onPlaybackLogAppended(callback: (entry: PluginPlaybackLogEntry) => void): () => void;
     invoke<T extends IPlugin.Capability>(delegate: DelegateLike, capability: T, request: IPlugin.Requests[T]): Promise<PluginInvocationResult<IPlugin.Results[T]>>;
     reloadPlugins(): Promise<void>;
+    getCompletedRetiredMigrations(): Promise<IPlugin.RetiredMigration[]>;
     beginRetiredMigration(id: string, targetId: string, confirmedPlatform?: string): Promise<IPlugin.RetiredMigration>;
     completeRetiredMigration(id: string, targetId: string): Promise<void>;
     removeRetiredPlugin(id: string): Promise<void>;
@@ -40,6 +41,7 @@ const mod: IMod = bridge ?? {
     onPlaybackLogAppended: () => () => undefined,
     invoke: unavailable,
     reloadPlugins: async () => undefined,
+    getCompletedRetiredMigrations: unavailable,
     beginRetiredMigration: unavailable,
     completeRetiredMigration: unavailable,
     removeRetiredPlugin: unavailable,
@@ -285,6 +287,7 @@ const PluginManager = {
     getSortedSupportedPlugins, pluginSupportsCapabilities,
     getMediaQualityKeys, filterMediaQualityOrder, getSourcePluginCandidates,
     invoke, importCollection, getPluginHints,
+    getCompletedRetiredMigrations: mod.getCompletedRetiredMigrations,
     beginRetiredMigration: mod.beginRetiredMigration, completeRetiredMigration: mod.completeRetiredMigration,
     removeRetiredPlugin: mod.removeRetiredPlugin,
     beginInstalledMigration: mod.beginInstalledMigration, completeInstalledMigration: mod.completeInstalledMigration,

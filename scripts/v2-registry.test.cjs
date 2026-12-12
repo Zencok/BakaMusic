@@ -87,7 +87,9 @@ const downloads = new Map();
 const downloadOptions = [];
 const lxImportStore = load(shared + "main/lx-import-store.ts");
 const retiredMetadata = load(shared + "main/retired-metadata.ts");
-const retiredStore = load(shared + "main/retired-store.ts");
+const retiredStore = load(shared + "main/retired-store.ts", {
+    "@/common/constant": { localPluginHash: "本地", localPluginName: "本地" },
+});
 const { PluginManager } = load(shared + "main/index.ts", {
     electron: { app, ipcMain: { handle: (name, callback) => handlers.set(name, callback) } },
     axios: { get: async (url, options) => { downloadOptions.push(options); const parsed = new URL(url); parsed.searchParams.delete("_bakamusic_cache");

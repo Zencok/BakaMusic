@@ -243,6 +243,9 @@ export class PluginManager {
             assertIpcSender(event, ["main"]); assertIpcPayload([id, targetId], 1024);
             await this.whenReady(); await this.completeRetiredMigration(id, targetId);
         });
+        ipcMain.handle("@shared/plugin-manager/completed-retired-migrations", async (event) => {
+            assertIpcSender(event, ["main"]); await this.whenReady(); return this.getCompletedRetiredMigrations();
+        });
         ipcMain.handle("@shared/plugin-manager/remove-retired-plugin", async (event, id) => {
             assertIpcSender(event, ["main"]); assertIpcPayload(id, 256);
             await this.whenReady(); await this.removeRetiredPlugin(id);
@@ -453,12 +456,31 @@ export class PluginManager {
         verifyPluginSignature(rawSource ?? code, record.signature, record.publicKey);
         return { integrity: record, rawSource };
     }
-    private async readRetiredDirectories() {
+    private async readRetiredDirectories(strict = false) {
         const retired: IPlugin.RetiredPlugin[] = [];
         for (const name of RETIRED_DIRECTORIES) {
             const directory = path.resolve(app.getPath("userData"), name);
-            const files = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+            if (strict) {
+                try {
+                    const stat = await fs.lstat(directory);
+                    if (!stat.isDirectory() || stat.isSymbolicLink()
+                        || await fs.realpath(directory) !== path.join(await fs.realpath(app.getPath("userData")), name)) {
+                        throw new Error("Retired plugin directory changed or is a symbolic link");
+                    }
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+                    throw error;
+                }
+            }
+            const files = await fs.readdir(directory, { withFileTypes: true }).catch((error) => {
+                if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+                return [];
+            });
+            if (strict && files.length > 1000) throw new Error("Retired plugin directory exceeds the accepted entry limit");
             for (const file of files.slice(0, 1000)) {
+                if (strict && file.isSymbolicLink() && [".js", ".mjs"].includes(path.extname(file.name).toLowerCase())) {
+                    throw new Error("Retired plugin file changed or is a symbolic link");
+                }
                 if (!file.isFile() || ![".js", ".mjs"].includes(path.extname(file.name).toLowerCase())) continue;
                 const filePath = path.join(directory, file.name);
                 const stem = path.basename(file.name, path.extname(file.name));
@@ -471,12 +493,19 @@ export class PluginManager {
                     entry.name = metadata.name ?? metadata.platform ?? entry.name;
                     entry.version = metadata.version; entry.author = metadata.author;
                     entry.sourceHash = sha256(source);
+                    // Replay checks conservatively retain readable ownership even
+                    // when integrity later fails; it cannot grant a new migration.
+                    if (strict) {
+                        entry.platform = metadata.platform;
+                        entry.declaredPlatform = metadata.declaredPlatform;
+                    }
                     if (/^[a-f0-9]{64}$/i.test(stem) && stem.toLowerCase() !== entry.sourceHash) throw new Error("Retired plugin filename does not match its original source hash");
                     const sidecar = await this.retiredMigrations.readSource(getIntegrityPath(filePath), true, MAX_MANIFEST_BYTES);
                     if (sidecar !== undefined && JSON.parse(sidecar).sha256 !== entry.sourceHash) throw new Error("Retired plugin integrity verification failed");
                     if (metadata.platform && !this.isReservedRetiredIdentity(metadata.platform)) entry.platform = metadata.platform;
                     if (metadata.declaredPlatform && !this.isReservedRetiredIdentity(metadata.declaredPlatform)) entry.declaredPlatform = metadata.declaredPlatform;
                 } catch (error) {
+                    if (strict && (error as NodeJS.ErrnoException).code) throw error;
                     entry.message = toError(error).message;
                 }
                 const previous = this.retiredMigrations.get(entry.id);
@@ -519,23 +548,56 @@ export class PluginManager {
         return target;
     }
     private migrationResult(record: RetiredMigrationRecord): IPlugin.RetiredMigration {
-        const aliases = Object.fromEntries([[record.platform, record.targetId], [record.sourceHash, record.targetId]]
+        const aliases = Object.fromEntries([record.platform, record.sourceHash, ...record.historicalAliases ?? []].map((alias) => [alias, record.targetId])
             .filter(([from, to]) => from !== to));
         if (!Object.keys(aliases).length) throw new Error("migration_identity_unavailable: The retired plugin has no identity requiring migration");
         return { id: record.id, targetId: record.targetId, aliases };
     }
-    private assertRetiredAliases(record: Pick<RetiredMigrationRecord, "id" | "platform" | "sourceHash" | "targetId">, entries: IPlugin.RetiredPlugin[]) {
-        if ([record.platform, record.sourceHash, record.targetId].some((id) => this.installedMigrations.touches(id))) {
+    private assertRetiredAliases(record: Pick<RetiredMigrationRecord, "id" | "platform" | "sourceHash" | "targetId" | "historicalAliases">, entries: IPlugin.RetiredPlugin[]) {
+        const aliases = [record.platform, record.sourceHash, ...record.historicalAliases ?? []];
+        if ([...aliases, record.targetId].some((id) => this.installedMigrations.touches(id))) {
             throw new Error("plugin_migration_busy: A pending installed migration uses this provider");
         }
-        if (entries.some((candidate) => candidate.id !== record.id && (candidate.platform === record.platform || candidate.declaredPlatform === record.platform))
-            || this.retiredMigrations.pending().some((candidate) => candidate.id !== record.id && candidate.platform === record.platform)) {
+        if (entries.some((candidate) => candidate.id !== record.id && aliases.some((alias) => candidate.platform === alias || candidate.declaredPlatform === alias))
+            || this.retiredMigrations.pending().some((candidate) => candidate.id !== record.id
+                && [candidate.platform, candidate.sourceHash, ...candidate.historicalAliases ?? []].some((alias) => aliases.includes(alias)))) {
             const message = "migration_ambiguous_owner: Multiple retired installations share this platform; remove the extra installations before migrating";
             throw Object.assign(new Error(message), { code: "migration_ambiguous_owner" });
         }
-        for (const alias of [record.platform, record.sourceHash]) {
+        for (const alias of aliases) {
             if (alias !== record.targetId && this.installed.has(alias)) throw new Error("A legacy migration alias belongs to another installed plugin");
         }
+    }
+    getCompletedRetiredMigrations(): Promise<IPlugin.RetiredMigration[]> {
+        return this.serialize(async () => {
+            const records = this.retiredMigrations.all();
+            // Build ownership from every durable record before checking availability:
+            // an unavailable target must never make a conflicting owner disappear.
+            const owners = new Map<string, Set<string>>();
+            for (const record of records) {
+                for (const alias of [record.platform, record.sourceHash, ...record.historicalAliases ?? []]) {
+                    const targets = owners.get(alias) ?? new Set<string>();
+                    targets.add(record.targetId); owners.set(alias, targets);
+                }
+            }
+            const completed = records.filter((record) => record.phase === "complete" && record.dataMigrationCompleted !== false);
+            if (!completed.length) return [];
+            const entries = await this.readRetiredDirectories(true);
+            const exists = await Promise.all(completed.map((record) => this.retiredMigrations.sourceExists(record)));
+            return completed.flatMap((record, index) => {
+                const target = this.installed.get(record.targetId)?.plugin;
+                if (exists[index] || !record.targetSourceId || !target || target.manifest.kind !== "provider"
+                    || !this.isEnabled(record.targetId) || target.manifest.sourceId !== record.targetSourceId
+                    || this.isReservedRetiredIdentity(record.targetId) || this.isReservedRetiredIdentity(record.platform)) return [];
+                const aliases = [record.platform, record.sourceHash, ...record.historicalAliases ?? []];
+                if ([...aliases, record.targetId].some((alias) => this.installedMigrations.touches(alias))
+                    || aliases.some((alias) => (owners.get(alias)?.size ?? 0) > 1
+                        || alias !== record.targetId && this.installed.has(alias))
+                    || entries.some((entry) => entry.id === record.id || aliases.some((alias) =>
+                        entry.platform === alias || entry.declaredPlatform === alias || entry.sourceHash === alias))) return [];
+                return [this.migrationResult(record)];
+            });
+        });
     }
     beginRetiredMigration(id: string, targetId: string, confirmedPlatform?: string) {
         this.validateRetiredIds(id, targetId);
@@ -617,6 +679,7 @@ export class PluginManager {
             }
             await this.retiredMigrations.removeFiles(record.path);
             record.phase = "complete";
+            record.dataMigrationCompleted = true;
             await this.retiredMigrations.save(record);
             this.retiredPlugins = this.retiredPlugins.filter((entry) => entry.id !== id);
             this.syncState();
@@ -635,7 +698,7 @@ export class PluginManager {
             // Explicit uninstall only removes installation files. Keep the pin
             // for provenance/retry identity; never rewrite or erase library data.
             if (pinned && pinned.phase !== "complete") {
-                await this.retiredMigrations.save({ ...pinned, phase: "complete" });
+                await this.retiredMigrations.save({ ...pinned, phase: "complete", dataMigrationCompleted: false });
             }
             this.retiredPlugins = this.retiredPlugins.filter((candidate) => candidate.id !== id);
             this.syncState();

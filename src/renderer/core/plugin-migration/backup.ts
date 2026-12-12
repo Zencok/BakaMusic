@@ -11,10 +11,12 @@ interface MigrationBackup {
 
 class PluginMigrationDB extends Dexie {
     backups!: Table<MigrationBackup, string>;
+    completed!: Table<{ key: string; completedAt: number }, string>;
 
     constructor() {
         super("pluginMigrationDB");
         this.version(1).stores({ backups: "&key, createdAt" });
+        this.version(2).stores({ backups: "&key, createdAt", completed: "&key" });
     }
 }
 

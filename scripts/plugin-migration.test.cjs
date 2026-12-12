@@ -193,7 +193,7 @@ async function assertMigrated(old, original) {
     const sheet = await musicDB.sheets.get("playlist");
     assert.equal(sheet.title, "Keep playlist title");
     assert.equal(sheet.platform, localPluginName);
-    assert.deepEqual(sheet.importSources, [{ pluginHash: target, platform: target, input: "original-input" }]);
+    assert.deepEqual(sheet.importSources, [{ pluginHash: target, platform: target, providerId: target, input: "original-input" }]);
     const local = await musicDB.localMusicStore.get([localPluginName, original.local.id]);
     assert.equal(local.$$localPath, original.local.$$localPath);
     assert.equal(local.$.associatedLrc.platform, target);
@@ -204,7 +204,7 @@ async function assertMigrated(old, original) {
     assert.equal(starred[0].musicList.length, 2);
     assert.equal(starred[0].importOwnership[0].platform, target);
     assert.deepEqual(starred[0].importOwnership[0].sourceKeys, [JSON.stringify([target, "collection-input"])]);
-    assert.deepEqual(await preferences.getUserPreferenceIDBChecked("downloadedList"), [{ platform: target, id: 42 }]);
+    assert.deepEqual(await preferences.getUserPreferenceIDBChecked("downloadedList"), [{ platform: target, providerId: target, kind: "music", id: 42 }]);
     assert.equal(downloaded.isDownloaded(original.num), false);
     assert.equal(downloaded.isDownloaded(numeric), true);
     assert.equal(repository.isFavoriteMusic(numeric), true);
@@ -313,7 +313,7 @@ async function testHashOnlyOwnerMigration() {
         "an installation-only alias must not move entity identities");
     assert.equal((await musicDB.musicStore.get([target, 42])).$pluginDelegateHash, target);
     assert.deepEqual((await musicDB.sheets.get("playlist")).importSources, [
-        { pluginHash: target, platform: target, input: "same-platform-input" },
+        { pluginHash: target, platform: target, providerId: target, input: "same-platform-input" },
     ]);
 }
 

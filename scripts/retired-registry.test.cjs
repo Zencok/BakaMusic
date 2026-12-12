@@ -104,10 +104,16 @@ async function main() {
         await manager.installPluginFromLocalFile(resolverFile);
         const begin = (id, target = providerId, role = "main", confirmedPlatform) => handlers.get("@shared/plugin-manager/begin-retired-migration")({ role }, id, target, confirmedPlatform);
         const complete = (id, target = providerId) => handlers.get("@shared/plugin-manager/complete-retired-migration")({ role: "main" }, id, target);
+        const completed = (role = "main") => handlers.get("@shared/plugin-manager/completed-retired-migrations")({ role });
+        const scanRetired = manager.readRetiredDirectories;
+        manager.readRetiredDirectories = async () => { throw new Error("unrelated directory unavailable"); };
+        assert.deepEqual(await completed(), [], "startup without completed migrations does not scan unrelated legacy files");
+        manager.readRetiredDirectories = scanRetired;
         for (const role of ["mv", "lrc", "minimode", "extension"]) {
             await assert.rejects(begin(original.id, providerId, role));
             await assert.rejects(handlers.get("@shared/plugin-manager/complete-retired-migration")({ role }, original.id, providerId));
             await assert.rejects(handlers.get("@shared/plugin-manager/remove-retired-plugin")({ role }, original.id));
+            await assert.rejects(completed(role));
         }
         for (const id of ["", original.path, {}, null, "a".repeat(65)]) await assert.rejects(begin(id));
         await assert.rejects(begin(original.id, resolverId), /enabled V2 provider/);
@@ -227,9 +233,55 @@ async function main() {
         assert.equal(fs.existsSync(retained.path), true);
         assert.equal(fs.existsSync(outsideSource), true);
         assert.ok(manager.plugins.find((plugin) => plugin.id === providerId));
+        assert.ok((await completed()).some((item) => item.id === original.id));
+        assert.equal((await completed()).some((item) => item.id === diskChanged.id), false, "pending records never authorize replay");
+        manager.host.dispose(); config.offConfigUpdated(manager.onConfigUpdated);
+        manager = await createManager();
+        assert.deepEqual((await completed()).find((item) => item.id === original.id), ticket, "completed tickets survive main restart without legacy files");
+        configuration["private.pluginMeta"] = { [providerId]: { disabled: true } };
+        assert.deepEqual(await completed(), [], "disabled targets cannot authorize replay");
+        configuration["private.pluginMeta"] = {};
+        fs.writeFileSync(providerFile, provider().replace('sourceId:"fixture"', 'sourceId:"changed.identity"'));
+        await manager.installPluginFromLocalFile(providerFile);
+        assert.deepEqual(await completed(), [], "changed source identity cannot authorize replay");
+        fs.writeFileSync(providerFile, provider()); await manager.installPluginFromLocalFile(providerFile);
+        const completedRecord = manager.retiredMigrations.get(original.id);
+        await manager.retiredMigrations.save({ ...completedRecord, targetSourceId: undefined });
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "historical records require pinned source identity evidence");
+        await manager.retiredMigrations.save(completedRecord);
+        const historicalAlias = "User confirmed historical provider";
+        await manager.retiredMigrations.save({ ...completedRecord, historicalAliases: [historicalAlias], dataMigrationCompleted: undefined });
+        assert.equal((await completed()).find((item) => item.id === original.id).aliases[historicalAlias], providerId,
+            "historical completion evidence and user-confirmed aliases remain replayable");
+        const historicalOwner = writeLegacy(`module.exports={platform:${JSON.stringify(historicalAlias)}};`, "historical-owner.js", otherRoot);
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "historical aliases respect live ownership");
+        fs.unlinkSync(historicalOwner.path); fs.unlinkSync(`${historicalOwner.path}.integrity.json`);
+        const conflictingPath = path.join(otherRoot, "historical-conflict.js");
+        const conflictingRecord = { ...completedRecord, id: hash(conflictingPath), path: conflictingPath,
+            targetId: "test.unavailable", targetSourceId: undefined };
+        await manager.retiredMigrations.save(conflictingRecord);
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "unavailable records still block conflicting alias ownership");
+        await manager.retiredMigrations.save({ ...conflictingRecord, platform: "Different historical platform", sourceHash: hash("different source"), historicalAliases: [historicalAlias] });
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "historical aliases participate in cross-record conflicts");
+        await manager.retiredMigrations.save(completedRecord);
+        await manager.retiredMigrations.save({ ...conflictingRecord, platform: "Unrelated historical owner", sourceHash: hash("unrelated source") });
+        assert.ok((await completed()).some((item) => item.id === original.id));
+        await manager.retiredMigrations.save({ ...completedRecord, platform: alternativeId });
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "installed package namespaces cannot be replay aliases");
+        await manager.retiredMigrations.save(completedRecord);
+        const ambiguousReplay = writeLegacy(`module.exports={platform:${JSON.stringify(completedRecord.platform)}};`, "ambiguous-replay.js", otherRoot);
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "current legacy owners block historical replay");
+        fs.unlinkSync(ambiguousReplay.path); fs.unlinkSync(`${ambiguousReplay.path}.integrity.json`);
+        // Uninstall the alternate target to avoid the pending provider pin's mutation fence.
+        await manager.retiredMigrations.save({ ...completedRecord, targetId: alternativeId, targetSourceId: "fixture" });
+        await manager.uninstallPlugin(alternativeId);
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "removed targets cannot authorize replay");
+        await manager.installPluginFromLocalFile(alternate); await manager.retiredMigrations.save(completedRecord);
+        assert.deepEqual((await completed()).find((item) => item.id === original.id), ticket);
         // Recreating a completed path needs a fresh begin, never a silent no-op success.
         writeLegacy(original.code);
         await manager.loadAllPlugins();
+        assert.equal((await completed()).some((item) => item.id === original.id), false, "recreated legacy installations need explicit migration");
         assert.equal(entry(manager, original.id).migrationTargetId, providerId);
         assert.equal(entry(manager, original.id).migrationPending, false);
         await assert.rejects(complete(original.id), /begin its migration again/);
@@ -271,6 +323,11 @@ async function main() {
         const journal = path.join(taskRoot, "retired-plugin-migrations.json");
         const previous = fs.readFileSync(journal, "utf8"); fs.writeFileSync(journal, "broken");
         await assert.rejects(new retiredStore.RetiredMigrationStore(taskRoot).setup());
+        for (const historicalAliases of [["constructor"], ["__proto__"], ["本地"], [""], ["bad\nowner"], ["x".repeat(129)], ["same", "same"], Array.from({ length: 51 }, (_, index) => `owner${index}`), "invalid"]) {
+            const value = JSON.parse(previous); value.records[0].historicalAliases = historicalAliases;
+            fs.writeFileSync(journal, JSON.stringify(value));
+            await assert.rejects(new retiredStore.RetiredMigrationStore(taskRoot).setup(), /Invalid retired migration journal entry/);
+        }
         fs.writeFileSync(journal, previous);
         const lxDirectory = path.join(taskRoot, "bakamusic-lx-plugins"); fs.mkdirSync(lxDirectory);
         const lxOriginal = path.join(lxDirectory, "unverified.js"); fs.writeFileSync(lxOriginal, "throw new Error('LX source is untouched')");
@@ -289,6 +346,8 @@ async function main() {
         await manager.removeRetiredPlugin(pendingRemoval.id);
         assert.equal(fs.existsSync(pendingRemoval.path), false);
         assert.equal(manager.retiredMigrations.get(pendingRemoval.id).phase, "complete");
+        assert.equal(manager.retiredMigrations.get(pendingRemoval.id).dataMigrationCompleted, false);
+        assert.equal((await completed()).some((item) => item.id === pendingRemoval.id), false, "explicit removal does not acknowledge a library data migration");
         assert.equal(fs.readFileSync(libraryPath, "utf8"), beforeLibrary, "uninstall never migrates or deletes library data");
         await manager.loadAllPlugins();
         assert.equal(entry(manager, pendingRemoval.id), undefined, "the closed migration pin never resurrects the removed row");

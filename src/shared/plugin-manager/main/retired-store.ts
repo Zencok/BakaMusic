@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { createHash, randomUUID } from "crypto";
+import { localPluginHash, localPluginName } from "@/common/constant";
 
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
 export const RETIRED_DIRECTORIES = ["bakamusic-plugins", "musicfree-plugins"];
@@ -18,6 +19,8 @@ export interface RetiredMigrationRecord {
     version?: string;
     author?: string;
     phase: "pinned" | "cleanup" | "complete";
+    dataMigrationCompleted?: boolean;
+    historicalAliases?: string[];
 }
 function missing(error: unknown) {
     return (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -51,6 +54,12 @@ export class RetiredMigrationStore {
                     || typeof record.targetName !== "string" || record.targetName.length > 512
                     || [record.version, record.author].some((field) => field !== undefined && (typeof field !== "string" || field.length > 512))
                     || record.targetSourceId !== undefined && (typeof record.targetSourceId !== "string" || record.targetSourceId.length > 512)
+                    || record.dataMigrationCompleted !== undefined && typeof record.dataMigrationCompleted !== "boolean"
+                    || record.historicalAliases !== undefined && (!Array.isArray(record.historicalAliases)
+                        || record.historicalAliases.length > 50 || new Set(record.historicalAliases).size !== record.historicalAliases.length
+                        || record.historicalAliases.some((alias: unknown) => typeof alias !== "string" || !alias || alias.length > 128
+                            || [...alias].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+                            || ["__proto__", "prototype", "constructor", localPluginHash, localPluginName].includes(alias)))
                     || !["pinned", "cleanup", "complete"].includes(record.phase) || records.has(record.id)) throw new Error("Invalid retired migration journal entry");
                 this.assertKnownPath(record.path, RETIRED_DIRECTORIES);
                 records.set(record.id, record);
@@ -66,6 +75,19 @@ export class RetiredMigrationStore {
     }
     pending() {
         return [...this.records.values()].filter((record) => record.phase !== "complete").map((record) => ({ ...record }));
+    }
+    all() {
+        return [...this.records.values()].map((record) => ({ ...record }));
+    }
+    async sourceExists(record: RetiredMigrationRecord) {
+        this.assertKnownPath(record.path, RETIRED_DIRECTORIES);
+        try {
+            await fs.lstat(record.path);
+            return true;
+        } catch (error) {
+            if (missing(error)) return false;
+            throw error;
+        }
     }
     async save(record: RetiredMigrationRecord) {
         const next = new Map(this.records); next.set(record.id, { ...record });
