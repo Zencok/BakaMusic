@@ -32,12 +32,55 @@ pub enum AudioSource {
     File {
         reader: BufReader<File>,
         len: u64,
+        modified: Option<std::time::SystemTime>,
     },
     Memory(Cursor<Vec<u8>>),
     HttpRange(HttpRangeReader),
 }
 
 impl AudioSource {
+    /// A retained HTTP reader must verify the same strong validator on every refill.
+    pub(crate) fn supports_range_reuse(&self) -> bool {
+        match self {
+            Self::Guarded { inner, .. } => inner.supports_range_reuse(),
+            Self::File { modified, .. } => modified.is_some(),
+            Self::Memory(_) => true,
+            Self::HttpRange(reader) => reader.etag.as_deref().is_some_and(|etag| {
+                etag.strip_prefix('"')
+                    .and_then(|value| value.strip_suffix('"'))
+                    .is_some_and(|value| {
+                        value
+                            .bytes()
+                            .all(|b| b == b'!' || (b'#'..=b'~').contains(&b))
+                    })
+            }),
+        }
+    }
+
+    pub(crate) fn validate_revision(&self) -> io::Result<()> {
+        let valid = match self {
+            Self::Guarded { inner, .. } => return inner.validate_revision(),
+            Self::File {
+                reader,
+                len,
+                modified,
+            } => {
+                let current = reader.get_ref().metadata()?;
+                current.len() == *len && current.modified().ok() == *modified
+            }
+            Self::HttpRange(reader) => !reader.changed,
+            Self::Memory(_) => true,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "media source changed during playback",
+            ))
+        }
+    }
+
     pub fn with_cancellation(
         self,
         cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -84,10 +127,11 @@ impl AudioSource {
 
     fn open_local(path: PathBuf) -> io::Result<Self> {
         let file = File::open(&path)?;
-        let len = file.metadata()?.len();
+        let metadata = file.metadata()?;
         Ok(Self::File {
             reader: BufReader::with_capacity(256 * 1024, file),
-            len,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
         })
     }
 
@@ -179,6 +223,7 @@ impl AudioSource {
                 client,
                 url: url.to_owned(),
                 etag,
+                changed: false,
                 total_len: total,
                 pos: 0,
                 cache_start: 0,
@@ -273,6 +318,7 @@ pub struct HttpRangeReader {
     client: reqwest::blocking::Client,
     url: String,
     etag: Option<String>,
+    changed: bool,
     total_len: u64,
     pos: u64,
     cache_start: u64,
@@ -302,6 +348,7 @@ impl HttpRangeReader {
         if self.etag.as_deref().is_some_and(|etag| {
             resp.headers().get("etag").and_then(|v| v.to_str().ok()) != Some(etag)
         }) {
+            self.changed = true;
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "media source changed during playback",
@@ -315,6 +362,7 @@ impl HttpRangeReader {
         }
         let (start, actual_end, total) = response_range(&resp)?;
         if start != self.pos || actual_end > end || total != self.total_len {
+            self.changed = true;
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "HTTP Content-Range does not match request",
@@ -464,6 +512,7 @@ mod tests {
     fn ranges_seek_read_and_eof_follow_file_semantics() {
         let (url, server) = server(vec![partial(0, 2, 6, "abc"), partial(4, 5, 6, "ef")]);
         let mut source = AudioSource::open(&url, &HashMap::new()).unwrap();
+        assert!(!source.supports_range_reuse());
         assert_eq!(source.peek_head(3).unwrap(), b"abc");
         assert_eq!(source.seek(SeekFrom::Start(4)).unwrap(), 4);
         let mut data = Vec::new();
@@ -474,6 +523,41 @@ mod tests {
         assert!(source.seek(SeekFrom::End(-7)).is_err());
         server.join().unwrap();
     }
+    #[test]
+    fn retained_file_rejects_stale_length_and_timestamp() {
+        let mut source =
+            AudioSource::open_local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+                .unwrap();
+        source.validate_revision().unwrap();
+        if let AudioSource::File { len, .. } = &mut source {
+            *len += 1;
+        }
+        assert!(source.validate_revision().is_err());
+        if let AudioSource::File { len, modified, .. } = &mut source {
+            *len -= 1;
+            *modified = Some(std::time::UNIX_EPOCH);
+        }
+        assert!(source.validate_revision().is_err());
+    }
+
+    #[test]
+    fn reusable_ranges_reject_changed_representations() {
+        let (url, server) = server(vec![
+            partial(0, 2, 6, "abc").replace("Connection:", "ETag: \"a\"\r\nConnection:"),
+            partial(3, 5, 6, "def").replace("Connection:", "ETag: \"b\"\r\nConnection:"),
+        ]);
+        let mut source = AudioSource::open(&url, &HashMap::new()).unwrap();
+        assert!(source.supports_range_reuse());
+        source.validate_revision().unwrap();
+        source.seek(SeekFrom::Start(3)).unwrap();
+        assert_eq!(
+            source.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(source.validate_revision().is_err());
+        server.join().unwrap();
+    }
+
     #[test]
     fn rejects_mismatched_range_and_ignored_refill() {
         for response in [

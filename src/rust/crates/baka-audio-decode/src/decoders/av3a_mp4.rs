@@ -5,6 +5,12 @@ use crate::{PlaybackError, Result, source::AudioSource};
 use baka_av3a_container::range::{RangeProbe, RangeTrack};
 use baka_av3a_core::{FrameHeader, decoder::Decoder};
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+const MAX_CHECKPOINTS: usize = 32;
+
 #[path = "av3a_timeline.rs"]
 mod timeline;
 use timeline::{Segment, Timeline};
@@ -19,6 +25,11 @@ pub struct Av3aMp4Decoder {
     frames: u64,
     position: u64,
     next_packet: usize,
+    stride: usize,
+    checkpoints: Vec<Decoder>,
+    cancelled: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    pub(super) packet_decodes: usize,
     packet: Vec<u8>,
     pcm: Vec<f32>,
     pcm_start: u64,
@@ -61,6 +72,11 @@ impl Av3aMp4Decoder {
         let assets = load_av3a_assets(config)?;
         let mut result = Self {
             source,
+            stride: track.packet_count().div_ceil(MAX_CHECKPOINTS).max(1),
+            checkpoints: Vec::new(),
+            cancelled: None,
+            #[cfg(test)]
+            packet_decodes: 0,
             track,
             decoder: Decoder::new(assets.model, assets.lsf),
             segments,
@@ -78,7 +94,19 @@ impl Av3aMp4Decoder {
         result.decode_packet()?;
         Ok(result)
     }
+    fn check_request(&self) -> Result<()> {
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(failure("AV3A range cancelled"));
+        }
+        Ok(())
+    }
+
     fn decode_packet(&mut self) -> Result<()> {
+        self.check_request()?;
         let range = self
             .track
             .packet_range(self.next_packet)
@@ -91,12 +119,15 @@ impl Av3aMp4Decoder {
             .seek(SeekFrom::Start(range.start as u64))
             .map_err(failure)?;
         self.source.read_exact(&mut self.packet).map_err(failure)?;
+        self.check_request()?;
         self.track
             .validate_packet(self.next_packet, &self.packet)
             .map_err(failure)?;
         let header = FrameHeader::validate_crc(&self.packet).map_err(failure)?;
         let order = wave_channel_order(header.profile)?;
         let mask = wave_channel_mask(header.profile)?;
+        // Core decode is transactional on failure. Only advance packet/PCM state
+        // after all validation succeeds, and reset if post-decode validation fails.
         let frame = self.decoder.decode(&self.packet).map_err(failure)?;
         if frame.sample_rate != self.rate
             || usize::from(frame.channels) != self.channels
@@ -105,6 +136,9 @@ impl Av3aMp4Decoder {
             || frame.samples.iter().any(|v| !v.is_finite())
             || (self.mask != 0 && self.mask != mask)
         {
+            self.decoder.reset();
+            self.next_packet = 0;
+            self.pcm.clear();
             return Err(failure("AV3A PCM format changed or is invalid"));
         }
         self.mask = mask;
@@ -114,10 +148,29 @@ impl Av3aMp4Decoder {
         }
         self.pcm_start = self.next_packet as u64 * 1024;
         self.next_packet += 1;
+        #[cfg(test)]
+        {
+            self.packet_decodes += 1;
+        }
+        // Slot n holds state before coded packet (n + 1) * stride.
+        // Replaying an earlier range never duplicates a slot.
+        if self.next_packet < self.track.packet_count()
+            && self.next_packet == (self.checkpoints.len() + 1) * self.stride
+            && self.source.supports_range_reuse()
+        {
+            self.checkpoints.push(self.decoder.clone());
+        }
         Ok(())
     }
 }
 impl AudioDecoder for Av3aMp4Decoder {
+    fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
+        if !self.source.supports_range_reuse() {
+            return false;
+        }
+        self.cancelled = Some(cancelled);
+        true
+    }
     fn codec_name(&self) -> &'static str {
         "av3a"
     }
@@ -137,6 +190,7 @@ impl AudioDecoder for Av3aMp4Decoder {
         self.position as f64 / f64::from(self.rate)
     }
     fn seek_secs(&mut self, seconds: f64) -> Result<f64> {
+        self.source.validate_revision().map_err(failure)?;
         if !seconds.is_finite() {
             return Err(failure("non-finite AV3A seek"));
         }
@@ -147,6 +201,7 @@ impl AudioDecoder for Av3aMp4Decoder {
     }
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         out.clear();
+        self.check_request()?;
         if self.position >= self.frames {
             return Ok(false);
         }
@@ -166,14 +221,23 @@ impl AudioDecoder for Av3aMp4Decoder {
         let remaining = segment.frames - offset;
         let count = if let Some(start) = segment.media_start {
             let target = start + offset;
-            if target < self.pcm_start {
-                self.decoder.reset();
-                self.next_packet = 0;
+            let packet = (target / 1024) as usize;
+            let slots = (packet / self.stride).min(self.checkpoints.len());
+            let resume = slots * self.stride;
+            let cached = !self.pcm.is_empty() && target >= self.pcm_start;
+            if (packet < self.next_packet && !cached) || resume > self.next_packet {
+                if slots == 0 {
+                    self.decoder.reset();
+                } else {
+                    self.decoder.clone_from(&self.checkpoints[slots - 1]);
+                }
+                self.next_packet = resume;
                 self.pcm.clear();
             }
             while self.pcm.is_empty() || target >= self.pcm_start + 1024 {
                 self.decode_packet()?;
             }
+            self.check_request()?;
             let skip = (target - self.pcm_start) as usize;
             let count = remaining.min((1024 - skip) as u64) as usize;
             out.extend_from_slice(&self.pcm[skip * self.channels..(skip + count) * self.channels]);

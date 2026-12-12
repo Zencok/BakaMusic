@@ -288,3 +288,51 @@ fn generated_av3a_fragmented_and_hybrid_pcm_match_raw_history() {
         assert_eq!(decode_all(decoder.as_mut()).unwrap(), expected[1301 * 12..]);
     }
 }
+
+#[test]
+fn generated_av3a_range_reuse_restores_exact_packet_state() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let bytes = mp4(&packet().repeat(5), false);
+    let mut linear = open_decoder(memory(&bytes), "linear.mp4", &Default::default()).unwrap();
+    let expected = decode_all(linear.as_mut()).unwrap();
+    let mut decoder =
+        super::super::av3a_mp4::Av3aMp4Decoder::open(memory(&bytes), &Default::default()).unwrap();
+    let mut pcm = Vec::new();
+    for target in [4101, 2079, 4097, 12] {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        assert!(decoder.bind_range(cancelled.clone()));
+        decoder.seek_secs(target as f64 / 44100.0).unwrap();
+        let before = decoder.packet_decodes;
+        assert!(decoder.next_frame(&mut pcm).unwrap());
+        assert_eq!(pcm, expected[target * 12..(target * 12 + pcm.len())]);
+        if target != 4101 {
+            assert_eq!(decoder.packet_decodes - before, 1);
+        }
+        cancelled.store(true, Ordering::Release);
+        decoder.seek_secs(0.0).unwrap();
+        assert!(decoder.next_frame(&mut pcm).is_err());
+        assert!(pcm.is_empty());
+    }
+}
+
+#[test]
+fn generated_av3a_failed_range_preserves_prior_checkpoint() {
+    let mut raw = packet().repeat(4);
+    raw[packet().len() * 2 + 8] ^= 1;
+    let bytes = mp4(&raw, false);
+    let mut decoder = open_decoder(memory(&bytes), "failed.mp4", &Default::default()).unwrap();
+    assert!(decoder.bind_range(Default::default()));
+    let mut pcm = Vec::new();
+    let mut expected = Vec::new();
+    decoder.seek_secs(1024.0 / 44100.0).unwrap();
+    assert!(decoder.next_frame(&mut expected).unwrap());
+    assert!(decoder.next_frame(&mut pcm).is_err());
+    assert!(pcm.is_empty());
+    decoder.seek_secs(0.0).unwrap();
+    assert!(decoder.next_frame(&mut pcm).unwrap());
+    assert!(decoder.next_frame(&mut pcm).unwrap());
+    assert_eq!(pcm, expected);
+}

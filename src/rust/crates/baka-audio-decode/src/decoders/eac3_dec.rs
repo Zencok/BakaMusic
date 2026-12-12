@@ -135,6 +135,7 @@ impl AudioDecoder for Eac3AudioDecoder {
         self.decoder
             .reset()
             .map_err(|e| PlaybackError::new("EAC3_RESET_FAILED", e.to_string()))?;
+        self.emitted_frames = 0;
         match &mut self.input {
             Eac3Input::Mp4 {
                 track,
@@ -142,12 +143,22 @@ impl AudioDecoder for Eac3AudioDecoder {
                 eof_sent,
                 ..
             } => {
-                *next_sample = 0;
+                // Warm up overlap and JOC rendering from a preceding sync packet.
+                // Keep the final trim in PCM frames to avoid MP4 tick rounding.
+                let (index, _, _) = track.seek_plan(clamped, 16);
+                *next_sample = index;
                 *eof_sent = false;
-                self.trim_remaining = track
-                    .edit_media_start_ticks
-                    .saturating_mul(u64::from(self.sample_rate))
-                    / u64::from(track.timescale.max(1));
+                let frames = |ticks: u64| {
+                    ticks.saturating_mul(u64::from(self.sample_rate))
+                        / u64::from(track.timescale.max(1))
+                };
+                let edit = frames(track.edit_media_start_ticks);
+                let start = track.samples.get(index).map_or_else(
+                    || edit.saturating_add((clamped * f64::from(self.sample_rate)).round() as u64),
+                    |sample| frames(sample.pts_ticks),
+                );
+                self.trim_remaining = edit.saturating_sub(start);
+                self.emitted_frames = start.saturating_sub(edit);
             }
             Eac3Input::Raw {
                 source, eof_sent, ..
@@ -159,7 +170,6 @@ impl AudioDecoder for Eac3AudioDecoder {
                 self.trim_remaining = 0;
             }
         }
-        self.emitted_frames = 0;
         self.codec_trim_applied = false;
         self.pending_pcm.clear();
         let mut pcm = Vec::new();
@@ -313,4 +323,37 @@ pub(super) fn wave_order(labels: &[String]) -> Result<(u32, Vec<usize>)> {
     }
     speakers.sort_unstable();
     Ok((mask, speakers.into_iter().map(|(_, index)| index).collect()))
+}
+
+#[test]
+fn indexed_seek_skips_distant_packets_and_matches_linear_pcm() {
+    let bytes = include_bytes!("../../../baka-proxy/tests/fixtures/alac/tone-eac3.m4a");
+    let source = || AudioSource::Memory(std::io::Cursor::new(bytes.to_vec()));
+    let mut track = crate::mp4_track::parse_mp4_audio_track(&mut source())
+        .unwrap()
+        .unwrap();
+    let entries = track.samples.clone();
+    track.samples.clear();
+    let mut ticks = 0;
+    for mut entry in entries.into_iter().cycle().take(64) {
+        entry.pts_ticks = ticks;
+        ticks += u64::from(entry.duration_ticks);
+        track.samples.push(entry);
+    }
+    track.edit_media_start_ticks = 100;
+    track.duration_ticks = ticks - 100;
+    let mut linear = Eac3AudioDecoder::open_mp4(source(), track.clone()).unwrap();
+    let mut pcm = Vec::new();
+    let mut frame = Vec::new();
+    while linear.next_frame(&mut frame).unwrap() {
+        pcm.extend_from_slice(&frame);
+    }
+    track.samples[0].offset = bytes.len() as u64;
+    let mut indexed = Eac3AudioDecoder::open_mp4(source(), track).unwrap();
+    for target in [72001, 48013] {
+        indexed.seek_secs(target as f64 / 48000.0).unwrap();
+        assert!(indexed.next_frame(&mut frame).unwrap());
+        let start = target * linear.channels();
+        assert_eq!(frame.as_slice(), &pcm[start..start + frame.len()]);
+    }
 }

@@ -18,7 +18,10 @@ use crate::{
     mp4_track::{Mp4AudioCodec, parse_mp4_audio_track},
     source::AudioSource,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Runtime configuration passed to decoders (e.g. external AV3A model directories).
 #[derive(Debug, Clone, Default)]
@@ -28,6 +31,10 @@ pub struct DecoderRuntimeConfig {
 
 /// Unified streaming PCM decoder trait implemented by every pure-Rust codec backend.
 pub trait AudioDecoder: Send {
+    /// Opt into sequential ranges only if interrupted decoding remains seekable.
+    fn bind_range(&mut self, _cancelled: Arc<AtomicBool>) -> bool {
+        false
+    }
     fn codec_name(&self) -> &'static str;
     fn sample_rate(&self) -> u32;
     fn channels(&self) -> usize;
@@ -70,6 +77,9 @@ struct PrimedDecoder {
     position: f64,
 }
 impl AudioDecoder for PrimedDecoder {
+    fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
+        self.inner.bind_range(cancelled)
+    }
     fn codec_name(&self) -> &'static str {
         self.inner.codec_name()
     }

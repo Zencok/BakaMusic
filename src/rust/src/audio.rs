@@ -179,7 +179,7 @@ impl AudioRuntime {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut guard = OpenGuard(Some(cancelled.clone()));
         let (ready, initialized) = oneshot::channel();
-        let (commands, receive) = std_mpsc::sync_channel(4);
+        let (commands, receive) = std_mpsc::sync_channel::<ReadRequest>(4);
         let worker_cancelled = cancelled.clone();
         std::thread::Builder::new()
             .name("audio-decode".into())
@@ -187,15 +187,22 @@ impl AudioRuntime {
             .spawn(move || {
                 let _permit = permit;
                 match prepare(input.clone(), worker_cancelled.clone()) {
-                    Ok((decoder, info, header, total)) => {
-                        drop(decoder);
+                    Ok((mut decoder, info, header, total)) => {
+                        let mut reusable = decoder.bind_range(worker_cancelled.clone()).then_some(decoder);
                         if ready.send(Ok((info, header, total))).is_err() {
                             return;
                         }
                         while !worker_cancelled.load(Ordering::Acquire) {
                             match receive.recv_timeout(Duration::from_millis(50)) {
                                 Ok(request) => {
+                                    // Admission publishes the new revision only after enqueue succeeds.
+                                    drop(request.session.current_request.lock().unwrap_or_else(|e| e.into_inner()));
                                     if !active(&request) { continue; }
+                                    if let Some(decoder) = reusable.as_mut() {
+                                        decoder.bind_range(request.cancelled.clone());
+                                        let _ = serve_pcm(decoder.as_mut(), request);
+                                        continue;
+                                    }
                                     // Reopening restores parser state after an interrupted seek.
                                     let opened = AudioSource::open(&input.url, &input.headers)
                                         .map_err(|failure| failure.to_string())
@@ -422,9 +429,9 @@ async fn http_audio(
         return builder.body(Body::empty()).unwrap();
     }
     if end < HEADER_LEN { return builder.body(Body::from(session.header[start as usize..=end as usize].to_vec())).unwrap(); }
-    let revision = session.revision.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut current = session.current_request.lock().unwrap_or_else(|e| e.into_inner());
+    let revision = session.revision.load(Ordering::Acquire).wrapping_add(1);
     let cancelled = Arc::new(AtomicBool::new(false));
-    if let Some(previous) = session.current_request.lock().unwrap_or_else(|e| e.into_inner()).replace(cancelled.clone()) { previous.store(true, Ordering::Release); }
     let (output, receive) = mpsc::channel(2);
     let request = ReadRequest {
         start,
@@ -432,13 +439,22 @@ async fn http_audio(
         revision,
         session: session.clone(),
         output,
-        cancelled,
+        cancelled: cancelled.clone(),
     };
     if session.commands.try_send(request).is_err() {
         return Response::builder().status(503).body(Body::empty()).unwrap();
     }
-    let stream = futures_util::stream::unfold(receive, |mut receive| async move {
-        receive.recv().await.map(|chunk| (chunk, receive))
+    session.revision.store(revision, Ordering::Release);
+    if let Some(previous) = current.replace(cancelled.clone()) {
+        previous.store(true, Ordering::Release);
+    }
+    drop(current);
+    let stream = futures_util::stream::unfold((receive, cancelled), |(mut receive, cancelled)| async move {
+        let chunk = receive.recv().await?;
+        if cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        Some((chunk, (receive, cancelled)))
     });
     builder.body(Body::from_stream(stream)).unwrap()
 }
@@ -554,6 +570,33 @@ mod tests {
             .await
             .unwrap()
     }
+    #[tokio::test]
+    async fn only_admitted_ranges_retire_queued_pcm() {
+        let (commands, queue) = std_mpsc::sync_channel(1);
+        let session = Arc::new(Session {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            revision: AtomicU64::new(0),
+            current_request: Mutex::new(None),
+            commands,
+            header: vec![0; HEADER_LEN as usize],
+            total: 1024,
+            token: "fixture".into(),
+            server: Mutex::new(None),
+        });
+        let open = || http_audio(State(session.clone()), Path(session.token.clone()), Method::GET, HeaderMap::new());
+        let first = open().await;
+        assert_eq!(open().await.status(), 503);
+        let request = queue.try_recv().unwrap();
+        assert!(active(&request));
+        assert!(send(&request, Ok(Bytes::from_static(b"stale"))));
+        let second = open().await;
+        assert!(!active(&request));
+        drop(request);
+        assert!(axum::body::to_bytes(first.into_body(), 1024).await.unwrap().is_empty());
+        assert!(active(&queue.try_recv().unwrap()));
+        drop(second);
+    }
+
     #[tokio::test]
     async fn wav_http_header_ranges_and_sample_exact_seek() {
         let runtime = AudioRuntime::new();
