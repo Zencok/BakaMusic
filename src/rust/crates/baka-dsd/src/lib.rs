@@ -5,7 +5,7 @@
 //! into a single seekable `f32` PCM decoder and metadata prober for BakaMusic PC.
 
 use dsd_dst::Decoder as DstDecoder;
-use dsd_file::{DsdReader, Sound, dff, dsf};
+use dsd_file::{Container, DsdReader, dff, dsf};
 use dsd2pcm::decimator::{Cutoff, Decimator, GRID_TO_UNIT, PcmRate};
 use std::{
     fs::File,
@@ -120,10 +120,78 @@ pub fn probe_dsd_file(path: &Path) -> Result<DsdMetadata> {
     probe_dsd_reader(&mut reader)
 }
 
+enum Payload<R> {
+    Plain {
+        source: R,
+        offset: u64,
+        // DSF stores one padded block per channel. DFF is byte-interleaved.
+        dsf_block: Option<usize>,
+        lsb_first: bool,
+        buffer: Vec<u8>,
+    },
+    Dst(DstStream<R>),
+}
+
+struct DstStream<R> {
+    source: R,
+    end: u64,
+    offsets: Vec<u64>,
+    index: usize,
+    pos: u64,
+    frame: Vec<u8>,
+}
+
+impl<R: Read + Seek> DstStream<R> {
+    // Offsets point just past the preceding padded DSTF. Scan only chunk
+    // headers on a cold seek, skipping checksums and other non-audio chunks.
+    fn advance(&mut self, max_size: usize, read: bool) -> Result<()> {
+        let mut pos = self.pos;
+        while self.end - pos >= 12 {
+            self.source.seek(SeekFrom::Start(pos))?;
+            let mut header = [0; 12];
+            self.source.read_exact(&mut header)?;
+            let size = u64::from_be_bytes(header[4..].try_into().unwrap());
+            pos = (pos + 12)
+                .checked_add(size)
+                .and_then(|n| n.checked_add(size % 2))
+                .filter(|&n| n <= self.end)
+                .ok_or_else(|| DsdError::Container("chunk exceeds DST payload".into()))?;
+            if &header[..4] != b"DSTF" {
+                continue;
+            }
+            if size == 0 || size > max_size as u64 {
+                return Err(DsdError::Container("invalid DST frame size".into()));
+            }
+            if read {
+                self.frame.resize(size as usize, 0);
+                self.source.read_exact(&mut self.frame)?;
+            }
+            self.index += 1;
+            self.pos = pos;
+            // Cap the lazy cache at 8 MiB, independent of the declared count.
+            if self.index == self.offsets.len() && self.index < 1 << 20 {
+                self.offsets.push(pos);
+            }
+            return Ok(());
+        }
+        Err(DsdError::Container("missing DST audio frame".into()))
+    }
+
+    fn seek_frame(&mut self, target: usize, max_size: usize) -> Result<()> {
+        self.index = target.min(self.offsets.len() - 1);
+        self.pos = self.offsets[self.index];
+        while self.index < target {
+            self.advance(max_size, false)?;
+        }
+        Ok(())
+    }
+}
+
 /// Streaming, seekable DSD/DFF/DST -> interleaved `f32` PCM decoder.
 pub struct DsdPcmDecoder<R: Read + Seek> {
     metadata: DsdMetadata,
-    reader: Option<DsdReader<R>>,
+    reader: Payload<R>,
+    sample_count: u64,
     dst: Option<DstDecoder>,
     decimators: Vec<Decimator>,
     dst_scratch: Vec<u8>,
@@ -164,11 +232,48 @@ impl<R: Read + Seek> DsdPcmDecoder<R> {
 
         let channels = metadata.channels as usize;
         let decimators = build_decimators(channels)?;
-        let total_pcm_frames = dsd_reader.sample_count().div_ceil(32);
+        let sample_count = dsd_reader.sample_count();
+        let total_pcm_frames = sample_count.div_ceil(32);
+        let reader = match *dsd_reader.container() {
+            Container::Dsf(h) => {
+                let block = u64::from(h.block_size);
+                if h.payload_bytes_per_channel().div_ceil(block)
+                    > h.data_size / block / channels as u64
+                {
+                    return Err(DsdError::Container("DSF samples exceed data chunk".into()));
+                }
+                Payload::Plain {
+                    source: dsd_reader.into_inner(),
+                    offset: dsf::DATA_OFFSET,
+                    dsf_block: Some(h.block_size as usize),
+                    lsb_first: h.bits_per_sample == 1,
+                    buffer: Vec::new(),
+                }
+            }
+            Container::Dff(h) if h.dst_frames.is_none() => Payload::Plain {
+                source: dsd_reader.into_inner(),
+                offset: h.data_offset,
+                dsf_block: None,
+                lsb_first: false,
+                buffer: Vec::new(),
+            },
+            Container::Dff(h) => Payload::Dst(DstStream {
+                source: dsd_reader.into_inner(),
+                end: h
+                    .data_offset
+                    .checked_add(h.data_size)
+                    .ok_or_else(|| DsdError::Container("DST payload overflow".into()))?,
+                offsets: vec![h.data_offset],
+                index: 0,
+                pos: h.data_offset,
+                frame: Vec::new(),
+            }),
+        };
 
         Ok(Self {
             metadata,
-            reader: Some(dsd_reader),
+            reader,
+            sample_count,
             dst,
             decimators,
             dst_scratch,
@@ -208,31 +313,54 @@ impl<R: Read + Seek> DsdPcmDecoder<R> {
             return Err(DsdError::Unsupported("non-finite seek position".into()));
         }
         let clamped = target_secs.clamp(0.0, self.metadata.duration_secs.max(0.0));
-        let mut inner = self
-            .reader
-            .take()
-            .ok_or_else(|| DsdError::Container("DSD reader unavailable".into()))?
-            .into_inner();
-        inner.seek(SeekFrom::Start(0))?;
-        let fresh = DsdReader::new(inner).map_err(|e| DsdError::Container(e.to_string()))?;
-
+        let target = if clamped >= self.duration_secs() {
+            self.total_pcm_frames
+        } else {
+            ((clamped * f64::from(self.pcm_sample_rate())).round() as u64)
+                .min(self.total_pcm_frames)
+        };
         let channels = self.metadata.channels as usize;
-        self.reader = Some(fresh);
+        let start = match &mut self.reader {
+            Payload::Plain {
+                source,
+                offset,
+                dsf_block,
+                ..
+            } => {
+                // Standard S1 + HB + F40 span less than 256 input bytes per
+                // channel before the centre. Preserve the /32 phase as well as
+                // complete DSF blocks, including for unusual odd block sizes.
+                let alignment = dsf_block
+                    .map_or(1, |block| block / (1 << block.trailing_zeros().min(2)))
+                    as u64;
+                let start = target.saturating_sub(64) / alignment * alignment;
+                let pos = start
+                    .checked_mul(4 * channels as u64)
+                    .and_then(|n| offset.checked_add(n))
+                    .ok_or_else(|| DsdError::Container("DSD seek offset overflow".into()))?;
+                source.seek(SeekFrom::Start(pos))?;
+                start
+            }
+            Payload::Dst(reader) => {
+                // DST frames decode independently. Align the restart to a
+                // whole /32 sample and keep the same FIR history as plain DSD.
+                let bytes = (self.dst_scratch.len() / channels) as u64;
+                let group = 4 >> bytes.trailing_zeros().min(2);
+                let pcm = bytes * group / 4;
+                let groups = target.saturating_sub(64) / pcm;
+                reader.seek_frame((groups * group) as usize, 2 * self.dst_scratch.len() + 64)?;
+                self.dst = Some(
+                    DstDecoder::new(self.metadata.dsd_rate, channels)
+                        .map_err(|e| DsdError::Dst(e.to_string()))?,
+                );
+                groups * pcm
+            }
+        };
         self.decimators = build_decimators(channels)?;
-        if self.dst.is_some() {
-            self.dst = Some(
-                DstDecoder::new(self.metadata.dsd_rate, channels)
-                    .map_err(|e| DsdError::Dst(e.to_string()))?,
-            );
-        }
-        self.emitted_pcm_frames = 0;
-        self.input_dsd_samples = 0;
+        self.emitted_pcm_frames = start;
+        self.input_dsd_samples = start * 32;
         self.flushed = false;
         self.pending_pcm.clear();
-        let target = ((clamped * f64::from(self.pcm_sample_rate())).round() as u64)
-            .min(self.total_pcm_frames);
-        // Rebuild FIR/DST history exactly. Retain the target's partial PCM block;
-        // skipping container chunks both overshoots seeks and loses filter context.
         let mut pcm = Vec::new();
         while self.emitted_pcm_frames < target && self.next_pcm_f32(&mut pcm)? {
             if self.emitted_pcm_frames > target {
@@ -258,57 +386,59 @@ impl<R: Read + Seek> DsdPcmDecoder<R> {
         if self.emitted_pcm_frames >= self.total_pcm_frames {
             return Ok(false);
         }
-        let reader = self
-            .reader
-            .as_mut()
-            .ok_or_else(|| DsdError::Container("DSD reader unavailable".into()))?;
-
         loop {
-            let next = reader
-                .next_sound()
-                .map_err(|e| DsdError::Container(e.to_string()))?;
-            let interleaved_dsd: &[u8] = match next {
-                Some(Sound::Dsd(bytes)) => {
-                    self.input_dsd_samples += (bytes.len() / channels * 8) as u64;
-                    bytes
-                }
-                Some(Sound::Dst(frame)) => {
-                    let dst = self.dst.as_mut().ok_or_else(|| {
-                        DsdError::Dst("DST frame encountered without DST decoder".into())
-                    })?;
-                    dst.decode(frame, &mut self.dst_scratch)
-                        .map_err(|e| DsdError::Dst(e.to_string()))?;
-                    self.input_dsd_samples += (self.dst_scratch.len() / channels * 8) as u64;
-                    &self.dst_scratch
-                }
-                None => {
-                    if self.input_dsd_samples < reader.sample_count() {
-                        return Err(DsdError::Container("truncated DSD audio payload".into()));
-                    }
-                    if self.flushed {
-                        return Ok(false);
-                    }
-                    self.flushed = true;
-                    self.dst_scratch.resize(8192 * channels, 0x69);
-                    self.dst_scratch.fill(0x69);
-                    &self.dst_scratch
-                }
-            };
-
-            let frames_of_bytes = interleaved_dsd.len() / channels;
-            if frames_of_bytes == 0 {
-                continue;
-            }
-
-            // De-interleave MSB-first DSD bytes per channel
             for ch in &mut self.ch_bytes {
                 ch.clear();
-                ch.reserve(frames_of_bytes);
             }
-            for step in interleaved_dsd.chunks_exact(channels) {
-                for (c, &b) in step.iter().enumerate() {
-                    self.ch_bytes[c].push(b);
+            if self.input_dsd_samples >= self.sample_count {
+                if self.flushed {
+                    return Ok(false);
                 }
+                self.flushed = true;
+                for ch in &mut self.ch_bytes {
+                    ch.resize(8192, 0x69);
+                }
+            } else {
+                match &mut self.reader {
+                    Payload::Plain {
+                        source,
+                        dsf_block,
+                        lsb_first,
+                        buffer,
+                        ..
+                    } => {
+                        let remaining = (self.sample_count - self.input_dsd_samples).div_ceil(8);
+                        let take = remaining.min(dsf_block.unwrap_or(4096) as u64) as usize;
+                        let stride = dsf_block.unwrap_or(take);
+                        buffer.resize(stride * channels, 0);
+                        source.read_exact(buffer)?;
+                        for (c, bytes) in self.ch_bytes.iter_mut().enumerate() {
+                            if dsf_block.is_some() {
+                                bytes.extend_from_slice(&buffer[c * stride..c * stride + take]);
+                                if *lsb_first {
+                                    for byte in bytes {
+                                        *byte = byte.reverse_bits();
+                                    }
+                                }
+                            } else {
+                                bytes.extend(buffer[c..].iter().step_by(channels));
+                            }
+                        }
+                    }
+                    Payload::Dst(reader) => {
+                        reader.advance(2 * self.dst_scratch.len() + 64, true)?;
+                        let dst = self
+                            .dst
+                            .as_mut()
+                            .ok_or_else(|| DsdError::Dst("missing DST decoder".into()))?;
+                        dst.decode(&reader.frame, &mut self.dst_scratch)
+                            .map_err(|e| DsdError::Dst(e.to_string()))?;
+                        for (c, bytes) in self.ch_bytes.iter_mut().enumerate() {
+                            bytes.extend(self.dst_scratch[c..].iter().step_by(channels));
+                        }
+                    }
+                }
+                self.input_dsd_samples += self.ch_bytes[0].len() as u64 * 8;
             }
 
             let mut min_pcm_len = usize::MAX;
@@ -413,6 +543,98 @@ mod tests {
         dec.seek_seconds(dec.duration_secs()).unwrap();
         assert!(!dec.next_pcm_f32(&mut pcm).unwrap());
         assert!(dec.seek_seconds(f64::NAN).is_err());
+    }
+
+    struct Counted(Cursor<Vec<u8>>, std::rc::Rc<std::cell::Cell<usize>>);
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
+    impl Seek for Counted {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+    #[test]
+    fn plain_seek_bounds_reads_and_matches_stereo_linear_decode() {
+        let channels: Vec<Vec<u8>> = [73, 103]
+            .into_iter()
+            .map(|step| (0..262_145).map(|i| (i * step + i / 13) as u8).collect())
+            .collect();
+        for bytes in [
+            dsf::build_dsf(2_822_400, &channels, None),
+            dff::build_dff(2_822_400, &channels, None),
+        ] {
+            let count = std::rc::Rc::new(std::cell::Cell::new(0));
+            let mut dec = DsdPcmDecoder::open(Counted(Cursor::new(bytes), count.clone())).unwrap();
+            let mut reference = Vec::new();
+            let mut pcm = Vec::new();
+            while dec.next_pcm_f32(&mut pcm).unwrap() {
+                reference.extend_from_slice(&pcm);
+            }
+            assert_eq!(reference.len(), 65_537 * 2);
+            for target in [64_999, 1024, 32_768, 32_768, 65_536, 0] {
+                count.set(0);
+                let secs = target as f64 / 88_200.0;
+                assert_eq!(dec.seek_seconds(secs).unwrap(), secs);
+                assert!(dec.next_pcm_f32(&mut pcm).unwrap());
+                assert!(count.get() <= 3 * 8192);
+                assert_eq!(pcm, reference[target * 2..target * 2 + pcm.len()]);
+            }
+            dec.seek_seconds(dec.duration_secs()).unwrap();
+            assert!(!dec.next_pcm_f32(&mut pcm).unwrap());
+        }
+    }
+
+    #[test]
+    fn dst_indexes_headers_and_bounds_seek_after_filter_drain() {
+        let frames: Vec<Vec<u8>> = (0..96)
+            .map(|n| {
+                if n % 3 == 1 {
+                    // Coded mono frame with one zero predictor tap, one
+                    // probability entry and an all-zero arithmetic stream.
+                    let mut frame = vec![0; 4704];
+                    frame[0] = 0xfc;
+                    return frame;
+                }
+                let mut frame = vec![0];
+                frame.extend((0..4704).map(|i| (i * 73 + n * 13) as u8));
+                frame
+            })
+            .collect();
+        let bytes = dff::build_dst_dff(2_822_400, 1, &frames, None);
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut dec =
+            DsdPcmDecoder::open(Counted(Cursor::new(bytes.clone()), count.clone())).unwrap();
+        let mut reference = Vec::new();
+        let mut pcm = Vec::new();
+        while dec.next_pcm_f32(&mut pcm).unwrap() {
+            reference.extend_from_slice(&pcm);
+        }
+        assert_eq!(reference.len(), 96 * 1176);
+        dec = DsdPcmDecoder::open(Counted(Cursor::new(bytes), count.clone())).unwrap();
+        for target in [
+            95 * 1176,
+            90 * 1176 + 64,
+            4289,
+            1200,
+            0,
+            reference.len() - 1,
+        ] {
+            count.set(0);
+            dec.seek_seconds(target as f64 / 88_200.0).unwrap();
+            let mut rest = Vec::new();
+            assert!(dec.next_pcm_f32(&mut pcm).unwrap());
+            assert!(count.get() <= 2 * 4705 + if target == 95 * 1176 { 96 * 24 } else { 48 });
+            rest.extend_from_slice(&pcm);
+            while dec.next_pcm_f32(&mut pcm).unwrap() {
+                rest.extend_from_slice(&pcm);
+            }
+            assert_eq!(rest, reference[target..]);
+        }
     }
 
     #[test]

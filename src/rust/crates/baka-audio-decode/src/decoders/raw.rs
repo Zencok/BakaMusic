@@ -38,28 +38,7 @@ impl RawPackets {
                 .map_err(|e| PlaybackError::new("AV3A_INVALID_STREAM", e.to_string()))?
                 .frame_bytes()
         } else {
-            if n < 4 || head[0] != 0xac || !matches!(head[1], 0x40 | 0x41) {
-                return Err(PlaybackError::new(
-                    "AC4_INVALID_STREAM",
-                    "invalid or truncated AC4 header",
-                ));
-            }
-            let short = u16::from_be_bytes([head[2], head[3]]) as usize;
-            let (header, payload) = if short == 0xffff {
-                if n < 7 {
-                    return Err(PlaybackError::new(
-                        "AC4_INVALID_STREAM",
-                        "truncated AC4 header",
-                    ));
-                }
-                (
-                    7,
-                    ((head[4] as usize) << 16) | ((head[5] as usize) << 8) | head[6] as usize,
-                )
-            } else {
-                (4, short)
-            };
-            header + payload + if head[1] == 0x41 { 2 } else { 0 }
+            ac4_header(&head[..n])?.2
         };
         if size == 0 || size > 16 * 1024 * 1024 || size as u64 > remaining {
             return Err(PlaybackError::new(
@@ -68,7 +47,7 @@ impl RawPackets {
             ));
         }
         self.source
-            .seek(SeekFrom::Start(at))
+            .seek_relative(-(n as i64))
             .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
         self.packet.resize(size, 0);
         self.source
@@ -76,4 +55,34 @@ impl RawPackets {
             .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
         Ok(true)
     }
+}
+
+pub(super) fn ac4_header(head: &[u8]) -> Result<(usize, usize, usize)> {
+    let n = head.len();
+    if n < 4 || head[0] != 0xac || !matches!(head[1], 0x40 | 0x41) {
+        return Err(PlaybackError::new(
+            "AC4_INVALID_STREAM",
+            "invalid or truncated AC4 header",
+        ));
+    }
+    let short = u16::from_be_bytes([head[2], head[3]]) as usize;
+    let (header, payload) = if short == 0xffff {
+        if n < 7 {
+            return Err(PlaybackError::new(
+                "AC4_INVALID_STREAM",
+                "truncated AC4 header",
+            ));
+        }
+        (
+            7,
+            ((head[4] as usize) << 16) | ((head[5] as usize) << 8) | head[6] as usize,
+        )
+    } else {
+        (4, short)
+    };
+    Ok((
+        header,
+        payload,
+        header + payload + if head[1] == 0x41 { 2 } else { 0 },
+    ))
 }

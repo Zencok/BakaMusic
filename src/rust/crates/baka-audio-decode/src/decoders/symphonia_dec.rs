@@ -3,23 +3,73 @@ use super::AudioDecoder;
 use crate::source::AudioSource;
 use crate::{PlaybackError, Result};
 use std::{
-    io::{Seek, SeekFrom},
-    sync::OnceLock,
+    collections::VecDeque,
+    io::{self, Read, Seek, SeekFrom},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
 };
 use symphonia::core::{
     audio::Channels,
     codecs::{
-        audio::{AudioDecoder as SymphDecoder, AudioDecoderOptions},
+        audio::{AudioDecoder as SymphDecoder, AudioDecoderOptions, well_known::*},
         registry::CodecRegistry,
     },
     common::Tier,
     errors::Error as SymphError,
-    formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
-    io::MediaSourceStream,
+    formats::{
+        FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint, well_known::*,
+    },
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
+    units::Timestamp,
 };
 
+// The demuxer owns its input. Keep access to the same source for request
+// cancellation and revision checks even when a seek is served entirely from PCM.
+#[derive(Clone)]
+struct SharedSource(Arc<Mutex<AudioSource>>);
+
+impl SharedSource {
+    fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, AudioSource>> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("audio source poisoned"))
+    }
+}
+
+impl Read for SharedSource {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.lock()?.read(out)
+    }
+}
+impl Seek for SharedSource {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.lock()?.seek(pos)
+    }
+}
+impl MediaSource for SharedSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.lock().ok()?.byte_len())
+    }
+}
+
+// At most 2 MiB per retained decoder, independent of track duration.
+const HISTORY_SAMPLES: usize = 512 * 1024;
+#[derive(Default)]
+struct History {
+    samples: VecDeque<f32>,
+    end: u64,
+    dirty: bool,
+}
+
 pub struct SymphoniaAudioDecoder {
+    source: SharedSource,
+    predictive: bool,
+    history: Option<History>,
+    #[cfg(test)]
+    reopens: usize,
     format: Option<Box<dyn FormatReader>>,
     decoder: Box<dyn SymphDecoder>,
     track_id: u32,
@@ -28,6 +78,8 @@ pub struct SymphoniaAudioDecoder {
     duration_secs: f64,
     duration_frames: Option<u64>,
     position_frames: u64,
+    #[cfg(test)]
+    seek_anchor: u64,
     pending_pcm: Vec<f32>,
     channel_mask: Option<u32>,
     codec_label: &'static str,
@@ -56,7 +108,8 @@ impl SymphoniaAudioDecoder {
         if let Some(ext) = extract_ext(url_hint) {
             hint.with_extension(&ext);
         }
-        let mss = MediaSourceStream::new(Box::new(source), Default::default());
+        let source = SharedSource(Arc::new(Mutex::new(source)));
+        let mss = MediaSourceStream::new(Box::new(source.clone()), Default::default());
         let format = symphonia::default::get_probe()
             .probe(
                 &hint,
@@ -96,6 +149,11 @@ impl SymphoniaAudioDecoder {
             .map_err(|e| PlaybackError::new("UNSUPPORTED_CODEC", e.to_string()))?;
         let codec_label = decoder.codec_info().short_name;
         Ok(Self {
+            source,
+            predictive: matches!(params.codec, CODEC_ID_AAC | CODEC_ID_OPUS),
+            history: None,
+            #[cfg(test)]
+            reopens: 0,
             format: Some(format),
             decoder,
             track_id,
@@ -104,14 +162,123 @@ impl SymphoniaAudioDecoder {
             duration_secs,
             duration_frames,
             position_frames: 0,
+            #[cfg(test)]
+            seek_anchor: 0,
             pending_pcm: Vec::new(),
             channel_mask: params.channels.as_ref().and_then(wave_mask),
             codec_label,
         })
     }
+    fn reopen(&mut self) -> Result<()> {
+        // Reprobe the same source to reset all demuxer EOF/parser state. Seeking
+        // an exhausted FLAC parser to zero alone can retain its terminal frame.
+        #[cfg(test)]
+        {
+            self.reopens += 1;
+        }
+        self.format = None;
+        let mut stream = MediaSourceStream::new(Box::new(self.source.clone()), Default::default());
+        stream
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
+        let format = symphonia::default::get_probe()
+            .probe(
+                &Hint::new(),
+                stream,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| PlaybackError::new("SEEK_FAILED", "audio track unavailable"))?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|params| params.audio())
+            .ok_or_else(|| {
+                PlaybackError::new("SEEK_FAILED", "audio codec parameters unavailable")
+            })?;
+        self.decoder = registry()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
+        self.track_id = track.id;
+        self.format = Some(format);
+        self.position_frames = 0;
+        self.pending_pcm.clear();
+
+        Ok(())
+    }
+
+    fn seek_timestamp(&self, target: u64) -> Option<Timestamp> {
+        let format = self.format.as_ref()?;
+        let track = format.default_track(TrackType::Audio)?;
+        let tb = track.time_base?;
+        if track.start_ts.get() != 0 || tb.numer.get() != 1 || tb.denom.get() != self.sample_rate {
+            return None;
+        }
+        // AAC's perceptual noise substitution RNG and Opus prediction depend
+        // on earlier packets. A fixed preroll cannot restore their state.
+        let codec = track.codec_params.as_ref()?.audio()?.codec;
+        let preroll = match (format.format_info().format, codec) {
+            (FORMAT_ID_FLAC, CODEC_ID_FLAC) | (FORMAT_ID_ISOMP4, CODEC_ID_ALAC) => 0,
+            (FORMAT_ID_WAVE, CODEC_ID_PCM_S16LE | CODEC_ID_PCM_S24LE | CODEC_ID_PCM_S32LE) => 0,
+            // Accurate MPEG seeking scans headers and locates reservoir references.
+            // Leave extra packets for synthesis and overlap history.
+            (FORMAT_ID_MP3, CODEC_ID_MP3) => 32 * 1152,
+            _ => return None,
+        };
+        let frame = target.checked_sub(preroll + 1)?;
+        Some(Timestamp::new(i64::try_from(frame).ok()?))
+    }
+
+    fn seek_packet(&mut self, ts: Timestamp) -> Option<u64> {
+        let landing = self
+            .format
+            .as_mut()?
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Timestamp {
+                    ts,
+                    track_id: self.track_id,
+                },
+            )
+            .ok()?;
+        let anchor = u64::try_from(landing.actual_ts.get()).ok()?;
+        (landing.track_id == self.track_id && landing.actual_ts <= ts).then_some(anchor)
+    }
+
+    fn advance_to(&mut self, target: u64) -> Result<()> {
+        let mut pcm = Vec::new();
+        while self.position_frames < target && self.next_frame(&mut pcm)? {
+            if self.position_frames > target {
+                let tail = (self.position_frames - target) as usize * self.channels;
+                self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
+                self.position_frames = target;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl AudioDecoder for SymphoniaAudioDecoder {
+    fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
+        if !self.predictive
+            || !self
+                .source
+                .lock()
+                .is_ok_and(|mut s| s.bind_request(cancelled))
+        {
+            return false;
+        }
+        self.history.get_or_insert_with(|| History {
+            end: self.position_frames,
+            dirty: !self.pending_pcm.is_empty(),
+            ..History::default()
+        });
+        true
+    }
+
     fn codec_name(&self) -> &'static str {
         self.codec_label
     }
@@ -143,55 +310,109 @@ impl AudioDecoder for SymphoniaAudioDecoder {
         } else {
             seconds.max(0.0)
         };
-        // Replaying preserves MP3 reservoirs, Opus prediction and MDCT history.
-        // Reprobe the same source to reset all demuxer EOF/parser state. Seeking
-        // an exhausted FLAC parser to zero alone can retain its terminal frame.
-        let mut stream = self
-            .format
-            .take()
-            .ok_or_else(|| PlaybackError::new("SEEK_FAILED", "audio demuxer unavailable"))?
-            .into_inner();
-        stream
-            .seek(SeekFrom::Start(0))
-            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
-        let format = symphonia::default::get_probe()
-            .probe(
-                &Hint::new(),
-                stream,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
-        let track = format
-            .default_track(TrackType::Audio)
-            .ok_or_else(|| PlaybackError::new("SEEK_FAILED", "audio track unavailable"))?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|params| params.audio())
-            .ok_or_else(|| {
-                PlaybackError::new("SEEK_FAILED", "audio codec parameters unavailable")
-            })?;
-        self.decoder = registry()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
-        self.track_id = track.id;
-        self.format = Some(format);
-        self.position_frames = 0;
-        self.pending_pcm.clear();
         let target = (target * f64::from(self.sample_rate)).round() as u64;
-        let mut pcm = Vec::new();
-        while self.position_frames < target && self.next_frame(&mut pcm)? {
-            if self.position_frames > target {
-                let tail = (self.position_frames - target) as usize * self.channels;
-                self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
-                self.position_frames = target;
+
+        if let Some(history) = &mut self.history {
+            self.source
+                .lock()
+                .and_then(|s| {
+                    s.check_cancelled()?;
+                    s.validate_revision()
+                })
+                .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
+            let start = history.end - (history.samples.len() / self.channels) as u64;
+            if history.dirty || target < start {
+                history.dirty = true;
+                self.reopen()?;
+                self.history = Some(History::default());
+            } else {
+                self.position_frames = target.min(history.end);
             }
+            let mut pcm = Vec::new();
+            while self.position_frames < target && self.next_frame(&mut pcm)? {}
+            self.position_frames = self.position_frames.min(target);
+            return Ok(self.position_secs());
         }
+        self.reopen()?;
+        #[cfg(test)]
+        {
+            self.seek_anchor = 0;
+        }
+        if let Some(ts) = self.seek_timestamp(target) {
+            if let Some(anchor) = self.seek_packet(ts) {
+                self.position_frames = anchor;
+                if self.advance_to(target).is_ok() && self.position_frames == target {
+                    #[cfg(test)]
+                    {
+                        self.seek_anchor = anchor;
+                    }
+                    return Ok(self.position_secs());
+                }
+            }
+            // A failed demuxer seek may already have consumed input.
+            self.reopen()?;
+        }
+        self.advance_to(target)?;
         Ok(self.position_secs())
     }
 
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        let Some(mut history) = self.history.take() else {
+            return self.decode_next(out);
+        };
+        let result = self.read_retained(&mut history, out);
+        history.dirty |= result.is_err();
+        self.history = Some(history);
+        result
+    }
+}
+
+impl SymphoniaAudioDecoder {
+    fn read_retained(&mut self, history: &mut History, out: &mut Vec<f32>) -> Result<bool> {
+        self.source
+            .lock()
+            .and_then(|s| s.check_cancelled())
+            .map_err(|e| PlaybackError::new("DECODE_PACKET_FAILED", e.to_string()))?;
+        if history.dirty {
+            return Err(PlaybackError::new(
+                "SEEK_FAILED",
+                "decoder requires a fresh seek",
+            ));
+        }
+        if self.position_frames < history.end {
+            let frames = history.end - self.position_frames;
+            let start = history.samples.len() - frames as usize * self.channels;
+            let count = frames.min(4096);
+            out.clear();
+            out.extend(
+                history
+                    .samples
+                    .range(start..start + count as usize * self.channels),
+            );
+            self.position_frames += count;
+            return Ok(true);
+        }
+        let layout = (self.channels, self.sample_rate, self.channel_mask);
+        if !self.decode_next(out)? {
+            return Ok(false);
+        }
+        if layout != (self.channels, self.sample_rate, self.channel_mask)
+            || out.len() > HISTORY_SAMPLES
+        {
+            return Err(PlaybackError::new(
+                "DECODE_FORMAT_CHANGED",
+                "unexpected PCM layout or block size",
+            ));
+        }
+        let limit = HISTORY_SAMPLES / self.channels * self.channels;
+        let drop_samples = (history.samples.len() + out.len()).saturating_sub(limit);
+        history.samples.drain(..drop_samples);
+        history.samples.extend(out.iter().copied());
+        history.end = self.position_frames;
+        Ok(true)
+    }
+
+    fn decode_next(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         out.clear();
         if !self.pending_pcm.is_empty() {
             std::mem::swap(out, &mut self.pending_pcm);
@@ -281,3 +502,7 @@ fn extract_ext(url_or_path: &str) -> Option<String> {
     (ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
         .then(|| ext.to_ascii_lowercase())
 }
+
+#[cfg(test)]
+#[path = "symphonia_seek_tests.rs"]
+mod seek_tests;

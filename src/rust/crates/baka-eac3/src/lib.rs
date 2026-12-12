@@ -19,6 +19,49 @@ fn err(e: impl fmt::Display) -> Error {
     Error(e.to_string())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RawProfile {
+    pub is_joc: bool,
+    bitstream_id: u8,
+    bitstream_mode: Option<u8>,
+    audio_coding_mode: u8,
+    lfe_on: bool,
+}
+
+/// Inspect one complete, single-syncframe programme without synthesizing PCM.
+/// More complex carriage remains on the sequential decoder path.
+pub fn inspect_raw_unit(bytes: &[u8], eos: bool) -> Option<(usize, RawProfile)> {
+    let AccessUnitParse::Complete(size) = parse_access_unit_bounds(bytes, eos).ok()? else {
+        return None;
+    };
+    let unit = bytes.get(..size)?;
+    let inspected =
+        inspect_complete_access_unit(unit, AdmissionPolicy::StrictOrObservedVendor).ok()?;
+    if inspected.frames.len() != 1
+        || inspected.frames[0].header.stream_type != openjoc_eac3::StreamType::Independent
+        || inspected.unit.sample_rate != 48000
+        || inspected.unit.samples != 1536
+    {
+        return None;
+    }
+    let is_joc = match inspected.classification {
+        JocClassification::ConfirmedJoc => true,
+        JocClassification::ConfirmedNonJoc => false,
+        JocClassification::InvalidOrUnsupported => return None,
+    };
+    let bsi = openjoc_eac3::parse_bsi(unit).ok()?;
+    Some((
+        size,
+        RawProfile {
+            is_joc,
+            bitstream_id: bsi.bitstream_id,
+            bitstream_mode: bsi.bitstream_mode,
+            audio_coding_mode: bsi.audio_coding_mode,
+            lfe_on: bsi.lfe_on,
+        },
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputInfo {
     pub sample_rate: u32,
@@ -36,6 +79,8 @@ pub struct PcmFrame {
     pub channel_labels: Vec<String>,
     pub sample_count: usize,
     pub pts_samples: i64,
+    /// Complete non-JOC access unit start relative to the latest reset.
+    pub unit_offset: Option<u64>,
     pub interleaved_f32: Vec<f32>,
 }
 
@@ -46,6 +91,7 @@ pub struct NativeEac3Decoder {
     queue: VecDeque<PcmFrame>,
     info: Option<OutputInfo>,
     next_pts: i64,
+    consumed_bytes: u64,
     finished: bool,
     failed: bool,
     dither: Vec<f64>,
@@ -73,6 +119,7 @@ impl NativeEac3Decoder {
             queue: VecDeque::new(),
             info: None,
             next_pts: 0,
+            consumed_bytes: 0,
             finished: false,
             failed: false,
             dither,
@@ -131,6 +178,10 @@ impl NativeEac3Decoder {
                 AccessUnitParse::Complete(size) => {
                     let bytes: Vec<_> = self.pending.drain(..size).collect();
                     self.decode_unit(&bytes)?;
+                    self.consumed_bytes = self
+                        .consumed_bytes
+                        .checked_add(size as u64)
+                        .ok_or_else(|| err("access unit byte offset overflow"))?;
                 }
             }
         }
@@ -279,6 +330,7 @@ impl NativeEac3Decoder {
             channel_labels: labels,
             sample_count: samples,
             pts_samples: pts,
+            unit_offset: (!is_joc).then_some(self.consumed_bytes),
             interleaved_f32: data,
         });
         Ok(())

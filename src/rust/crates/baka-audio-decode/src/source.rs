@@ -28,6 +28,7 @@ pub enum AudioSource {
     Guarded {
         inner: Box<AudioSource>,
         cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        request: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     },
     File {
         reader: BufReader<File>,
@@ -88,7 +89,38 @@ impl AudioSource {
         Self::Guarded {
             inner: Box::new(self),
             cancelled,
+            request: None,
         }
+    }
+
+    /// Only the per-range token may be replaced. Session revocation is permanent.
+    pub(crate) fn bind_request(
+        &mut self,
+        token: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> bool {
+        if !self.supports_range_reuse() {
+            return false;
+        }
+        if !matches!(self, Self::Guarded { .. }) {
+            let source = std::mem::replace(self, Self::Memory(Cursor::default()));
+            *self = source.with_cancellation(Default::default());
+        }
+        if let Self::Guarded { request, .. } = self {
+            *request = Some(token);
+        }
+        true
+    }
+
+    pub(crate) fn check_cancelled(&self) -> io::Result<()> {
+        use std::sync::atomic::Ordering::Acquire;
+        if let Self::Guarded {
+            cancelled, request, ..
+        } = self
+            && (cancelled.load(Acquire) || request.as_ref().is_some_and(|r| r.load(Acquire)))
+        {
+            return Err(io::Error::other("audio session cancelled"));
+        }
+        Ok(())
     }
 
     /// Open a local path, `file://` URL, or `http(s)://` URL (with optional custom headers).
@@ -274,13 +306,9 @@ impl AudioSource {
 
 impl Read for AudioSource {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.check_cancelled()?;
         match self {
-            Self::Guarded { inner, cancelled } => {
-                if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-                    return Err(io::Error::other("audio session cancelled"));
-                }
-                inner.read(buf)
-            }
+            Self::Guarded { inner, .. } => inner.read(buf),
             Self::File { reader, .. } => reader.read(buf),
             Self::Memory(cursor) => cursor.read(buf),
             Self::HttpRange(http) => http.read(buf),
@@ -289,14 +317,31 @@ impl Read for AudioSource {
 }
 
 impl Seek for AudioSource {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+    fn stream_position(&mut self) -> io::Result<u64> {
+        self.check_cancelled()?;
         match self {
-            Self::Guarded { inner, cancelled } => {
-                if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-                    return Err(io::Error::other("audio session cancelled"));
-                }
-                inner.seek(pos)
-            }
+            Self::Guarded { inner, .. } => inner.stream_position(),
+            Self::File { reader, .. } => reader.stream_position(),
+            Self::Memory(cursor) => cursor.stream_position(),
+            Self::HttpRange(http) => http.stream_position(),
+        }
+    }
+
+    // Keep the local read-ahead buffer when skipping compressed payloads.
+    fn seek_relative(&mut self, offset: i64) -> io::Result<()> {
+        self.check_cancelled()?;
+        match self {
+            Self::Guarded { inner, .. } => inner.seek_relative(offset),
+            Self::File { reader, .. } => reader.seek_relative(offset),
+            Self::Memory(cursor) => cursor.seek_relative(offset),
+            Self::HttpRange(http) => http.seek_relative(offset),
+        }
+    }
+
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.check_cancelled()?;
+        match self {
+            Self::Guarded { inner, .. } => inner.seek(pos),
             Self::File { reader, .. } => reader.seek(pos),
             Self::Memory(cursor) => cursor.seek(pos),
             Self::HttpRange(http) => http.seek(pos),
@@ -636,9 +681,20 @@ mod tests {
         let mut source =
             AudioSource::Memory(Cursor::new(vec![1, 2, 3])).with_cancellation(cancelled.clone());
         assert_eq!(source.read(&mut [0]).unwrap(), 1);
+        assert!(
+            source.bind_request(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                true
+            )))
+        );
+        assert!(source.read(&mut [0]).is_err());
+        assert!(source.bind_request(Default::default()));
+        assert_eq!(source.read(&mut [0]).unwrap(), 1);
         cancelled.store(true, std::sync::atomic::Ordering::Release);
+        assert!(source.bind_request(Default::default()));
         assert!(source.read(&mut [0]).is_err());
         assert!(source.seek(SeekFrom::Start(0)).is_err());
+        assert!(source.seek_relative(1).is_err());
+        assert!(source.stream_position().is_err());
     }
 
     #[test]

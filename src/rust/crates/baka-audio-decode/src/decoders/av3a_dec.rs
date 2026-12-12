@@ -7,12 +7,10 @@
 //!   PCM validation.
 //! - Built-in `model.bin` + `lsf.bin`, with explicit environment or directory overrides.
 
-use super::{AudioDecoder, DecoderRuntimeConfig};
+use super::DecoderRuntimeConfig;
+use crate::source::AudioSource;
 use crate::{PlaybackError, Result};
-use crate::{mp4_track::Mp4AudioTrack, source::AudioSource};
-use baka_av3a_core::{
-    FrameHeader, Profile, decoder::Decoder, model::HyperModel, shaping::LsfCodebooks,
-};
+use baka_av3a_core::{FrameHeader, Profile, model::HyperModel, shaping::LsfCodebooks};
 use std::{
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
@@ -141,296 +139,59 @@ pub(super) fn wave_channel_order(profile: Profile) -> Result<&'static [usize]> {
     })
 }
 
-enum Av3aInput {
-    Mp4 {
-        source: AudioSource,
-        track: Mp4AudioTrack,
-        next_sample: usize,
-        pkt_buf: Vec<u8>,
-        trim_remaining_frames: u64,
-    },
-    Raw(super::raw::RawPackets),
-}
+pub use super::av3a_mp4::Av3aAudioDecoder;
 
-pub struct Av3aAudioDecoder {
-    decoder: Decoder,
-    input: Av3aInput,
-    sample_rate: u32,
-    channels: usize,
-    duration_secs: f64,
-    emitted_frames: u64,
-    channel_mask: Option<u32>,
-    pending_pcm: Vec<f32>,
-}
-
-impl Av3aAudioDecoder {
-    pub fn open_mp4(
-        source: AudioSource,
-        track: Mp4AudioTrack,
-        config: &DecoderRuntimeConfig,
-    ) -> Result<Self> {
-        let assets = load_av3a_assets(config)?;
-        let decoder = Decoder::new(assets.model, assets.lsf);
-        let duration_secs = track.duration_secs();
-        let sample_rate = track.sample_rate;
-        let channels = usize::from(track.channels);
-        let trim_remaining_frames = if track.timescale > 0 {
-            track
-                .edit_media_start_ticks
-                .saturating_mul(u64::from(sample_rate))
-                / u64::from(track.timescale)
-        } else {
-            0
-        };
-        Ok(Self {
-            decoder,
-            input: Av3aInput::Mp4 {
-                source,
-                track,
-                next_sample: 0,
-                pkt_buf: Vec::with_capacity(64 * 1024),
-                trim_remaining_frames,
-            },
-            sample_rate,
-            channels,
-            duration_secs,
-            emitted_frames: 0,
-            channel_mask: None,
-            pending_pcm: Vec::new(),
-        })
+pub(super) fn index_raw(source: AudioSource) -> Result<(AudioSource, FrameHeader, Vec<u64>)> {
+    let mut raw = super::raw::RawPackets::new(source);
+    if !raw.next(true)? {
+        return Err(PlaybackError::new(
+            "AV3A_INVALID_STREAM",
+            "empty AV3A stream",
+        ));
     }
-
-    pub fn open_raw(source: AudioSource, config: &DecoderRuntimeConfig) -> Result<Self> {
-        let assets = load_av3a_assets(config)?;
-        let decoder = Decoder::new(assets.model, assets.lsf);
-        let mut raw = super::raw::RawPackets::new(source);
-        if !raw.next(true)? {
+    let header = FrameHeader::validate_crc(&raw.packet)
+        .map_err(|e| PlaybackError::new("AV3A_INVALID_STREAM", e.to_string()))?;
+    raw.rewind()?;
+    // Establish duration by bounded header discovery, without a whole-track PCM pass.
+    let mut offset = 0u64;
+    let mut offsets = vec![0];
+    let total = raw.source.byte_len();
+    let mut head = [0u8; 32];
+    while offset < total {
+        if offsets.len() > 1_000_000 {
             return Err(PlaybackError::new(
                 "AV3A_INVALID_STREAM",
-                "empty AV3A stream",
+                "AV3A packet index exceeds limit",
             ));
         }
-        let header = FrameHeader::validate_crc(&raw.packet)
+        raw.source
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
+        let length = (total - offset).min(32) as usize;
+        raw.source
+            .read_exact(&mut head[..length])
+            .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
+        let current = FrameHeader::parse(&head[..length])
             .map_err(|e| PlaybackError::new("AV3A_INVALID_STREAM", e.to_string()))?;
-        raw.rewind()?;
-        // Establish duration by bounded header discovery, without a whole-track PCM pass.
-        let mut offset = 0u64;
-        let mut packets = 0u64;
-        let total = raw.source.byte_len();
-        let mut head = [0u8; 32];
-        while offset < total {
-            if packets >= 1_000_000 {
-                return Err(PlaybackError::new(
-                    "AV3A_INVALID_STREAM",
-                    "AV3A packet index exceeds limit",
-                ));
-            }
-            raw.source
-                .seek(SeekFrom::Start(offset))
-                .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
-            let length = (total - offset).min(32) as usize;
-            raw.source
-                .read_exact(&mut head[..length])
-                .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
-            let current = FrameHeader::parse(&head[..length])
-                .map_err(|e| PlaybackError::new("AV3A_INVALID_STREAM", e.to_string()))?;
-            let size = current.frame_bytes() as u64;
-            if size == 0
-                || size > 1024 * 1024
-                || size > total - offset
-                || current.sample_rate != header.sample_rate
-                || current.channels != header.channels
-                || wave_channel_mask(current.profile)? != wave_channel_mask(header.profile)?
-            {
-                return Err(PlaybackError::new(
-                    "AV3A_INVALID_STREAM",
-                    "AV3A raw frame bounds or format changed",
-                ));
-            }
-            offset += size;
-            packets += 1;
-        }
-        raw.rewind()?;
-        let duration_secs =
-            (packets * u64::from(FrameHeader::SAMPLES)) as f64 / f64::from(header.sample_rate);
-        Ok(Self {
-            decoder,
-            input: Av3aInput::Raw(raw),
-            sample_rate: header.sample_rate,
-            channels: usize::from(header.channels),
-            duration_secs,
-            emitted_frames: 0,
-            channel_mask: Some(wave_channel_mask(header.profile)?),
-            pending_pcm: Vec::new(),
-        })
-    }
-}
-
-impl AudioDecoder for Av3aAudioDecoder {
-    fn codec_name(&self) -> &'static str {
-        "av3a"
-    }
-
-    fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    fn channels(&self) -> usize {
-        self.channels
-    }
-    fn channel_mask(&self) -> Option<u32> {
-        self.channel_mask
-    }
-
-    fn duration_secs(&self) -> f64 {
-        self.duration_secs
-    }
-
-    fn position_secs(&self) -> f64 {
-        self.emitted_frames as f64 / f64::from(self.sample_rate.max(1))
-    }
-
-    fn seek_secs(&mut self, seconds: f64) -> Result<f64> {
-        if !seconds.is_finite() {
+        let size = current.frame_bytes() as u64;
+        if size == 0
+            || size > 1024 * 1024
+            || size > total - offset
+            || current.sample_rate != header.sample_rate
+            || current.channels != header.channels
+            || wave_channel_mask(current.profile)? != wave_channel_mask(header.profile)?
+        {
             return Err(PlaybackError::new(
-                "SEEK_FAILED",
-                "non-finite seek position",
+                "AV3A_INVALID_STREAM",
+                "AV3A raw frame bounds or format changed",
             ));
         }
-        let clamped = if self.duration_secs > 0.0 {
-            seconds.clamp(0.0, self.duration_secs)
-        } else {
-            seconds.max(0.0)
-        };
-        self.decoder.reset();
-        match &mut self.input {
-            Av3aInput::Mp4 {
-                track,
-                next_sample,
-                trim_remaining_frames,
-                ..
-            } => {
-                *next_sample = 0;
-                *trim_remaining_frames = track
-                    .edit_media_start_ticks
-                    .saturating_mul(u64::from(self.sample_rate))
-                    / u64::from(track.timescale.max(1));
-            }
-            Av3aInput::Raw(raw) => {
-                raw.rewind()?;
-            }
-        }
-        self.emitted_frames = 0;
-        self.pending_pcm.clear();
-        let target = (clamped * f64::from(self.sample_rate)).round() as u64;
-        let mut pcm = Vec::new();
-        while self.emitted_frames < target && self.next_frame(&mut pcm)? {
-            if self.emitted_frames > target {
-                let tail = (self.emitted_frames - target) as usize * self.channels;
-                self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
-                self.emitted_frames = target;
-            }
-        }
-        Ok(self.position_secs())
+        offset += size;
+        offsets.push(offset);
     }
+    raw.rewind()?;
 
-    fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
-        out.clear();
-        if !self.pending_pcm.is_empty() {
-            std::mem::swap(out, &mut self.pending_pcm);
-            self.emitted_frames += (out.len() / self.channels) as u64;
-            return Ok(true);
-        }
-        loop {
-            let (packet, trim_frames): (&[u8], u64) = match &mut self.input {
-                Av3aInput::Mp4 {
-                    source,
-                    track,
-                    next_sample,
-                    pkt_buf,
-                    trim_remaining_frames,
-                } => {
-                    if *next_sample >= track.samples.len() {
-                        return Ok(false);
-                    }
-                    let entry = track.samples[*next_sample];
-                    *next_sample += 1;
-                    pkt_buf.resize(entry.size as usize, 0);
-                    source
-                        .seek(SeekFrom::Start(entry.offset))
-                        .and_then(|_| source.read_exact(pkt_buf))
-                        .map_err(|e| PlaybackError::new("AV3A_READ_FAILED", e.to_string()))?;
-                    (pkt_buf.as_slice(), *trim_remaining_frames)
-                }
-                Av3aInput::Raw(raw) => {
-                    if !raw.next(true)? {
-                        self.duration_secs =
-                            self.emitted_frames as f64 / f64::from(self.sample_rate);
-                        return Ok(false);
-                    }
-                    (raw.packet.as_slice(), 0)
-                }
-            };
-
-            let header = FrameHeader::validate_crc(packet)
-                .map_err(|e| PlaybackError::new("AV3A_CRC_FAILED", e.to_string()))?;
-            let order = wave_channel_order(header.profile)?;
-            let pcm = self
-                .decoder
-                .decode(packet)
-                .map_err(|e| PlaybackError::new("AV3A_DECODE_FAILED", e.to_string()))?;
-
-            let ch = usize::from(pcm.channels);
-            if ch == 0
-                || ch != order.len()
-                || pcm.sample_rate != header.sample_rate
-                || pcm.channels != header.channels
-                || pcm.samples.len() != FrameHeader::SAMPLES as usize * ch
-                || pcm.samples.iter().any(|v| !v.is_finite())
-            {
-                return Err(PlaybackError::new(
-                    "AV3A_INVALID_PCM",
-                    "AV3A 解码输出了非法的 PCM 布局或 NaN 样本",
-                ));
-            }
-            self.sample_rate = pcm.sample_rate.max(1);
-            self.channels = ch;
-            self.channel_mask = Some(wave_channel_mask(header.profile)?);
-
-            let total_frames = pcm.samples.len() / ch;
-            let skip = (trim_frames as usize).min(total_frames);
-            if let Av3aInput::Mp4 {
-                trim_remaining_frames,
-                ..
-            } = &mut self.input
-            {
-                *trim_remaining_frames = trim_remaining_frames.saturating_sub(skip as u64);
-            }
-            if skip >= total_frames {
-                continue;
-            }
-
-            let kept_frames = if matches!(self.input, Av3aInput::Mp4 { .. }) {
-                (total_frames - skip).min(
-                    ((self.duration_secs * f64::from(self.sample_rate)).round() as u64)
-                        .saturating_sub(self.emitted_frames) as usize,
-                )
-            } else {
-                total_frames - skip
-            };
-            if kept_frames == 0 {
-                return Ok(false);
-            }
-            out.reserve(kept_frames * ch);
-            for frame in pcm.samples[skip * ch..(skip + kept_frames) * ch].chunks_exact(ch) {
-                for &src_ch in order {
-                    out.push(frame[src_ch]);
-                }
-            }
-            self.emitted_frames += kept_frames as u64;
-            return Ok(true);
-        }
-    }
+    Ok((raw.source, header, offsets))
 }
 
 pub(super) fn wave_channel_mask(profile: Profile) -> Result<u32> {

@@ -11,6 +11,7 @@ use baka_ac4_core::{
     ajoc::render::{RenderOptions, SpeakerLayout},
 };
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::{Arc, atomic::AtomicBool};
 
 enum Ac4Input {
     Mp4 {
@@ -35,7 +36,21 @@ fn indexed_seek_skips_prefix_and_preserves_trimmed_pcm() {
             let mut frame = Vec::new();
             let mut samples = Vec::new();
             let mut offset = 0;
+            let mut truncated = bytes.clone();
+            truncated.pop();
+            let mut fallback =
+                Ac4AudioDecoder::open_raw(AudioSource::Memory(std::io::Cursor::new(truncated)))
+                    .unwrap();
+            assert!(fallback.next_frame(&mut frame).unwrap());
+            assert_eq!(fallback.duration_secs(), 0.0);
+            assert!(fallback.next_frame(&mut frame).unwrap());
+            let mut indexed_duration = 0.0;
+            let mut indexed_packets = 0;
             while raw.next_frame(&mut frame).unwrap() {
+                if pcm.is_empty() {
+                    indexed_duration = raw.duration_secs();
+                    indexed_packets = raw.raw_index.as_ref().unwrap().len();
+                }
                 let Ac4Input::Raw(input) = &raw.input else {
                     unreachable!()
                 };
@@ -50,7 +65,12 @@ fn indexed_seek_skips_prefix_and_preserves_trimmed_pcm() {
                 offset += u64::from(size);
                 pcm.extend_from_slice(&frame);
             }
+            assert_eq!(indexed_packets, samples.len());
             let rate = raw.sample_rate;
+            assert_eq!(
+                indexed_duration,
+                (pcm.len() / raw.channels) as f64 / f64::from(rate)
+            );
             let mut track = Mp4AudioTrack {
                 codec: Mp4AudioCodec::Ac4,
                 fourcc: *b"ac-4",
@@ -67,6 +87,27 @@ fn indexed_seek_skips_prefix_and_preserves_trimmed_pcm() {
                 track.samples[65].pts_ticks + 31,
                 track.samples[48].pts_ticks + 1,
             ];
+            raw.seek_secs(0.0).unwrap();
+            // A damaged prefix makes accidental linear replay observable.
+            let Ac4Input::Raw(input) = &mut raw.input else {
+                unreachable!()
+            };
+            let AudioSource::Memory(cursor) = &mut input.source else {
+                unreachable!()
+            };
+            cursor.get_mut()[0] = 0;
+            assert!(raw.bind_range(Arc::new(AtomicBool::new(true))));
+            assert!(raw.seek_secs(targets[0] as f64 / f64::from(rate)).is_err());
+            for target in [targets[0] + 17, targets[1], targets[2], targets[2]] {
+                assert!(raw.bind_range(Default::default()));
+                let secs = target as f64 / f64::from(rate);
+                assert_eq!(raw.seek_secs(secs).unwrap(), secs);
+                assert!(raw.next_frame(&mut frame).unwrap());
+                let start = target as usize * raw.channels;
+                assert!(frame == pcm[start..start + frame.len()]);
+            }
+            raw.seek_secs(raw.duration_secs()).unwrap();
+            assert!(!raw.next_frame(&mut frame).unwrap());
             track.samples[0].offset = offset;
             let mut decoder = Ac4AudioDecoder::open_mp4(source(), track).unwrap();
             for target in targets {
@@ -84,6 +125,7 @@ fn indexed_seek_skips_prefix_and_preserves_trimmed_pcm() {
 pub struct Ac4AudioDecoder {
     decoder: Ac4Decoder,
     input: Ac4Input,
+    raw_index: Option<Vec<Mp4SampleEntry>>,
     planar_pcm: Vec<Vec<f32>>,
     sample_rate: u32,
     channels: usize,
@@ -92,6 +134,87 @@ pub struct Ac4AudioDecoder {
     trim_remaining: u64,
     pending_pcm: Vec<f32>,
     channel_mask: Option<u32>,
+}
+
+const MAX_PACKETS: usize = 262_144;
+
+// The core emits frame_len_base samples per packet after a global I-frame.
+// Keep the first decoded rate (including resampling) only for constant timing.
+fn raw_timing(head: &[u8]) -> Option<(usize, u32, bool, u32)> {
+    let (header, payload, size) = super::raw::ac4_header(head).ok()?;
+    if payload < 4 || !(8..=16 * 1024 * 1024).contains(&size) {
+        return None;
+    }
+    let mut bits = baka_ac4_core::bitreader::BitReader::new(head.get(header..header + 4)?);
+    let version = bits.get_bits(2);
+    if version == 3 {
+        return None;
+    }
+    let sequence = bits.get_bits(10);
+    if bits.get_bits1() != 0 && bits.get_bits(3) != 0 {
+        bits.get_bits(2);
+    }
+    let timing = bits.get_bits(5); // fs_index and frame_rate_index
+    Some((size, version << 5 | timing, bits.get_bits1() != 0, sequence))
+}
+
+fn scan_raw(raw: &mut super::raw::RawPackets, index: &mut Vec<Mp4SampleEntry>) -> Result<bool> {
+    let mut source = &raw.source;
+    while let AudioSource::Guarded { inner, .. } = source {
+        source = inner;
+    }
+    if matches!(source, AudioSource::HttpRange(_)) {
+        return Ok(false);
+    }
+    let Some((first_size, timing, true, mut previous)) = raw_timing(&raw.packet) else {
+        return Ok(false);
+    };
+    let duration = index[0].duration_ticks;
+    if u32::from(baka_ac4_core::tables::FRAME_LEN_BASE_48KHZ[(timing & 15) as usize]) != duration {
+        return Ok(false);
+    }
+    index[0].is_sync = true;
+    let len = raw.source.byte_len();
+    let mut offset = first_size as u64;
+    let mut cursor = offset;
+    let mut head = [0; 11];
+    while offset < len {
+        if index.len() >= MAX_PACKETS {
+            return Ok(false);
+        }
+        let count = (len - offset).min(head.len() as u64) as usize;
+        raw.source
+            .seek_relative(offset as i64 - cursor as i64)
+            .and_then(|_| raw.source.read_exact(&mut head[..count]))
+            .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
+        cursor = offset + count as u64;
+        let Some((size, current, sync, sequence)) = raw_timing(&head[..count]) else {
+            return Ok(false);
+        };
+        if current != timing
+            || size as u64 > len - offset
+            || (!sync
+                && (sequence > 1020
+                    || (previous != 0
+                        && sequence != previous + 1
+                        && !(previous == 1020 && sequence == 1))))
+        {
+            return Ok(false);
+        }
+        previous = sequence;
+        index.push(Mp4SampleEntry {
+            offset,
+            size: size as u32,
+            pts_ticks: index.len() as u64 * u64::from(duration),
+            duration_ticks: duration,
+            is_sync: sync,
+        });
+        offset += size as u64;
+    }
+    raw.source
+        .validate_revision()
+        .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
+    Ok(true)
 }
 
 impl Ac4AudioDecoder {
@@ -110,37 +233,56 @@ impl Ac4AudioDecoder {
     // MP4 sync flags may be absent. Let the decoder find a global I-frame,
     // then require eight complete frames of overlap/QMF history before output.
     fn warm_seek(&mut self, target: u64) -> Result<bool> {
-        let Ac4Input::Mp4 {
-            source,
-            track,
-            next_sample,
-            pkt_buf,
-        } = &mut self.input
-        else {
-            return Ok(false);
+        let (source, samples, timescale, edit_ticks, next_sample, pkt_buf) = match &mut self.input {
+            Ac4Input::Mp4 {
+                source,
+                track,
+                next_sample,
+                pkt_buf,
+            } => (
+                source,
+                &track.samples,
+                track.timescale,
+                track.edit_media_start_ticks,
+                Some(next_sample),
+                pkt_buf,
+            ),
+            Ac4Input::Raw(raw) => {
+                let Some(index) = &self.raw_index else {
+                    return Ok(false);
+                };
+                if self.duration_secs == 0.0 {
+                    return Ok(false);
+                }
+                (
+                    &mut raw.source,
+                    index,
+                    self.sample_rate,
+                    0,
+                    None,
+                    &mut raw.packet,
+                )
+            }
         };
-        if track.timescale == 0 || target == 0 {
+        if timescale == 0 || target == 0 {
             return Ok(false);
         }
         let frames = |ticks: u64| {
-            u64::try_from(
-                u128::from(ticks) * u128::from(self.sample_rate) / u128::from(track.timescale),
-            )
-            .unwrap_or(u64::MAX)
+            u64::try_from(u128::from(ticks) * u128::from(self.sample_rate) / u128::from(timescale))
+                .unwrap_or(u64::MAX)
         };
-        let edit = frames(track.edit_media_start_ticks);
+        let edit = frames(edit_ticks);
         let coded = target.saturating_add(edit);
-        let index = track
-            .samples
+        let index = samples
             .partition_point(|s| frames(s.pts_ticks) <= coded)
             .saturating_sub(1);
         let start = index.saturating_sub(32);
-        if start == 0 || frames(track.samples[index].pts_ticks) < edit {
+        if start == 0 || frames(samples[index].pts_ticks) < edit {
             return Ok(false);
         }
         self.decoder.flush();
         let mut warmed = 0;
-        for entry in &track.samples[start..index] {
+        for entry in &samples[start..index] {
             Self::read_packet(source, *entry, pkt_buf)?;
             match self
                 .decoder
@@ -150,7 +292,7 @@ impl Ac4AudioDecoder {
                 Ok(Some(frame))
                     if frame.sample_rate == self.sample_rate
                         && u64::from(entry.duration_ticks) * u64::from(self.sample_rate)
-                            == frame.nb_samples as u64 * u64::from(track.timescale)
+                            == frame.nb_samples as u64 * u64::from(timescale)
                         && self
                             .channel_mask
                             .is_none_or(|mask| frame.channel_mask as u32 == mask) =>
@@ -163,8 +305,11 @@ impl Ac4AudioDecoder {
         if warmed < 8 {
             return Ok(false);
         }
-        *next_sample = index;
-        self.emitted_frames = frames(track.samples[index].pts_ticks) - edit;
+        // Raw packets are contiguous. The preceding read ends at the target.
+        if let Some(next) = next_sample {
+            *next = index;
+        }
+        self.emitted_frames = frames(samples[index].pts_ticks) - edit;
         self.trim_remaining = 0;
         Ok(true)
     }
@@ -195,6 +340,7 @@ impl Ac4AudioDecoder {
                 next_sample: 0,
                 pkt_buf: Vec::with_capacity(16 * 1024),
             },
+            raw_index: None,
             planar_pcm: Vec::new(),
             sample_rate,
             channels: 2,
@@ -211,6 +357,7 @@ impl Ac4AudioDecoder {
         let duration_secs = 0.0;
         Ok(Self {
             decoder,
+            raw_index: source.supports_range_reuse().then(Vec::new),
             input: Ac4Input::Raw(super::raw::RawPackets::new(source)),
             planar_pcm: Vec::new(),
             sample_rate: 48_000,
@@ -225,6 +372,12 @@ impl Ac4AudioDecoder {
 }
 
 impl AudioDecoder for Ac4AudioDecoder {
+    fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
+        match &mut self.input {
+            Ac4Input::Raw(raw) => raw.source.bind_request(cancelled),
+            Ac4Input::Mp4 { source, .. } => source.bind_request(cancelled),
+        }
+    }
     fn codec_name(&self) -> &'static str {
         "ac4"
     }
@@ -260,6 +413,13 @@ impl AudioDecoder for Ac4AudioDecoder {
         } else {
             seconds.max(0.0)
         };
+        let source = match &self.input {
+            Ac4Input::Raw(raw) => &raw.source,
+            Ac4Input::Mp4 { source, .. } => source,
+        };
+        source
+            .validate_revision()
+            .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
         self.pending_pcm.clear();
         let target = (clamped * f64::from(self.sample_rate)).round() as u64;
         if !self.warm_seek(target)? {
@@ -276,6 +436,11 @@ impl AudioDecoder for Ac4AudioDecoder {
                 }
                 Ac4Input::Raw(raw) => {
                     raw.rewind()?;
+                    if self.duration_secs == 0.0
+                        && let Some(index) = &mut self.raw_index
+                    {
+                        index.clear();
+                    }
                     self.trim_remaining = 0;
                 }
             }
@@ -335,7 +500,32 @@ impl AudioDecoder for Ac4AudioDecoder {
                 let ch = self.planar_pcm.len();
                 let nb = frame.nb_samples;
                 if ch == 0 || nb == 0 {
+                    self.raw_index = None;
                     continue;
+                }
+                // Reuse the duration scan only for stable one-frame-per-packet streams.
+                if self.duration_secs == 0.0
+                    && let Some(index) = &mut self.raw_index
+                {
+                    if index.len() >= MAX_PACKETS
+                        || (!index.is_empty()
+                            && (self.sample_rate != frame.sample_rate
+                                || self.channels != ch
+                                || self.channel_mask != u32::try_from(frame.channel_mask).ok()))
+                    {
+                        self.raw_index = None;
+                    } else {
+                        let offset = index
+                            .last()
+                            .map_or(0, |entry| entry.offset + u64::from(entry.size));
+                        index.push(Mp4SampleEntry {
+                            offset,
+                            size: packet_slice.len() as u32,
+                            pts_ticks: self.emitted_frames,
+                            duration_ticks: nb as u32,
+                            is_sync: false,
+                        });
+                    }
                 }
                 self.sample_rate = frame.sample_rate.max(1);
                 self.channels = ch;
@@ -352,6 +542,23 @@ impl AudioDecoder for Ac4AudioDecoder {
                         "AC4_INVALID_PCM",
                         "invalid or unanchored AC4 speaker PCM",
                     ));
+                }
+                if self.duration_secs == 0.0
+                    && self.emitted_frames == 0
+                    && let Ac4Input::Raw(raw) = &mut self.input
+                    && let Some(index) = &mut self.raw_index
+                    && index.len() == 1
+                {
+                    let scanned = scan_raw(raw, index);
+                    raw.source
+                        .seek(SeekFrom::Start(raw.packet.len() as u64))
+                        .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
+                    if scanned? {
+                        self.duration_secs =
+                            (index.len() * nb) as f64 / f64::from(self.sample_rate);
+                    } else {
+                        index.truncate(1);
+                    }
                 }
                 let skip = self.trim_remaining.min(nb as u64) as usize;
                 self.trim_remaining -= skip as u64;
@@ -373,6 +580,8 @@ impl AudioDecoder for Ac4AudioDecoder {
                 }
                 self.emitted_frames += keep as u64;
                 return Ok(true);
+            } else if self.duration_secs == 0.0 {
+                self.raw_index = None;
             }
         }
     }

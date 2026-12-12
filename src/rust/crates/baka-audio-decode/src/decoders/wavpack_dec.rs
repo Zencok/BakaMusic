@@ -68,6 +68,8 @@ pub struct WavpackAudioDecoder {
     width: u8,
     pending: Option<MemberSet>,
     discard: usize,
+    // Validated member-set boundaries, ordered by PCM sample, at most 4096.
+    offsets: Vec<(u64, u64)>,
 }
 
 impl WavpackAudioDecoder {
@@ -118,6 +120,7 @@ impl WavpackAudioDecoder {
             width,
             pending: Some(set),
             discard: 0,
+            offsets: vec![(0, 0)],
         })
     }
 
@@ -248,9 +251,19 @@ impl WavpackAudioDecoder {
         }
         Ok(())
     }
+
+    fn remember(&mut self, sample: u64, offset: u64) {
+        let stride = self.total.div_ceil(4096);
+        if sample < self.total && sample >= self.offsets.last().unwrap().0 + stride {
+            self.offsets.push((sample, offset));
+        }
+    }
 }
 
 impl AudioDecoder for WavpackAudioDecoder {
+    fn bind_range(&mut self, cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>) -> bool {
+        self.source.bind_request(cancelled)
+    }
     fn codec_name(&self) -> &'static str {
         "WavPack"
     }
@@ -276,21 +289,33 @@ impl AudioDecoder for WavpackAudioDecoder {
         let target = (seconds.max(0.0) * self.rate as f64)
             .round()
             .min(self.total as f64) as u64;
-        self.source.seek(SeekFrom::Start(0)).map_err(io_error)?;
+        self.source.validate_revision().map_err(io_error)?;
+        let slot = self
+            .offsets
+            .partition_point(|&(sample, _)| sample <= target)
+            - 1;
+        let (mut position, anchor) = self.offsets[slot];
+        self.source
+            .seek(SeekFrom::Start(anchor))
+            .map_err(io_error)?;
         self.pending = None;
         self.discard = 0;
         if target < self.total {
-            let mut position = 0;
             loop {
                 let offset = self.source.stream_position().map_err(io_error)?;
                 let set = Self::read_set(&mut self.source, position, false)?;
                 self.validate_set(&set)?;
+                self.remember(position, offset);
                 let end = position + set.header.block_samples as u64;
                 if target < end {
                     self.source
                         .seek(SeekFrom::Start(offset))
                         .map_err(io_error)?;
-                    self.pending = Some(Self::read_set(&mut self.source, position, true)?);
+                    let payload = Self::read_set(&mut self.source, position, true)?;
+                    if payload.header.block_samples != set.header.block_samples {
+                        return Err(invalid("WavPack block length changed during seek"));
+                    }
+                    self.pending = Some(payload);
                     self.discard = (target - position) as usize;
                     break;
                 }
@@ -303,14 +328,17 @@ impl AudioDecoder for WavpackAudioDecoder {
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         out.clear();
         // A guarded source must be consulted even while the first set is buffered.
-        self.source.stream_position().map_err(io_error)?;
+        let offset = self.source.stream_position().map_err(io_error)?;
         if self.position >= self.total {
             return Ok(false);
         }
         let set = if let Some(set) = self.pending.take() {
             set
         } else {
-            Self::read_set(&mut self.source, self.position, true)?
+            let set = Self::read_set(&mut self.source, self.position, true)?;
+            self.validate_set(&set)?;
+            self.remember(self.position, offset);
+            set
         };
         self.validate_set(&set)?;
         for block in wv::iter_blocks(&set.bytes) {
@@ -376,10 +404,9 @@ mod tests {
         WavpackAudioDecoder::open(AudioSource::Memory(Cursor::new(bytes.to_vec()))).unwrap()
     }
     fn reference(bytes: &[u8]) -> Vec<f32> {
-        bytes
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
-            .collect()
+        let (samples, tail) = bytes.as_chunks::<4>();
+        assert!(tail.is_empty());
+        samples.iter().copied().map(f32::from_le_bytes).collect()
     }
     #[test]
     fn wavpack_foreign_pcm_matches_reference() {
@@ -429,6 +456,23 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn repeated_seek_uses_validated_member_offsets() {
+        let mut decoder = open(STEREO);
+        let seconds = 57_329.0 / f64::from(decoder.rate);
+        decoder.seek_secs(seconds).unwrap();
+        let mut expected = Vec::new();
+        decoder.next_frame(&mut expected).unwrap();
+        let AudioSource::Memory(data) = &mut decoder.source else {
+            unreachable!()
+        };
+        data.get_mut()[..4].fill(0);
+        decoder.seek_secs(seconds).unwrap();
+        let mut actual = Vec::new();
+        decoder.next_frame(&mut actual).unwrap();
+        assert_eq!(expected, actual);
+    }
+
     #[test]
     fn wavpack_exact_bidirectional_and_end_seek() {
         let expected = reference(include_bytes!("fixtures/wavpack-stereo.f32"));

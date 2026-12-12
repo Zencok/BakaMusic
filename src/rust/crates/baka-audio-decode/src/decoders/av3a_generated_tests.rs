@@ -86,7 +86,8 @@ fn mp4(raw: &[u8], edited: bool) -> Vec<u8> {
     };
     mp4_edits(raw, 44100, edits)
 }
-fn mp4_edits(raw: &[u8], movie_scale: u32, edits: Option<(u8, Vec<(u64, i64, u32)>)>) -> Vec<u8> {
+type EditList = (u8, Vec<(u64, i64, u32)>);
+fn mp4_edits(raw: &[u8], movie_scale: u32, edits: Option<EditList>) -> Vec<u8> {
     let ftyp = atom(b"ftyp", b"isom\0\0\0\0isom".to_vec());
     let count = raw.len() / packet().len();
     let mut entry = vec![0; 28];
@@ -315,6 +316,37 @@ fn generated_av3a_range_reuse_restores_exact_packet_state() {
         decoder.seek_secs(0.0).unwrap();
         assert!(decoder.next_frame(&mut pcm).is_err());
         assert!(pcm.is_empty());
+    }
+}
+
+#[test]
+fn generated_av3a_raw_and_mp4_revisit_between_sparse_checkpoints() {
+    use super::super::av3a_dec::Av3aAudioDecoder;
+    // Four packets between sparse checkpoints. Decode a short reference prefix.
+    let raw = packet().repeat(100);
+    let mut linear = Av3aAudioDecoder::open_raw(memory(&raw), &Default::default()).unwrap();
+    let mut expected = Vec::new();
+    let mut pcm = Vec::new();
+    for _ in 0..10 {
+        assert!(linear.next_frame(&mut pcm).unwrap());
+        expected.extend_from_slice(&pcm);
+    }
+    for mut decoder in [
+        Av3aAudioDecoder::open_raw(memory(&raw), &Default::default()).unwrap(),
+        Av3aAudioDecoder::open(memory(&mp4(&raw, false)), &Default::default()).unwrap(),
+    ] {
+        for (packet, work) in [(7, 7), (3, 4), (7, 1), (3, 1)] {
+            assert!(decoder.bind_range(Default::default()));
+            let target = packet * 1024 + 13;
+            decoder.seek_secs(target as f64 / 44100.0).unwrap();
+            let before = decoder.packet_decodes;
+            assert!(decoder.next_frame(&mut pcm).unwrap());
+            assert_eq!(decoder.packet_decodes - before, work);
+            let end = (packet + 1) * 1024 * 12;
+            assert_eq!(pcm, expected[target * 12..end]);
+            assert!(decoder.next_frame(&mut pcm).unwrap());
+            assert_eq!(pcm, expected[end..end + 1024 * 12]);
+        }
     }
 }
 

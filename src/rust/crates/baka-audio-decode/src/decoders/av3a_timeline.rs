@@ -265,6 +265,32 @@ impl Timeline {
     }
 }
 
+fn av3a_entry(mut bytes: &[u8], entries: bool, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    while let Ok(Some((entry, size))) = atom(bytes, bytes.len() as u64) {
+        if entries && entry.kind == b"av3a" {
+            return true;
+        }
+        let found = match entry.kind {
+            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
+                av3a_entry(entry.body, false, depth + 1)
+            }
+            b"stsd" => entry
+                .body
+                .get(8..)
+                .is_some_and(|b| av3a_entry(b, true, depth + 1)),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+        bytes = &bytes[size..];
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,30 +476,4 @@ mod tests {
             }]
         );
     }
-}
-
-fn av3a_entry(mut bytes: &[u8], entries: bool, depth: u8) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    while let Ok(Some((entry, size))) = atom(bytes, bytes.len() as u64) {
-        if entries && entry.kind == b"av3a" {
-            return true;
-        }
-        let found = match entry.kind {
-            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
-                av3a_entry(entry.body, false, depth + 1)
-            }
-            b"stsd" => entry
-                .body
-                .get(8..)
-                .is_some_and(|b| av3a_entry(b, true, depth + 1)),
-            _ => false,
-        };
-        if found {
-            return true;
-        }
-        bytes = &bytes[size..];
-    }
-    false
 }
