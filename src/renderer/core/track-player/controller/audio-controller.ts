@@ -203,15 +203,17 @@ class AudioController extends ControllerBase implements IAudioController {
     }
 
     private async fallbackToRust(error: unknown) {
-        if (!this.sourceId || this.destroyed) return;
+        if (!this.sourceId || !this.sourceReady || this.destroyed) return;
+        // The same Chromium failure can fire error and reject the old play() promise.
+        // Retire that attempt before resetting the element or starting Rust playback.
+        this.sourceGeneration += 1;
+        this.sourceReady = false;
         if (this.fallbackAttempted) {
-            this.sourceReady = false;
             this.fail(error);
             return;
         }
         this.fallbackAttempted = true;
         this.pendingSeek ??= this.audio.currentTime > 0 ? this.audio.currentTime : null;
-        this.sourceReady = false;
         this.destroyHls();
         this.audio.pause();
         this.audio.removeAttribute("src");

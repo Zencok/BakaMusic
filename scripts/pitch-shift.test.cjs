@@ -121,6 +121,31 @@ const { PlayerState } = require("../src/common/constant.ts");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
 (async () => {
+    // Chromium can emit error and reject play() for the same unsupported MP4.
+    for (const late of [false, true]) {
+        const controller = new AudioController();
+        const failures = [];
+        controller.onError = (_, error) => failures.push(error);
+        controller.setTrackSource({ url: "https://example.test/audio.mp4" }, track);
+        await flush();
+        let rejectPlay;
+        audio.play = () => new Promise((_, reject) => { rejectPlay = reject; });
+        controller.play();
+        delete audio.play;
+        audio.error = { message: "unsupported codec" };
+        audio.onerror();
+        if (late) await flush();
+        rejectPlay(Object.assign(new Error("unsupported codec"), { name: "NotSupportedError" }));
+        await flush();
+        assert.deepEqual(failures, [], "the original play rejection must not fail Rust playback");
+        assert.match(audio.src, /decoded$/);
+        assert.equal(audio.paused, false);
+        audio.error = { message: "invalid PCM" };
+        audio.onerror();
+        assert.deepEqual(failures.map(error => error.message), ["invalid PCM"]);
+        controller.destroy();
+    }
+    prepared.length = 0;
     const player = new AudioController();
     const errors = [];
     player.onError = (...args) => errors.push(args);
