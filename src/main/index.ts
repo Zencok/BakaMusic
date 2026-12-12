@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, nativeTheme } from "electron";
+import { app, BrowserWindow, globalShortcut, nativeTheme, shell } from "electron";
 import { execSync } from "child_process";
 import fs from "fs";
 import path from "path";
@@ -7,7 +7,35 @@ import { setAutoFreeze } from "immer";
 const WINDOWS_APP_USER_MODEL_ID = "com.zencok.bakamusic";
 
 if (process.platform === "win32") {
-    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+    const appUserModelId = app.isPackaged ? WINDOWS_APP_USER_MODEL_ID : `${WINDOWS_APP_USER_MODEL_ID}.dev`;
+    app.setAppUserModelId(appUserModelId);
+
+    // SMTC resolves the desktop app name from a matching Start menu shortcut.
+    if (!app.isPackaged && process.env.npm_node_execpath && process.env.npm_execpath) {
+        const shortcut = path.join(app.getPath("appData"), "Microsoft/Windows/Start Menu/Programs/BakaMusic (Dev).lnk");
+        const cwd = app.getAppPath();
+        const details = {
+            target: process.env.npm_node_execpath,
+            args: `"${process.env.npm_execpath}" run dev`,
+            cwd,
+            icon: path.join(cwd, "res/logo.ico"),
+            iconIndex: 0,
+            appUserModelId,
+        };
+        try {
+            const existing = fs.existsSync(shortcut) ? shell.readShortcutLink(shortcut) : undefined;
+            if (existing && existing.appUserModelId !== appUserModelId) {
+                console.warn("BakaMusic development shortcut name already in use");
+            } else if (!existing || Object.entries(details).some(([key, value]) =>
+                existing[key as keyof typeof details] !== value)) {
+                if (!shell.writeShortcutLink(shortcut, "create", details)) {
+                    console.warn("Failed to register BakaMusic development shortcut");
+                }
+            }
+        } catch (error) {
+            console.warn("Failed to register BakaMusic development shortcut", error);
+        }
+    }
 }
 
 // Suppress Chromium GPU "Check failed: false" errors (non-fatal, Electron 25 known issue)
