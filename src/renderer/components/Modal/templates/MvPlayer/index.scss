@@ -95,9 +95,9 @@ html[data-mv-overlay-window="true"] #components--modal-base-container:has(> .mod
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
-  padding: 22px 24px 86px;
+  padding: 22px 24px 48px;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(4, 6, 9, 0.88), rgba(4, 6, 9, 0.38) 48%, transparent);
+  background: linear-gradient(180deg, rgba(4, 6, 9, 0.72), rgba(4, 6, 9, 0.44) 55%, transparent);
   transition: opacity 180ms ease, transform 180ms ease;
 
   & > * {
@@ -110,7 +110,6 @@ html[data-mv-overlay-window="true"] #components--modal-base-container:has(> .mod
   display: flex;
   flex-direction: column;
   gap: 5px;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.8);
 
   & .mv-player-kicker {
     position: relative;
@@ -923,7 +922,7 @@ html[data-mv-overlay-window="true"] #components--modal-base-container:has(> .mod
   }
 
   .mv-player-topbar {
-    padding: 14px 14px 64px;
+    padding: 14px 14px 32px;
   }
 
   .mv-player-heading strong {
