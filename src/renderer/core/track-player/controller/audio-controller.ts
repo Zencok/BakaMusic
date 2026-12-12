@@ -31,6 +31,9 @@ class AudioController extends ControllerBase implements IAudioController {
     private sourceId = "";
     private trackSource: IMusic.IMusicSource | null = null;
     private pendingSeek: number | null = null;
+    private seekTimer: ReturnType<typeof setTimeout> | null = null;
+    private seekStartedAt: number | null = null;
+    private seekLanding: { position: number; elapsed: number } | null = null;
     private fallbackAttempted = false;
     private sourceReady = false;
     private destroyed = false;
@@ -93,15 +96,19 @@ class AudioController extends ControllerBase implements IAudioController {
             }
         };
         this.audio.onloadedmetadata = () => {
-            if (this.pendingSeek !== null) {
-                const target = this.pendingSeek;
-                this.pendingSeek = null;
-                this.seekTo(target);
-            }
+            this.applyPendingSeek();
         };
 
         this.audio.ontimeupdate = () => {
-            if (!this.sourceReady) return;
+            if (!this.sourceReady || this.pendingSeek !== null) return;
+            const landing = this.seekLanding;
+            if (landing && this.seekStartedAt !== null && !this.audio.seeking
+                && !this.audio.paused && this.audio.currentTime > landing.position) {
+                const progress = Math.round(performance.now() - this.seekStartedAt);
+                this.seekStartedAt = null;
+                this.seekLanding = null;
+                logger.logPerf(`Audio seek seeked=${landing.elapsed}ms progress=${progress}ms`);
+            }
             this.onProgressUpdate?.({
                 currentTime: this.audio.currentTime,
                 duration: this.audio.duration,
@@ -128,6 +135,17 @@ class AudioController extends ControllerBase implements IAudioController {
         this.audio.onseeking = markBuffering;
         this.audio.onwaiting = markBuffering;
         this.audio.onseeked = () => {
+            if (!this.sourceReady || this.audio.seeking) return;
+            if (this.pendingSeek !== null) {
+                this.applyPendingSeek();
+                return;
+            }
+            if (this.seekStartedAt !== null && !this.audio.paused && this.playRequested) {
+                this.seekLanding = {
+                    position: this.audio.currentTime,
+                    elapsed: Math.round(performance.now() - this.seekStartedAt),
+                };
+            }
             this.onProgressUpdate?.({
                 currentTime: this.audio.currentTime,
                 duration: this.audio.duration,
@@ -195,7 +213,14 @@ class AudioController extends ControllerBase implements IAudioController {
         }
     }
 
+    private clearSeekTimer() {
+        if (this.seekTimer !== null) clearTimeout(this.seekTimer);
+        this.seekTimer = null;
+    }
+
     private fail(error: unknown) {
+        this.clearSeekTimer();
+        this.pendingSeek = null;
         this.audio.pause();
         this.playerState = PlayerState.Paused;
         this.publishSnapshot(true, { state: "error", error: error instanceof Error ? error.message : String(error) });
@@ -213,6 +238,8 @@ class AudioController extends ControllerBase implements IAudioController {
             return;
         }
         this.fallbackAttempted = true;
+        this.clearSeekTimer();
+        this.seekLanding = null;
         this.pendingSeek ??= this.audio.currentTime > 0 ? this.audio.currentTime : null;
         this.destroyHls();
         this.audio.pause();
@@ -402,6 +429,9 @@ class AudioController extends ControllerBase implements IAudioController {
         this.publishSnapshot(true, { state: "none" });
         this.sourceId = "";
         this.sourceReady = false;
+        this.clearSeekTimer();
+        this.seekStartedAt = null;
+        this.seekLanding = null;
         this.pendingSeek = null;
         this.playRequested = false;
         this.sourceAbortController?.abort();
@@ -432,6 +462,8 @@ class AudioController extends ControllerBase implements IAudioController {
     }
 
     pause(): void {
+        this.seekStartedAt = null;
+        this.seekLanding = null;
         this.playRequested = false;
         if (this.hasSource) {
             this.audio.pause();
@@ -454,11 +486,26 @@ class AudioController extends ControllerBase implements IAudioController {
 
     seekTo(seconds: number): void {
         if (!this.hasSource || !Number.isFinite(seconds)) return;
-        if (!this.sourceReady || this.audio.readyState === 0) {
-            this.pendingSeek = Math.max(0, seconds);
+        this.seekStartedAt = performance.now();
+        this.seekLanding = null;
+        this.pendingSeek = Math.max(0, seconds);
+        if (!this.sourceReady || this.audio.readyState === 0) return;
+        // Apply the last target on seeked. Bound the wait for slow origins
+        // without extending the deadline on each drag event.
+        if (this.audio.seeking) {
+            this.seekTimer ??= setTimeout(() => this.applyPendingSeek(), 48);
             return;
         }
-        this.audio.currentTime = Math.max(0, Math.min(seconds, Number.isFinite(this.audio.duration) ? this.audio.duration : Infinity));
+        this.applyPendingSeek();
+    }
+
+    private applyPendingSeek() {
+        this.clearSeekTimer();
+        if (!this.sourceReady || this.audio.readyState === 0 || this.pendingSeek === null) return;
+        const limit = Number.isFinite(this.audio.duration) ? this.audio.duration : Infinity;
+        const target = Math.min(this.pendingSeek, limit);
+        this.pendingSeek = null;
+        this.audio.currentTime = target;
         this.publishSnapshot(true);
     }
 

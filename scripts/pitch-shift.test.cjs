@@ -55,7 +55,10 @@ mock("../src/shared/native-playback/renderer.ts", { __esModule: true, default: {
     async releaseSource(sourceId) { released.push(sourceId); },
     async publishSnapshot(snapshot) { snapshots.push(snapshot); },
 } });
-mock("../src/shared/logger/renderer.ts", { __esModule: true, default: { logInfo() {}, logError() {} } });
+const timings = [];
+mock("../src/shared/logger/renderer.ts", { __esModule: true, default: {
+    logInfo() {}, logError() {}, logPerf(message) { timings.push(message); },
+} });
 mock("../src/renderer/utils/default-album-cover.ts", { getDefaultAlbumCover: () => "cover.png" });
 let audio, context, worklet;
 class FakeAudio {
@@ -159,6 +162,23 @@ const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
     assert.equal(prepared.at(-1).headers["user-agent"], "Player");
     audio.readyState = 3; audio.duration = 100; audio.onloadedmetadata();
     assert.equal(audio.currentTime, 23, "seek requested before source readiness survives loading");
+    audio.seeking = true;
+    player.seekTo(41);
+    player.seekTo(57);
+    player.seekTo(64);
+    assert.equal(audio.currentTime, 23, "do not interrupt a pending seek on every update");
+    audio.seeking = false;
+    audio.onseeked();
+    assert.equal(audio.currentTime, 64, "only the final queued position is applied");
+    audio.onseeked();
+    audio.currentTime += 0.1;
+    audio.ontimeupdate();
+    assert.equal(timings.length, 1);
+    assert.match(timings[0], /seeked=.*progress=/);
+    audio.seeking = true;
+    player.seekTo(19);
+    player.seekTo(23);
+    audio.seeking = false;
     await player.setSinkId("device");
     player.setPitch(7);
     await flush();
@@ -179,6 +199,14 @@ const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
     assert.equal(player.playerState, PlayerState.None);
     assert.equal(player.hasSource, false);
 
+    // A retiring timer must never move a replacement track.
+    player.setTrackSource({ url: "https://example.test/retired" }, track);
+    await flush();
+    audio.readyState = 3;
+    audio.seeking = true;
+    player.seekTo(43);
+    player.reset();
+    audio.seeking = false;
     let resolveOld;
     prepare = (request) => request.url.includes("slow") ? new Promise((resolve) => { resolveOld = resolve; }) : Promise.resolve({ url: "new-url", mode: "chromium" });
     player.setTrackSource({ url: "https://example.test/slow" }, track);
@@ -187,6 +215,17 @@ const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
     await flush();
     resolveOld({ url: "stale-url", mode: "chromium" }); await flush();
     assert.equal(audio.src, "new-url");
+    audio.currentTime = 0;
+    audio.readyState = 3;
+    audio.onloadedmetadata();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(audio.currentTime, 0);
+    audio.seeking = true;
+    player.seekTo(30);
+    player.seekTo(34);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(audio.currentTime, 34, "slow previous seeks cannot block a new target");
+    audio.seeking = false;
     assert.ok(released.includes(oldId), "stale preparations release their registrations");
     audio.playError = Object.assign(new Error("autoplay denied"), { name: "NotAllowedError" });
     player.play(); await flush();
