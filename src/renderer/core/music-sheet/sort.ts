@@ -14,14 +14,16 @@ type SortableMusicItem = IMusic.IMusicItem & {
     [sortIndexSymbol]?: number;
 };
 
+const textCollator = new Intl.Collator("zh-Hans-CN", {
+    sensitivity: "base",
+    numeric: true,
+});
+
 function compareText(
     first?: string | null,
     second?: string | null,
 ) {
-    return (first ?? "").localeCompare(second ?? "", "zh-Hans-CN", {
-        sensitivity: "base",
-        numeric: true,
-    });
+    return textCollator.compare(first ?? "", second ?? "");
 }
 
 function compareTimeOldToNew(

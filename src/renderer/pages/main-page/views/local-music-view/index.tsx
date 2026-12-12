@@ -4,15 +4,14 @@ import { useTranslation } from "react-i18next";
 import "./index.scss";
 import { showModal } from "@/renderer/components/Modal";
 import SvgAsset from "@/renderer/components/SvgAsset";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import SwitchCase from "@/renderer/components/SwitchCase";
 import ListView from "./views/list";
 import ArtistView from "./views/artist";
 import AlbumView from "./views/album";
 import FolderView from "./views/folder";
-import AppConfig from "@shared/app-config/renderer";
 import localMusic from "@renderer/core/local-music";
-import { createSearchMatcher } from "@/common/search-matcher";
+import useMusicListSearch from "@/hooks/useMusicListSearch";
 
 enum DisplayView {
     LIST,
@@ -35,11 +34,7 @@ export default function LocalMusicView() {
 
     const localMusicList = localMusicListStore.useValue();
     const [inputSearch, setInputSearch] = useState("");
-    const [filterMusicList, setFilterMusicList] = useState<
-    IMusic.IMusicItem[] | null
-    >(null);
-
-    const [, startTransition] = useTransition();
+    const { filterMusicList } = useMusicListSearch(localMusicList, inputSearch, true);
 
     useEffect(() => {
         void localMusic.setupLocalMusic();
@@ -48,30 +43,6 @@ export default function LocalMusicView() {
             localMusic.releaseLocalMusic();
         };
     }, []);
-
-    useEffect(() => {
-        if (inputSearch.trim() === "") {
-            setFilterMusicList(null);
-        } else {
-            startTransition(() => {
-                const caseSensitive = AppConfig.getConfig(
-                    "playMusic.caseSensitiveInSearch",
-                );
-                const matchesSearch = createSearchMatcher(inputSearch, {
-                    caseSensitive: caseSensitive === true,
-                });
-                setFilterMusicList(
-                    localMusicList.filter((item) => matchesSearch([
-                        item.title,
-                        item.artist,
-                        item.album,
-                        item.platform,
-                        item.$$localPath,
-                    ])),
-                );
-            });
-        }
-    }, [inputSearch, localMusicList]);
 
     const finalMusicList = filterMusicList ?? localMusicList;
 

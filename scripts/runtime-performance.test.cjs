@@ -16,7 +16,7 @@ const {
     getDragAutoScrollDelta,
 } = require("../src/renderer/components/MusicList/drag-auto-scroll");
 const BoundedLruCache = require(
-    "../src/renderer/utils/bounded-lru-cache",
+    "../src/common/cache/bounded-lru-cache",
 ).default;
 
 {

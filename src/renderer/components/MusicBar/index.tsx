@@ -11,7 +11,7 @@ import processArtwork, {
     loadArtworkImage,
     releaseArtworkImage,
 } from "@/renderer/utils/artwork-processing-queue";
-import { estimateStringBytes } from "@/renderer/utils/bounded-lru-cache";
+import { estimateStringBytes } from "@/common/cache/bounded-lru-cache";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import { getCurrentPanel } from "@/renderer/components/Panel";
 import { isQualitySelectPopoverOpen } from "@/renderer/components/QualitySelectPopover";

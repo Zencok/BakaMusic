@@ -1,12 +1,5 @@
 import { getMediaPrimaryKey, getInternalData, isSameMedia, isV2Media } from "@/common/media-util";
 import getSourceName from "@renderer/utils/get-source-name";
-import {
-    ColumnDef,
-    createColumnHelper,
-    getCoreRowModel,
-    useReactTable,
-} from "@tanstack/react-table";
-
 import "./index.scss";
 import albumImg from "@/renderer/utils/default-album-cover";
 import { localPluginName, qualityKeys, RequestStateCode, sortIndexSymbol, timeStampSymbol } from "@/common/constant";
@@ -140,87 +133,6 @@ function ArtworkContent(props: {
         ></LazyImage>
     );
 }
-
-const columnHelper = createColumnHelper<IMusic.IMusicItem>();
-const columnDef: ColumnDef<IMusic.IMusicItem, any>[] = [
-    columnHelper.display({
-        id: "like",
-        size: 42,
-        minSize: 42,
-        maxSize: 42,
-        cell: (info) => (
-            <div className="music-list-operations">
-                <div className="music-list-operation-button">
-                    <MusicFavorite musicItem={info.row.original} size={18} fillContainer></MusicFavorite>
-                </div>
-                <div className="music-list-operation-button">
-                    <MusicDownloaded musicItem={info.row.original} fillContainer></MusicDownloaded>
-                </div>
-            </div>
-        ),
-        enableResizing: false,
-        enableSorting: false,
-    }),
-    columnHelper.accessor((_, index) => index + 1, {
-        cell: (info) => info.getValue(),
-        header: "#",
-        id: "index",
-        minSize: 40,
-        maxSize: 40,
-        size: 40,
-        enableResizing: false,
-    }),
-    columnHelper.accessor("title", {
-        header: () => i18n.t("media.media_title"),
-        size: 250,
-        maxSize: 300,
-        minSize: 100,
-        cell: (info) => {
-            const title = info?.getValue?.();
-            return <span title={title}>{title}</span>;
-        },
-        // @ts-ignore
-        fr: 3,
-    }),
-
-    columnHelper.accessor("artist", {
-        header: () => i18n.t("media.media_type_artist"),
-        size: 130,
-        maxSize: 200,
-        minSize: 60,
-        cell: (info) => <span title={info.getValue()}>{info.getValue()}</span>,
-        // @ts-ignore
-        fr: 2,
-    }),
-    columnHelper.accessor("album", {
-        header: () => i18n.t("media.media_type_album"),
-        size: 120,
-        maxSize: 200,
-        minSize: 60,
-        cell: (info) => <span title={info.getValue()}>{info.getValue()}</span>,
-        // @ts-ignore
-        fr: 2,
-    }),
-    columnHelper.accessor("duration", {
-        header: () => i18n.t("media.media_duration"),
-        size: 64,
-        maxSize: 150,
-        minSize: 48,
-        cell: (info) =>
-            info.getValue() ? secondsToDuration(info.getValue() ?? 0) : "--:--",
-        // @ts-ignore
-        fr: 1,
-    }),
-    columnHelper.accessor("platform", {
-        header: () => i18n.t("media.media_platform"),
-        size: 100,
-        minSize: 80,
-        maxSize: 300,
-        cell: (info) => <Tag fill>{getSourceName(info.getValue())}</Tag>,
-        // @ts-ignore
-        fr: 1,
-    }),
-];
 
 const estimizeItemHeight = 84; // flat list row with cover shadow room
 
@@ -838,30 +750,6 @@ function MusicListComponent(props: IMusicListProps) {
     }, [sortDropdownOpen]);
 
     const musicListRef = useRef(musicList);
-    const columnShownRef = useRef(
-        (AppConfig.getConfig("normal.musicListColumnsShown") ?? []).reduce(
-            (prev, curr) => ({
-                ...prev,
-                [curr]: false,
-            }),
-            {} as Record<string, boolean>,
-        ),
-    );
-
-    const table = useReactTable({
-        debugAll: false,
-        data: sortedMusicList,
-        columns: columnDef,
-        state: {
-            columnVisibility: hideRows
-                ? hideRows.reduce((prev, curr) => ({ ...prev, [curr]: false }), {
-                    ...columnShownRef.current,
-                })
-                : columnShownRef.current,
-        },
-        getCoreRowModel: getCoreRowModel(),
-    });
-
     const tableContainerRef = useRef<HTMLDivElement>(null);
     const virtualGetScrollElement = virtualProps?.getScrollElement;
     const getScrollElement = useCallback(
@@ -945,7 +833,7 @@ function MusicListComponent(props: IMusicListProps) {
     }, [scheduleDragAutoScroll, stopDragAutoScroll]);
 
     const virtualController = useVirtualList({
-        data: table.getRowModel().rows,
+        data: sortedMusicList,
         getScrollElement,
         offsetHeight:
             virtualProps?.offsetHeight ??
@@ -1077,23 +965,20 @@ function MusicListComponent(props: IMusicListProps) {
         [onDragEnd, musicList],
     );
 
-    // 依赖 rows 本身而不是 table：排序/数据变化后 getRowModel() 会返回新数组，
-    // 这样下面的 memo 能跟着失效，不会拿旧行号映射出旧曲目。
-    const rowModelRows = table.getRowModel().rows;
     const getSelectedItems = useCallback((selected: Set<number>) => {
         return Array.from(selected)
             .sort((a, b) => a - b)
-            .map((index) => rowModelRows[index]?.original)
+            .map((index) => sortedMusicList[index])
             .filter((item): item is IMusic.IMusicItem => !!item);
-    }, [rowModelRows]);
+    }, [sortedMusicList]);
 
     const playMusicItem = useCallback((musicItem: IMusic.IMusicItem) => {
         playMusicFromList(
             musicItem,
-            table.getRowModel().rows.map((it) => it.original),
+            sortedMusicList,
             doubleClickBehavior,
         );
-    }, [doubleClickBehavior, table]);
+    }, [doubleClickBehavior, sortedMusicList]);
 
     // 多选集合与具体行无关：放在行渲染里会让每个可见的选中行都重跑一次
     // O(k log k)（全选 + 滚动时 = 每帧十几次全量排序），整屏共用一次即可。
@@ -1128,7 +1013,7 @@ function MusicListComponent(props: IMusicListProps) {
                         {i18n.t("media.media_type_music")}
                     </span>
                     <span className="music-list-toolbar-count">
-                        {table.getRowModel().rows.length}
+                        {sortedMusicList.length}
                     </span>
                 </div>
                 <div className="music-list-sort-wrapper" ref={sortDropdownRef}>
@@ -1188,8 +1073,7 @@ function MusicListComponent(props: IMusicListProps) {
                         className="music-list-virtual-content"
                     >
                         {virtualController.virtualItems.map((virtualItem, index) => {
-                            const row = virtualItem.dataItem;
-                            const musicItem = row.original;
+                            const musicItem = virtualItem.dataItem;
 
                             if (!musicItem) {
                                 return null;

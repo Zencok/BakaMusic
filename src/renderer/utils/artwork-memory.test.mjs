@@ -29,6 +29,9 @@ function fixture() {
     }
     const modules = new Map();
     function load(name) {
+        if (name.startsWith("@/common/")) {
+            name = `../../common/${name.slice("@/common/".length)}`;
+        }
         if (modules.has(name)) return modules.get(name);
         const exports = {};
         modules.set(name, exports);

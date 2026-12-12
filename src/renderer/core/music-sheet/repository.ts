@@ -1,4 +1,5 @@
 import { diffSyncRelations, equalSourceKeys } from "./sync-diff";
+import { mapWithConcurrency } from "@/common/concurrency-util";
 /**
  * Database-only music sheet operations. UI-facing state belongs in service.ts.
  */
@@ -845,14 +846,17 @@ export async function getSheetItemDetail(
     );
 
     const changedMusicItems: IStoredMusicItem[] = [];
-    const detailedMusicItemsWithEmpty = await Promise.all(
-        storedMusicItems.map(async (musicItem, index) => {
+    // Leave room in the shared artwork queue instead of falling back on large sheets.
+    const detailedMusicItemsWithEmpty = await mapWithConcurrency(
+        storedMusicItems,
+        4,
+        async (musicItem, index) => {
             const optimized = await optimizeLocalArtworkItem(musicItem);
             if (optimized.changed && optimized.item) {
                 changedMusicItems.push(optimized.item);
             }
             return attachSheetMusicMeta(optimized.item, relations[index]);
-        }),
+        },
     );
     const detailedMusicItems = detailedMusicItemsWithEmpty.filter(
         Boolean,
@@ -885,8 +889,10 @@ export function isFavoriteMusic(musicItem: IMusic.IMusicItem) {
 }
 
 export async function exportAllSheetDetails() {
-    const details = await Promise.all(
-        musicSheets.map((sheet) => getSheetItemDetail(sheet.id)),
+    const details = await mapWithConcurrency(
+        musicSheets,
+        2,
+        (sheet) => getSheetItemDetail(sheet.id),
     );
     return details.filter(
         (sheet): sheet is IMusic.IMusicSheetItem => Boolean(sheet),

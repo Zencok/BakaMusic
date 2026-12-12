@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MeshGradientRenderer } from "@amll-core/bg-render/mesh-renderer/index";
 import useDocumentVisible from "@/hooks/useDocumentVisible";
 import nodeRuntime from "@shared/node-runtime/renderer";
-import BoundedLruCache, { estimateStringBytes } from "@renderer/utils/bounded-lru-cache";
+import BoundedLruCache, { estimateStringBytes } from "@/common/cache/bounded-lru-cache";
 import abortableArtwork from "./abortable-artwork";
 import { BACKGROUND_FPS, backgroundRenderScale } from "./background-budget";
 import { usePlayerState } from "@renderer/core/track-player/hooks";

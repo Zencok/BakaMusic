@@ -1,4 +1,4 @@
-import BoundedLruCache, { estimateStringBytes } from "./bounded-lru-cache";
+import BoundedLruCache, { estimateStringBytes } from "@/common/cache/bounded-lru-cache";
 import processArtwork, {
     loadArtworkImage,
     releaseArtworkImage,

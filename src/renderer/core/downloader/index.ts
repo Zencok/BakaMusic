@@ -459,6 +459,42 @@ async function removeTask(musicItem: IMusic.IMusicItem) {
     await downloaderWorker?.abortDownload(taskId).catch(() => undefined);
 }
 
+async function removeTasks(musicItems: IMusic.IMusicItem[]) {
+    const removedTaskIds = new Set<string>();
+    const errors: unknown[] = [];
+    for (const musicItem of musicItems) {
+        const taskId = getMediaPrimaryKey(musicItem);
+        const taskControl = taskControls.get(taskId);
+        if (!taskControl) {
+            continue;
+        }
+
+        try {
+            taskControl.runId++;
+            taskControl.release?.();
+            taskControls.delete(taskId);
+            clearTaskStatus(musicItem);
+            removedTaskIds.add(taskId);
+        } catch (error) {
+            // Other tasks must still be removed, as with independent removeTask calls.
+            errors.push(error);
+        }
+    }
+    if (removedTaskIds.size) {
+        downloadingMusicStore.setValue((previous) =>
+            previous.filter((item) => !removedTaskIds.has(getMediaPrimaryKey(item))),
+        );
+        scheduleTaskStoreSync();
+    }
+
+    const aborts = [...removedTaskIds].map((taskId) =>
+        downloaderWorker?.abortDownload(taskId).catch(() => undefined));
+    await Promise.all(aborts);
+    if (errors.length) {
+        throw errors[0];
+    }
+}
+
 async function pauseAllTasks() {
     const activeTasks = downloadingTaskStore.getValue().filter(({ status }) =>
         [DownloadState.WAITING, DownloadState.DOWNLOADING].includes(status.state),
@@ -486,7 +522,7 @@ async function clearTasks(states?: DownloadState[]) {
     const targets = downloadingTaskStore.getValue().filter(({ status }) =>
         !states || states.includes(status.state),
     );
-    await Promise.all(targets.map(({ musicItem }) => removeTask(musicItem)));
+    await removeTasks(targets.map(({ musicItem }) => musicItem));
 }
 
 async function downloadMusicImpl(

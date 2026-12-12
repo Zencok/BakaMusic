@@ -1,8 +1,8 @@
-﻿import MusicList from "@/renderer/components/MusicList";
+import MusicList from "@/renderer/components/MusicList";
 import "./index.scss";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import { promptDownloadWithQuality } from "@/renderer/utils/download-quality";
-import { ReactNode, useEffect, useState, useTransition } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import Condition from "@/renderer/components/Condition";
 import Loading from "@/renderer/components/Loading";
 import trackPlayer from "@renderer/core/track-player";
@@ -10,9 +10,8 @@ import { showModal } from "@/renderer/components/Modal";
 import { RequestStateCode, localPluginName } from "@/common/constant";
 import { offsetHeightStore } from "../../store";
 import MusicSheet from "@/renderer/core/music-sheet";
-import AppConfig from "@shared/app-config/renderer";
 import { useTranslation } from "react-i18next";
-import { createSearchMatcher } from "@/common/search-matcher";
+import useMusicListSearch from "@/hooks/useMusicListSearch";
 
 interface IProps {
     musicSheet: IMusic.IMusicSheetItem;
@@ -26,34 +25,8 @@ export default function Body(props: IProps) {
     const { musicList = [], musicSheet, state, onLoadMore, options } = props;
 
     const [inputSearch, setInputSearch] = useState("");
-    const [filterMusicList, setFilterMusicList] = useState<
-        IMusic.IMusicItem[] | null
-    >(null);
-    const [isPending, startTransition] = useTransition();
+    const { filterMusicList, isPending } = useMusicListSearch(musicList, inputSearch);
     const { t } = useTranslation();
-
-    useEffect(() => {
-        if (inputSearch.trim() === "") {
-            setFilterMusicList(null);
-        } else {
-            startTransition(() => {
-                const caseSensitive = AppConfig.getConfig(
-                    "playMusic.caseSensitiveInSearch",
-                );
-                const matchesSearch = createSearchMatcher(inputSearch, {
-                    caseSensitive: caseSensitive === true,
-                });
-                setFilterMusicList(
-                    musicList.filter((item) => matchesSearch([
-                        item.title,
-                        item.artist,
-                        item.album,
-                        item.platform,
-                    ])),
-                );
-            });
-        }
-    }, [inputSearch, musicList]);
 
     useEffect(() => {
         setInputSearch("");

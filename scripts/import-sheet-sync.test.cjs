@@ -271,7 +271,103 @@ async function performanceTests() {
     await assert.rejects(invalid.fetch(source, plugin("v")), /Invalid not-modified/);
 }
 
+async function boundedSheetDetailTests() {
+    const fixture = {
+        sheets: new Table((row) => row.id),
+        musicStore: new Table((row) => [row.platform, row.id]),
+        sheetMusic: new Table((row) => [row.sheetId, row.platform, row.musicId]),
+        transaction: async (...args) => args.at(-1)(),
+    };
+    let activeArtwork = 0;
+    let peakArtwork = 0;
+    let completedArtwork = 0;
+    const completionOrder = [];
+    let beforeOptimize = async () => {};
+    const detailRepository = load("src/renderer/core/music-sheet/repository.ts", {
+        "@/common/constant": constants,
+        "@/common/media-util": media,
+        "@/renderer/utils/user-preference": {},
+        "@/renderer/utils/optimize-artwork-data-url": {
+            __esModule: true,
+            shouldOptimizeArtworkDataUrl: (artwork) => artwork?.startsWith("legacy:"),
+            default: async (artwork) => {
+                activeArtwork++;
+                peakArtwork = Math.max(peakArtwork, activeArtwork);
+                try {
+                    await beforeOptimize();
+                    await new Promise((resolve) => setImmediate(resolve));
+                    if (artwork === "legacy:art-0") {
+                        await new Promise((resolve) => setImmediate(resolve));
+                    }
+                    completedArtwork++;
+                    completionOrder.push(artwork);
+                    return artwork.replace("legacy:", "optimized:");
+                } finally {
+                    activeArtwork--;
+                }
+            },
+        },
+        "@shared/app-config/renderer": {},
+        dexie: { maxKey: Infinity },
+        "./database": fixture,
+        "./default-sheet": { id: "favorite", title: "Favorites" },
+        "./sort": { sortMusicSheetMusicList: (tracks) => tracks },
+        "./import-sync": helpers,
+        "./sync-diff": diffHelpers,
+    });
+    const ids = Array.from({ length: 100 }, (_, index) => `art-${index}`);
+    await fixture.sheets.put({ id: "favorite", title: "Favorites", platform: "local" });
+    await fixture.musicStore.bulkPut(ids.map((id) => ({ id, platform: "local", artwork: `legacy:${id}` })));
+    await fixture.sheetMusic.bulkPut([...ids, "missing"].map((musicId, position) => ({
+        sheetId: "favorite", musicId, platform: "local", position, addedAt: position,
+    })));
+    await detailRepository.queryAllSheets();
+    const detail = await detailRepository.getSheetItemDetail("favorite");
+    assert.equal(peakArtwork, 4, "sheet artwork uses a bounded worker pool");
+    assert.equal(completedArtwork, ids.length, "every legacy artwork completes without pressure fallback");
+    assert.notEqual(completionOrder[0], "legacy:art-0", "fixture finishes artwork out of relation order");
+    assert.deepEqual(detail.musicList.map((item) => item.id), ids, "out-of-order async work retains relation order and skips missing rows");
+    assert.ok(detail.musicList.every((item) => item.artwork === `optimized:${item.id}`));
+    assert.deepEqual(detail.musicList.map((item) => item.$$addedAt), ids.map((_, index) => index));
+
+    await fixture.musicStore.put({ id: ids[0], platform: "local", artwork: "legacy:fenced" });
+    const writesBeforeFence = fixture.musicStore.writes;
+    beforeOptimize = async () => { detailRepository.invalidateLibraryReadOperations(); };
+    await detailRepository.getSheetItemDetail("favorite");
+    assert.equal(fixture.musicStore.writes, writesBeforeFence, "identity revision still fences delayed artwork writes");
+    beforeOptimize = async () => { throw new Error("artwork fixture failed"); };
+    await assert.rejects(detailRepository.getSheetItemDetail("favorite"), /artwork fixture failed/);
+    assert.equal(activeArtwork, 0, "failed optimization releases its worker");
+    beforeOptimize = async () => {};
+
+    // Hold database reads across turns so exporting many sheets exposes fan-out.
+    await fixture.musicStore.put({ id: ids[0], platform: "local", artwork: "optimized:fenced" });
+    for (let index = 0; index < 9; index++) {
+        await fixture.sheets.put({ id: `sheet-${index}`, title: `Sheet ${index}` });
+    }
+    await detailRepository.queryAllSheets();
+    let activeReads = 0;
+    let peakReads = 0;
+    fixture.transaction = async (...args) => {
+        activeReads++;
+        peakReads = Math.max(peakReads, activeReads);
+        try {
+            await new Promise((resolve) => setImmediate(resolve));
+            return await args.at(-1)();
+        } finally {
+            activeReads--;
+        }
+    };
+    const exported = await detailRepository.exportAllSheetDetails();
+    assert.equal(peakReads, 2, "export bounds simultaneous sheet database reads");
+    assert.deepEqual(exported.map((sheet) => sheet.id), ["favorite", ...Array.from({ length: 9 }, (_, index) => `sheet-${index}`)]);
+    assert.equal(exported[0].musicList.length, ids.length);
+    fixture.transaction = async () => { throw new Error("detail read fixture failed"); };
+    await assert.rejects(detailRepository.exportAllSheetDetails(), /detail read fixture failed/);
+}
+
 async function main() {
+    await boundedSheetDetailTests();
     await pluginVersionTests();
     await performanceTests();
     await db.sheets.put({ id: "sheet", platform: "local", title: "Keep my name" });
