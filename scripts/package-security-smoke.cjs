@@ -74,19 +74,8 @@ async function run() {
     );
     assert.equal(fs.existsSync(transcodeAddon), false, "retired libmpv transcode addon must not be packaged");
 
-    if (platform === "win32" || platform === "darwin") {
-        const systemMediaControlsAddon = path.join(
-            resourcesPath,
-            "res",
-            ".service",
-            "native",
-            "smtc.node",
-        );
-        assert.ok(
-            fs.existsSync(systemMediaControlsAddon),
-            "packaged native system media controls addon is missing",
-        );
-    }
+    assert.equal(fs.existsSync(path.join(resourcesPath, "res", ".service", "native")), false,
+        "retired custom addon directory must not be packaged");
 
     if (platform === "win32" && arch === "x64") {
         const koffiAddon = path.join(

@@ -61,12 +61,30 @@ class ChromiumPlaybackManager {
             });
             browserWindow.webContents.on("render-process-gone", release);
             browserWindow.once("closed", release);
+            if (windowName === "mv") systemMediaControls.attachVideoWindow(browserWindow);
             if (windowName === "main") {
                 systemMediaControls.attachWindow(browserWindow, (event) => this.handleSystemMediaAction(event));
                 systemMediaControls.setMusicItem(messageBus.getAppState().musicItem ?? null);
                 const repeatMode = messageBus.getAppState().repeatMode;
                 if (repeatMode) systemMediaControls.setRepeatMode(repeatMode);
             }
+        });
+        ipcMain.handle("@shared/native-playback/media-session-ready", (event) => {
+            assertIpcSender(event, ["main", "mv"]);
+            systemMediaControls.refreshRenderer(event.sender.id);
+        });
+        ipcMain.handle("@shared/native-playback/media-session-action", (event, sourceId, action) => {
+            assertIpcSender(event, ["main", "mv"]);
+            assertString(sourceId, "media identity", 512);
+            assertIpcPayload(action, 4096);
+            assertPlainObject(action, "media action");
+            systemMediaControls.handleRendererAction(event.sender.id, sourceId, action as unknown as SystemMediaAction);
+        });
+        ipcMain.handle("@shared/native-playback/remote-snapshot", (event, value) => {
+            assertIpcSender(event, ["main"]);
+            const snapshot = validatePlaybackSnapshot(value);
+            if (!snapshot.sourceId.startsWith("remote-")) throw new Error("Invalid remote playback identity");
+            systemMediaControls.setPlaybackSnapshot(snapshot);
         });
         ipcMain.handle("@shared/native-playback/capabilities", (event): INativePlaybackCapabilities => {
             assertIpcSender(event, ["main"]);

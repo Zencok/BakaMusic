@@ -54,7 +54,7 @@ export function normalizeLocalLyricText(lyrics?: string | null) {
 
 export async function parseLocalMusicLyric(filePath: string) {
     try {
-        const tags = readTags(normalizeLocalFilePath(filePath), {
+        const tags = await readTags(normalizeLocalFilePath(filePath), {
             duration: false,
             skipCovers: true,
         });
@@ -134,7 +134,7 @@ export async function parseLocalMusicItem(
         .map(Number)
         .find((time) => Number.isFinite(time) && time > 0) ?? 0;
     try {
-        const tags: ITaglibReadResult = readTags(normalizedFilePath);
+        const tags: ITaglibReadResult = await readTags(normalizedFilePath, { firstCoverOnly: true });
         const duration =
             typeof tags.duration === "number" && isFinite(tags.duration)
                 ? tags.duration

@@ -3,6 +3,7 @@ import { IWindowManager } from "@/types/window-manager";
 import fs from "fs/promises";
 import fsSync from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import {
     appUpdateApiSources,
     appUpdateLatestPageSources,
@@ -467,6 +468,21 @@ class Utils {
     }
 
     private setupFsUtil() {
+        ipcMain.on("@shared/utils/fs-file-url-to-path", (event, value: unknown) => {
+            // This synchronous bridge only converts syntax; it never grants or reads paths.
+            // Always reply on rejection too so a sandboxed preload cannot remain blocked.
+            try {
+                assertIpcSender(event, ["main"]);
+                assertString(value, "file URL", 32768);
+                event.returnValue = { ok: true, path: fileURLToPath(value) };
+            } catch (error) {
+                event.returnValue = {
+                    ok: false,
+                    error: error instanceof Error ? error.message.slice(0, 512) : "File URL conversion failed",
+                };
+            }
+        });
+
         ipcMain.on("@shared/utils/grant-dropped-path", (event, filePath) => {
             if (!isIpcSenderAllowed(event, ["main"])) {
                 return;

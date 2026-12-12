@@ -115,6 +115,15 @@ export const rendererConfig: Configuration = {
     },
     plugins: [
         ...plugins,
+        {
+            apply(compiler) {
+                if (compiler.options.output.filename === "[name]/preload.js") {
+                    // webpack-dev-server 6 injects its client into web-targeted
+                    // sandbox preloads too. Its Node shims cannot run there.
+                    Object.assign(compiler.options, { devServer: false });
+                }
+            },
+        },
         new webpack.BannerPlugin({
             banner: "const __dirname = \"/\";",
             entryOnly: true,

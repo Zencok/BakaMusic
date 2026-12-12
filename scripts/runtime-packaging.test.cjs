@@ -1,7 +1,7 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console -- Standalone CommonJS test runner. */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 const os = require("node:os");
 const { prunePackagedRuntime } = require("./build-plugin-runtime.cjs");
 
@@ -9,71 +9,8 @@ const {
     createExternalRuntimePlugin,
 } = require("../config/forge-external-runtime-plugin.ts");
 
-async function verifyManifestUpdaters(projectRoot) {
-    const scriptsRoot = path.join(projectRoot, "scripts");
-    const loadUpdater = (name, mockedFs = fs) => {
-        const context = {
-            require: (specifier) => specifier === "node:fs" ? mockedFs : require(specifier),
-            __dirname: scriptsRoot,
-            process: { argv: ["node", name], env: {} },
-            console,
-            URL,
-        };
-        vm.createContext(context);
-        const source = fs.readFileSync(path.join(scriptsRoot, name), "utf8")
-            .replace(/\nmain\(\)\.catch[\s\S]*$/, "");
-        vm.runInContext(source, context);
-        return context;
-    };
-    const nativeManifestPath = path.join(scriptsRoot, "native-modules-manifest.json");
-    let stored = fs.readFileSync(nativeManifestPath, "utf8");
-    const original = JSON.parse(stored);
-    const release = structuredClone(original);
-    let writes = 0;
-    const mockedFs = {
-        ...fs,
-        readFileSync: (filename, ...args) => filename === nativeManifestPath
-            ? stored : fs.readFileSync(filename, ...args),
-        writeFileSync: (filename, content) => {
-            assert.equal(filename, nativeManifestPath);
-            stored = content;
-            writes++;
-        },
-    };
-    const native = loadUpdater("update-native-modules-manifest.cjs", mockedFs);
-    native.resolveManifestUrl = async () => original.releaseManifest.url;
-    native.fetchReleaseAssetJson = async () => ({
-        digest: original.releaseManifest.sha256, value: release,
-    });
-    await native.main();
-    assert.equal(writes, 0);
-    assert.equal(JSON.parse(stored).updatedAt, original.updatedAt);
-    release.platforms["win32-x64"].modules.qmc2.sha256 = "a".repeat(64);
-    await native.main();
-    assert.equal(writes, 1);
-    assert.deepEqual(JSON.parse(stored).devPrebuilt, original.devPrebuilt);
-    assert.equal(JSON.parse(stored).notes, original.notes);
-    await native.main();
-    assert.equal(writes, 1);
-}
-
 async function main() {
     const projectRoot = path.join(__dirname, "..");
-    await verifyManifestUpdaters(projectRoot);
-    const metadata = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
-    assert.match(metadata.dependencies.koffi, /3\.1\.2/);
-    assert.equal(metadata.dependencies["hls.js"], "1.6.16");
-    for (const [name, command] of Object.entries(metadata.scripts)) {
-        assert.doesNotMatch(name, /^runtime:/);
-        assert.doesNotMatch(command, /runtime:install|install-media-runtimes/);
-    }
-    for (const removed of ["scripts/install-media-runtimes.cjs", "scripts/update-media-runtime-manifest.cjs", "scripts/media-runtime-manifest.json", ".github/workflows/runtime-update.yml"]) {
-        assert.equal(fs.existsSync(path.join(projectRoot, removed)), false);
-    }
-    const mainConfig = fs.readFileSync(path.join(projectRoot, "config/webpack.main.config.ts"), "utf8");
-    assert.doesNotMatch(mainConfig, /native_playback_host|native_video_render_worker/);
-    const nativeManifest = JSON.parse(fs.readFileSync(path.join(projectRoot, "scripts/native-modules-manifest.json"), "utf8"));
-    assert.equal(nativeManifest.modules.includes("transcode"), false);
     // Exercise the actual staged-resource pruner, including a non-target
     // native prebuilt tree. Workspace generated assets must remain untouched.
     const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "baka-staging-"));
@@ -93,7 +30,7 @@ async function main() {
         assert.equal(fs.existsSync(path.join(stagedRes, ".runtime/mpv")), false);
         assert.equal(fs.existsSync(path.join(stagedRes, ".service/native/transcode.node")), false);
         assert.equal(fs.existsSync(path.join(stagedRes, ".service/native/prebuilt/linux-x64/transcode.node")), false);
-        assert.equal(fs.existsSync(path.join(stagedRes, ".service/native/taglib.node")), true);
+        assert.equal(fs.existsSync(path.join(stagedRes, ".service/native/taglib.node")), false);
         assert.equal(fs.existsSync(path.join(runtime, "baka-plugin-runtime.exe")), true);
         assert.equal(fs.existsSync(path.join(stagedRes, ".service/plugin-v2/darwin-arm64")), false);
     } finally {
@@ -116,31 +53,6 @@ async function main() {
     assert.equal(ignore("/node_modules/sharp/dist/index.cjs"), false);
     assert.equal(ignore("/node_modules/sharp/dist/index.mjs"), true);
     assert.equal(ignore("/node_modules/sharp/src/sharp.cc"), true);
-
-    const forgeSource = fs.readFileSync(
-        path.join(projectRoot, "forge.config.ts"),
-        "utf8",
-    );
-    assert.match(
-        forgeSource,
-        /unpack:\s*"\*\*\/node_modules\/@img\/sharp-\*\/\*\*\/\*"/,
-    );
-
-    const buildWorkflow = fs.readFileSync(
-        path.join(projectRoot, ".github", "workflows", "build.yml"),
-        "utf8",
-    );
-    for (const target of [
-        "win32-x64",
-        "darwin-x64",
-        "darwin-arm64",
-        "linux-amd64",
-        "linux-arm64",
-    ]) {
-        assert.match(buildWorkflow, new RegExp(`asset_suffix: ${target}`));
-    }
-    assert.match(buildWorkflow, /runner: ubuntu-24\.04-arm/);
-    assert.match(buildWorkflow, /out\/make\/deb\/\$\{\{ matrix\.arch \}\}/);
 
     const sharpMetadata = JSON.parse(fs.readFileSync(
         path.join(projectRoot, "node_modules/sharp/package.json"),

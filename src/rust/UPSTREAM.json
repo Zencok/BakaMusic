@@ -893,6 +893,42 @@
       "sourcePath": "rust/crates/baka-plugin-host/tests/v2_crypto.rs",
       "commit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
       "sha256": "f488d96ad6e0da40fbc8c0cf477ea40034bb4d8251955dc6b8e7c6e47dd7b300"
+    },
+    {
+      "path": "crates/baka-crypto/Cargo.toml",
+      "sourcePath": "rust/crates/baka-crypto/Cargo.toml",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "6a7ff5477bc35bb0d7ddea1540f341522183f9aa30dc2694d14f5d64b240794b"
+    },
+    {
+      "path": "crates/baka-crypto/src/cenc.rs",
+      "sourcePath": "rust/crates/baka-crypto/src/cenc.rs",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "f47471abc58f6bd04c4c299804a56dbbe5ae7dce51713fa4113502b5bb85d8f7"
+    },
+    {
+      "path": "crates/baka-crypto/src/lib.rs",
+      "sourcePath": "rust/crates/baka-crypto/src/lib.rs",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "2cfb1548a289ce8b33c341eed1748533d39c00351c4347df235189105717d8b8"
+    },
+    {
+      "path": "crates/baka-crypto/src/qmc2.rs",
+      "sourcePath": "rust/crates/baka-crypto/src/qmc2.rs",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "b25b89e1bb9622d5de838fef146d7060a659dfb4054fbac4d1a79e934f208bbc"
+    },
+    {
+      "path": "crates/baka-crypto/tests/golden_test.rs",
+      "sourcePath": "rust/crates/baka-crypto/tests/golden_test.rs",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "4374b3710287833ddf606edc948812ae492110e7c3013ad4dc3dd9d902facd0f"
+    },
+    {
+      "path": "crates/baka-crypto/tests/vectors.json",
+      "sourcePath": "rust/crates/baka-crypto/tests/vectors.json",
+      "sourceCommit": "bd61d11ab87b0c58cc34c8b8b3bbc35d009151a8",
+      "sha256": "d8713adcf6bbee66a936aff6e8eb4d3c773b3da042726eb79c6870c1ac1a5413"
     }
   ],
   "adaptedFiles": [

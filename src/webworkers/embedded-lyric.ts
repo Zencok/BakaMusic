@@ -4,7 +4,7 @@ import path from "path";
 import { readTags, writeTags } from "@/common/taglib-native";
 
 async function readEmbeddedLyric(filePath: string) {
-    const tags = readTags(filePath, {
+    const tags = await readTags(filePath, {
         duration: false,
         skipCovers: true,
     });
@@ -13,7 +13,7 @@ async function readEmbeddedLyric(filePath: string) {
 
 async function writeEmbeddedLyricTag(filePath: string, lyricContent: string) {
     // TagLib write path clears residual SYLT on MPEG and replaces USLT/LYRICS.
-    writeTags(filePath, {
+    await writeTags(filePath, {
         lyrics: lyricContent,
     });
 }

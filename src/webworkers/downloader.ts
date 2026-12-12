@@ -103,7 +103,7 @@ async function writeMetadata(
         }
     }
 
-    writeTags(filePath, {
+    await writeTags(filePath, {
         title: payload.musicItem.title || path.basename(filePath, ext),
         album: payload.musicItem.album || "",
         artist,

@@ -1,3 +1,5 @@
+import nativePlayback from "@shared/native-playback/renderer";
+import logger from "@shared/logger/renderer";
 import { PlayerState } from "@/common/constant";
 import type { IAudioController } from "@/types/audio-controller";
 import dlna from "@shared/dlna/renderer";
@@ -18,6 +20,7 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
     private destroyed = false;
     private failures = 0;
     private lastPosition = 0;
+    private reportedPosition = 0;
     private lastDuration = 0;
     private volumeAvailable: boolean;
 
@@ -33,10 +36,19 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
     set playerState(value: PlayerState) {
         if (value !== this.state) {
             this.state = value;
-            navigator.mediaSession.playbackState = value === PlayerState.Playing ? "playing"
-                : value === PlayerState.None ? "none" : "paused";
+
             this.onPlayerStateChanged?.(value);
+            this.publishSnapshot();
         }
+    }
+
+    private publishSnapshot() {
+        if (!this.sourceId) return;
+        const states = { [PlayerState.None]: "none", [PlayerState.Buffering]: "buffering",
+            [PlayerState.Playing]: "playing", [PlayerState.Paused]: "paused" } as const;
+        void nativePlayback.publishRemoteSnapshot({ sourceId: this.sourceId, state: states[this.state],
+            currentTime: this.reportedPosition, duration: this.lastDuration, volume: this.volume, speed: 1,
+        }).catch((error) => logger.logInfo("Remote media session delivery failed", error));
     }
 
     private isCurrent(sourceId: string) {
@@ -57,18 +69,16 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
 
     setTrackSource(source: IMusic.IMusicSource, musicItem: IMusic.IMusicItem) {
         this.reset();
-        const sourceId = crypto.randomUUID();
+        const sourceId = `remote-${crypto.randomUUID()}`;
         this.sourceId = sourceId;
         this.musicItem = musicItem;
         this.hasSource = true;
         this.wasPlaying = false;
         this.failures = 0;
         this.lastPosition = 0;
+        this.reportedPosition = 0;
         this.lastDuration = musicItem.duration ?? 0;
         this.playerState = PlayerState.Buffering;
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: musicItem.title, artist: musicItem.artist, album: musicItem.album,
-        });
         this.ready = dlna.command({ operation: "load", request: {
             deviceId: this.device.id, sourceId, url: source.url ?? "",
             title: musicItem.title, artist: musicItem.artist ?? "", album: musicItem.album ?? "",
@@ -129,6 +139,7 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
             }
             this.failures = 0;
             const duration = snapshot.duration || this.musicItem?.duration || 0;
+            this.reportedPosition = snapshot.currentTime;
             this.onProgressUpdate?.({ currentTime: snapshot.currentTime, duration });
             if (snapshot.state === "PLAYING") {
                 this.wasPlaying = true;
@@ -153,6 +164,7 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
                 this.report(error, sourceId);
             }
         }
+        this.publishSnapshot();
         this.schedulePoll(sourceId);
     }
 
@@ -214,6 +226,8 @@ export default class DlnaAudioController extends ControllerBase implements IAudi
 
     reset(stop = true) {
         const sourceId = this.sourceId;
+        this.playerState = PlayerState.None;
+        this.publishSnapshot();
         this.sourceId = "";
         this.hasSource = false;
         this.wasPlaying = false;

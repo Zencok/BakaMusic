@@ -189,7 +189,7 @@ export function recordListeningStatistics(
     });
 }
 
-export function getRecentListeningEntries(state: IListeningStatisticsState) {
+export function getRecentListeningEntries(state: Pick<IListeningStatisticsState, "entries" | "recentKeys">) {
     return state.recentKeys
         .map((key) => state.entries[key])
         .filter((entry): entry is IListeningStatisticsEntry => !!entry);
@@ -257,7 +257,7 @@ export function getListeningDurationParts(totalSeconds: number) {
     return parts;
 }
 
-export function getMostPlayedEntries(state: IListeningStatisticsState) {
+export function getMostPlayedEntries(state: Pick<IListeningStatisticsState, "entries">) {
     return Object.values(state.entries).sort((left, right) =>
         right.playCount - left.playCount || right.lastPlayedAt - left.lastPlayedAt,
     );

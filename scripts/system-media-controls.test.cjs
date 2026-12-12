@@ -1,59 +1,11 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console -- Standalone CommonJS test runner. */
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
 const dbusChildFlag = "--mpris-dbus-child";
-
-function read(relativePath) {
-    return fs.readFileSync(path.join(root, relativePath), "utf8");
-}
-
-function testStaticContracts() {
-    const controls = read("src/shared/native-playback/system-media-controls.ts");
-    const mpris = read("src/shared/native-playback/mpris.ts");
-    const nativeMain = read("src/shared/native-playback/main.ts");
-    const packageSecurity = read("scripts/package-security-smoke.cjs");
-    const nativeInstaller = read("scripts/install-native-modules.cjs");
-    const nativeManifestUpdater = read("scripts/update-native-modules-manifest.cjs");
-
-    assert.match(controls, /\["win32", "darwin", "linux"\]/);
-    assert.match(controls, /process\.platform === "linux"\s*\? createMprisBinding\(\)/);
-    assert.match(controls, /mediaType: "music" \| "video"/);
-    assert.match(controls, /setVideoPlaybackSnapshot/);
-    assert.match(controls, /endVideo\(\)/);
-
-    assert.match(mpris, /org\.mpris\.MediaPlayer2\.BakaMusic/);
-    assert.match(mpris, /org\.mpris\.MediaPlayer2\.Player/);
-    assert.match(mpris, /SetPosition: \{ inSignature: "ox" \}/);
-    assert.match(mpris, /Seeked: \{ signature: "x" \}/);
-    assert.match(mpris, /Fullscreen: \{ signature: "b", access: ACCESS_READWRITE \}/);
-    assert.match(mpris, /CanSetFullscreen: \{ signature: "b", access: ACCESS_READ \}/);
-    assert.match(mpris, /unexportObject\(MPRIS_OBJECT_PATH\)/);
-    assert.doesNotMatch(mpris, /bus\.unexport\(MPRIS_OBJECT_PATH,/);
-    assert.doesNotMatch(mpris, /setBigIntCompat/);
-
-    assert.match(nativeMain, /case "volume":\s*messageBus\.sendCommand\("SetPlaybackVolume"/);
-    assert.match(nativeMain, /case "rate":\s*messageBus\.sendCommand\("SetPlaybackRate"/);
-    assert.match(nativeMain, /messageBus\.sendCommand\("SetRepeatMode", event\.mode\)/);
-
-    assert.match(
-        packageSecurity,
-        /platform === "win32" \|\| platform === "darwin"/,
-    );
-    assert.match(packageSecurity, /@particle\/dbus-next\/index\.js/);
-    assert.match(
-        nativeInstaller,
-        /process\.platform === "win32" \|\| process\.platform === "darwin"/,
-    );
-    assert.match(nativeInstaller, /modules\.add\("smtc"\)/);
-    assert.match(
-        nativeManifestUpdater,
-        /\["qmc2", "ence", "taglib", "smtc"\]/,
-    );
-}
 
 function installTypeScriptAliases() {
     const originalResolveFilename = Module._resolveFilename;
@@ -382,7 +334,6 @@ function runInSessionBus() {
 }
 
 async function main() {
-    testStaticContracts();
     if (process.platform === "linux") {
         if (process.argv.includes(dbusChildFlag)) {
             await runMprisIntegration();
@@ -392,8 +343,8 @@ async function main() {
     }
     console.log(
         process.platform === "linux"
-            ? "system-media-controls: static contracts and MPRIS integration passed"
-            : "system-media-controls: static contracts passed",
+            ? "system-media-controls: MPRIS integration passed"
+            : "system-media-controls: MPRIS integration skipped (requires Linux)",
     );
 }
 

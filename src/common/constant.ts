@@ -81,7 +81,51 @@ export const qualityText: Record<IMusic.IQualityKey, string> = {
     "master": "无损音质 Master",
 };
 
+/** Local import suffixes supported by Chromium or the Rust audio readers.
+ * Container recognition does not guarantee support for every embedded codec.
+ */
 export const supportLocalMediaType = [
+    ".aac",
+    ".ac3",
+    ".ac4",
+    ".adts",
+    ".aif",
+    ".aifc",
+    ".aiff",
+    ".alac",
+    ".ape",
+    ".av3a",
+    ".caf",
+    ".dff",
+    ".dsf",
+    ".eac3",
+    ".ec3",
+    ".flac",
+    ".m4a",
+    ".m4b",
+    ".m4r",
+    ".mka",
+    ".mkv",
+    ".mov",
+    ".mp1",
+    ".mp2",
+    ".mp3",
+    ".mp4",
+    ".mpa",
+    ".oga",
+    ".ogg",
+    ".opus",
+    ".wav",
+    ".wave",
+    ".weba",
+    ".webm",
+    ".wv",
+];
+
+/** Known download suffixes preserve the original format, including formats
+ * that cannot be imported or decoded locally. This is not a playback allowlist.
+ */
+export const recognizedDownloadMediaExtensions = [
     ".3g2",
     ".3ga",
     ".3gp",
@@ -105,6 +149,7 @@ export const supportLocalMediaType = [
     ".ape",
     ".ast",
     ".au",
+    ".av3a",
     ".brstm",
     ".caf",
     ".dbm",

@@ -1,7 +1,6 @@
 /**
  * 播放音乐
  */
-import { getDefaultAlbumCover } from "@renderer/utils/default-album-cover";
 import nativePlayback from "@shared/native-playback/renderer";
 import type { INativePlaybackSnapshot } from "@shared/native-playback/common";
 import getUrlExt from "@/renderer/utils/get-url-ext";
@@ -81,13 +80,11 @@ class AudioController extends ControllerBase implements IAudioController {
         this.audio.onplaying = () => {
             if (!this.sourceReady || !this.playRequested) return;
             this.playerState = PlayerState.Playing;
-            navigator.mediaSession.playbackState = "playing";
         };
 
         this.audio.onpause = () => {
             if (!this.sourceId) return;
             this.playerState = PlayerState.Paused;
-            navigator.mediaSession.playbackState = "paused";
         };
 
         this.audio.onerror = () => {
@@ -201,7 +198,6 @@ class AudioController extends ControllerBase implements IAudioController {
     private fail(error: unknown) {
         this.audio.pause();
         this.playerState = PlayerState.Paused;
-        navigator.mediaSession.playbackState = "paused";
         this.publishSnapshot(true, { state: "error", error: error instanceof Error ? error.message : String(error) });
         this.onError?.(ErrorReason.EmptyResource, error);
     }
@@ -452,8 +448,6 @@ class AudioController extends ControllerBase implements IAudioController {
         this.playerState = PlayerState.None;
         this.trackSource = null;
         this.musicItem = null;
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = "none";
     }
 
     seekTo(seconds: number): void {
@@ -638,23 +632,9 @@ class AudioController extends ControllerBase implements IAudioController {
     prepareTrack(musicItem: IMusic.IMusicItem) {
         this.musicItem = { ...musicItem };
 
-        // 1. update metadata
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: musicItem.title,
-            artist: musicItem.artist,
-            album: musicItem.album,
-            artwork: [
-                {
-                    src: musicItem.coverImg ?? musicItem.artwork ?? getDefaultAlbumCover(),
-                },
-            ],
-        });
-
-        // 2. reset track
         this.clearTrackSource();
         this.trackSource = null;
         this.playerState = PlayerState.None;
-        navigator.mediaSession.playbackState = "none";
     }
 
     setTrackSource(trackSource: IMusic.IMusicSource, musicItem: IMusic.IMusicItem): void {
@@ -668,10 +648,6 @@ class AudioController extends ControllerBase implements IAudioController {
         this.sourceAbortController = new AbortController();
         this.sourceId = `track-${this.sourceGeneration}-${Date.now()}`;
         this.fallbackAttempted = requiresRustAudio(trackSource);
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: musicItem.title, artist: musicItem.artist, album: musicItem.album,
-            artwork: [{ src: musicItem.coverImg ?? musicItem.artwork ?? getDefaultAlbumCover() }],
-        });
         this.playerState = PlayerState.Buffering;
         void this.activateSource(this.fallbackAttempted);
     }

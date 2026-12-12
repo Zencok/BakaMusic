@@ -1,0 +1,26 @@
+WavPack independent conformance fixtures
+
+These signals were authored synthetically for this repository; no third-party audio was used.
+Encoder and reference decoder: ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
+
+From this fixture directory, run:
+ffmpeg -f lavfi -i "aevalsrc=0.4*sin(1000*t)|0.3*cos(700*t):s=44100:d=1.3" -c:a wavpack -sample_fmt s16p wavpack-stereo.wv
+ffmpeg -f lavfi -i "aevalsrc=0.4*sin(1000*t):s=48000:d=0.08" -c:a wavpack -sample_fmt fltp wavpack-float.wv
+ffmpeg -f lavfi -i "aevalsrc=0.4*sin(1000*t)|0.3*cos(700*t)|0.2*sin(900*t):s=48000:d=0.08:c=3.0" -c:a wavpack -sample_fmt s32p wavpack-multichannel.wv
+ffmpeg -f lavfi -i "aevalsrc=0.4*sin(1000*t):s=48000:d=0.08" -c:a wavpack -sample_fmt s32p -bits_per_raw_sample 24 wavpack-mono.wv
+ffmpeg -f lavfi -i "aevalsrc=0.4*sin(1000*t)|0.3*cos(700*t):s=48000:d=0.08" -c:a wavpack -sample_fmt fltp wavpack-float-stereo.wv
+
+For each name (stereo, float, multichannel, mono, float-stereo), the independent PCM reference is:
+ffmpeg -i wavpack-NAME.wv -f f32le wavpack-NAME.f32
+
+SHA256:
+920c647fd44e6afc2a4c8a14f0c7fd57aac348318ef28c6edf28c60880e0479d  wavpack-float-stereo.f32
+c4f62f9f911614625eab7726c0d947fa14a2b76f9355cca86332bdc3e7b0781b  wavpack-float-stereo.wv
+9bcd82ceab638b6f135ec028766c77ecd7afeeda07b50ddbfed49aee22cffeac  wavpack-float.f32
+a44eed15fa9eebba715fbc911bd0242bc384ceb0d30a82e7a6ffae43d8fa6b8e  wavpack-float.wv
+dfd39780ee091ea32288eeeb9d64c27561f3af51aceb1d396815955045cd444f  wavpack-mono.f32
+bfb36fd0488e912ae8e32522c02afeb33d818dd7ba2af098eb74d9380d6fe112  wavpack-mono.wv
+79b95d189c53349350663bce5a76c4f7875794eff5fa6d5baa78f9598717091f  wavpack-multichannel.f32
+825e16ac78b0602ac3e102f58b1a9c136ac826515ae8873d9b8c131fc806f6dd  wavpack-multichannel.wv
+a035ec7e5e6ea398ac3c735881f049164a530b489f2ac338ebc9780a73be1db9  wavpack-stereo.f32
+96ce33a4869428dcf3ca37b70d2e8dc27c81922850a14d18fa5b012ec9aa7e09  wavpack-stereo.wv

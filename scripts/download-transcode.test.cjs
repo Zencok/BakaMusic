@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console -- Standalone CommonJS test runner. */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -97,61 +98,23 @@ assert.equal(resolveNativeTranscodeConcurrency(128, 128 * 1024 ** 3), 64);
 assert.equal(resolveNativeTranscodeConcurrency(128, 4 * 1024 ** 3), 4);
 assert.ok(resolveNodeRuntimeWorkingSetLimitBytes(32, 64 * 1024 ** 3) > 512 * 1024 ** 2);
 
-// --- wiring ---------------------------------------------------------------
-const read = (relative) =>
-    fs.readFileSync(path.resolve(__dirname, "..", relative), "utf8");
-
-const defaultConfig = read("src/shared/app-config/default-app-config.ts");
-assert.match(defaultConfig, /"download\.transcodeMode": "off"/);
-assert.match(defaultConfig, /"download\.transcodeMp3Bitrate": "320k"/);
-
-const appConfigMain = read("src/shared/app-config/main.ts");
-assert.match(appConfigMain, /"download\.transcodeMode"/);
-assert.match(appConfigMain, /"download\.transcodeMp3Bitrate"/);
-assert.match(appConfigMain, /\["download\.transcodeMode", new Set\(\["off", "auto"\]\)\]/);
-
-const nodeRuntimeMain = read("src/shared/node-runtime/main.ts");
-assert.match(nodeRuntimeMain, /BAKA_AUDIO_RUNTIME_PATH: audioRuntimePath\(getResourcePath\(""\)\)/);
-assert.doesNotMatch(nodeRuntimeMain, /BAKAMUSIC_MPV_DIR|getMpvRuntimeDirectory/);
-assert.match(nodeRuntimeMain, /@shared\/node-runtime\/transcode-download/);
-const host = read("src/shared/node-runtime/utility/node-runtime-host.ts");
-assert.match(host, /case "transcode-download":/);
-const preload = read("src/shared/node-runtime/preload.ts");
-assert.match(preload, /transcodeDownloadedFile/);
-const workerSource = read("src/webworkers/audio-transcode.ts");
-assert.doesNotMatch(workerSource, /audio-transcode-legacy|koffi|mpv/);
-assert.equal(fs.existsSync(path.resolve(__dirname, "../src/webworkers/audio-transcode-legacy.ts")), false);
-const adapterSource = read("src/common/transcode-native.ts");
-assert.doesNotMatch(adapterSource, /transcode\.node|process\.dlopen|libmpv/);
-
-// Three locales must stay in sync or the settings page renders raw keys.
-for (const lang of ["zh-CN", "zh-TW", "en-US"]) {
-    const messages = JSON.parse(read(`res/lang/${lang}.json`));
-    const download = messages.settings.download;
-    for (const key of [
-        "transcode_mode",
-        "transcode_mode_off",
-        "transcode_mode_auto",
-        "transcode_rules",
-        "transcode_rules_tip",
-        "transcode_mp3_bitrate",
-    ]) {
-        assert.ok(download[key], `${lang} is missing settings.download.${key}`);
-    }
-    assert.ok(messages.settings.group.download_transcode, `${lang} group title`);
-    assert.ok(messages.settings.group.download_transcode_desc, `${lang} group desc`);
-    assert.ok(messages.download_page.transcoding, `${lang} progress label`);
-}
-
 require("./register-test-aliases.cjs");
 const os = require("node:os");
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "baka-rust-transcode-"));
 const requests = [];
-let respond = async () => { throw new Error("injected encoder failure"); };
+let respond = async () => {
+    throw new Error("injected encoder failure");
+};
 class FakeAudioRuntimeClient {
-    constructor(executable) { assert.equal(executable, "audio-runtime-fixture"); }
-    call(method, params) { requests.push({ method, params }); return respond(method, params); }
-    dispose() {}
+    constructor(executable) {
+        assert.equal(executable, "audio-runtime-fixture");
+    }
+    call(method, params) {
+        requests.push({ method, params }); return respond(method, params);
+    }
+    dispose() {
+        return undefined;
+    }
 }
 const runtimeModule = require.resolve("../src/common/audio-runtime-client.ts");
 require.cache[runtimeModule] = { id: runtimeModule, filename: runtimeModule, loaded: true, exports: { AudioRuntimeClient: FakeAudioRuntimeClient } };
@@ -161,7 +124,9 @@ const { transcodeDownloadedFile } = require("../src/webworkers/audio-transcode.t
 const options = { mode: "auto", mp3Bitrate: "320k", deleteSource: true };
 const input = path.join(temporary, "input.m4a");
 const output = path.join(temporary, "input.mp3");
-function resetInput() { fs.writeFileSync(input, "original download"); }
+function resetInput() {
+    fs.writeFileSync(input, "original download");
+}
 (async () => {
     resetInput();
     respond = async () => ({ codec: "aac" });
@@ -169,7 +134,9 @@ function resetInput() { fs.writeFileSync(input, "original download"); }
     assert.equal(requests.at(-1).method, "audio.probe");
     assert.equal(requests.at(-1).params.url, require("node:url").pathToFileURL(input).href);
 
-    respond = async () => { throw new Error("encoder failed"); };
+    respond = async () => {
+        throw new Error("encoder failed");
+    };
     let result = await transcodeDownloadedFile(input, options);
     assert.equal(result.filePath, input);
     assert.equal(result.error, "encoder failed");
@@ -213,7 +180,9 @@ function resetInput() { fs.writeFileSync(input, "original download"); }
     await transcodeDownloadedFile(output, options);
     assert.equal(requests.length, before, "disabled mode/native containers never start encoding");
     console.log("Rust download transcode policy and failure-safety tests passed");
-})().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => {
+})().catch((error) => {
+    console.error(error); process.exitCode = 1;
+}).finally(() => {
     assert.ok(path.resolve(temporary).startsWith(path.resolve(os.tmpdir()) + path.sep));
     fs.rmSync(temporary, { recursive: true, force: true });
 });

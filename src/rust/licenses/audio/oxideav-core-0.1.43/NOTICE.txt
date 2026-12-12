@@ -1,0 +1,4 @@
+oxideav-core 0.1.43
+Upstream: https://github.com/OxideAV/oxideav-core
+Distributed source: crates.io oxideav-core 0.1.43, pinned in Cargo.lock.
+See the unmodified accompanying upstream license text.

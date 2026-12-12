@@ -1,0 +1,4 @@
+oxideav-wavpack 0.0.5
+Upstream: https://github.com/OxideAV/oxideav-wavpack
+Distributed source: crates.io oxideav-wavpack 0.0.5, pinned in Cargo.lock.
+See the unmodified accompanying upstream license text.

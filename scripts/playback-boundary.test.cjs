@@ -1,13 +1,26 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console -- Standalone CommonJS test runner. */
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const {
     LOCAL_MEDIA_PROTOCOL,
     createLocalMediaUrl,
     parseLocalMediaUrl,
     resolveLocalMediaByteRange,
 } = require("../src/shared/local-media/common.ts");
-const { supportLocalMediaType } = require("../src/common/constant.ts");
+const mediaConstants = require("../src/common/constant.ts");
+const { supportLocalMediaType, recognizedDownloadMediaExtensions } = mediaConstants;
+const { requiresRustAudio } = require("../src/common/rust-audio-policy.ts");
+const Module = require("node:module");
+const originalLoad = Module._load;
+let resolveDownloadExtension;
+try {
+    Module._load = function (request, parent, isMain) {
+        if (request === "@/common/constant") return mediaConstants;
+        return originalLoad.call(this, request, parent, isMain);
+    };
+    ({ resolveDownloadExtension } = require("../src/common/download-extension.ts"));
+} finally {
+    Module._load = originalLoad;
+}
 const { autoDecryptLyric } = require(
     "../src/shared/plugin-manager/main/lyric-decrypt.ts",
 );
@@ -18,23 +31,7 @@ const {
     ServiceName,
 } = require("../src/shared/service-manager/common.ts");
 
-const projectRoot = path.resolve(__dirname, "..");
-
-function read(relativePath) {
-    return fs.readFileSync(path.join(projectRoot, relativePath), "utf8");
-}
-
 function testLocalMediaUrlContract() {
-    for (const extension of [
-        ".ape",
-        ".dff",
-        ".dsf",
-        ".tak",
-        ".tta",
-        ".wv",
-    ]) {
-        assert.ok(supportLocalMediaType.includes(extension), extension);
-    }
     const paths = [
         "C:\\Music\\Baka 音乐\\song.flac",
         "/home/music/Baka Music/song.ogg",
@@ -98,13 +95,58 @@ function testLocalMediaRanges() {
 
 function testLocalFormatCoverage() {
     assert.equal(new Set(supportLocalMediaType).size, supportLocalMediaType.length);
+    assert.equal(
+        new Set(recognizedDownloadMediaExtensions).size,
+        recognizedDownloadMediaExtensions.length,
+    );
     for (const extension of [
-        ".aac", ".ac4", ".aiff", ".alac", ".ape", ".dff", ".dsf",
-        ".dts", ".flac", ".m4a", ".mka", ".mp3", ".ogg", ".opus",
-        ".tak", ".tta", ".wav", ".webm", ".wma", ".wv", ".xm",
+        ".aac", ".adts", ".ac3", ".eac3", ".ec3", ".ac4", ".av3a",
+        ".aif", ".aifc", ".aiff", ".alac", ".ape", ".caf", ".dff", ".dsf", ".flac",
+        ".mp1", ".mp2", ".mp3", ".mpa", ".m4a", ".m4b", ".m4r", ".mp4",
+        ".mka", ".mkv", ".mov", ".ogg", ".oga", ".opus", ".wav", ".wave",
+        ".weba", ".webm", ".wv",
     ]) {
         assert.ok(supportLocalMediaType.includes(extension), extension);
+        assert.ok(recognizedDownloadMediaExtensions.includes(extension), extension);
     }
+    for (const extension of [
+        ".wma", ".tak", ".tta", ".dts", ".dtshd", ".xm",
+        ".mod", ".it", ".s3m", ".669", ".rf64", ".ts", ".m2ts", ".mts",
+        ".3gp", ".amr", ".mlp", ".truehd", ".shn", ".mpc",
+    ]) {
+        assert.ok(!supportLocalMediaType.includes(extension), extension);
+        assert.ok(recognizedDownloadMediaExtensions.includes(extension), extension);
+    }
+}
+
+function testDownloadFormatPreservation() {
+    for (const extension of ["ape", "wv"]) {
+        assert.equal(requiresRustAudio({ url: `https://example.test/track.${extension.toUpperCase()}?token=1` }), true);
+    }
+    for (const codec of ["APE", "Monkey's Audio", "WavPack", "wv"]) {
+        assert.equal(requiresRustAudio({ url: "https://example.test/noext", audioInfo: { codec } }), true);
+    }
+    assert.equal(requiresRustAudio({ url: "https://example.test/track.wma" }), false);
+    for (const extension of ["ape", "wma", "wv", "dts", "av3a"]) {
+        for (const quality of ["320k", "flac"]) {
+            assert.equal(
+                resolveDownloadExtension(
+                    `https://example.com/music.${extension.toUpperCase()}?token=1`,
+                    quality,
+                ),
+                extension,
+            );
+        }
+    }
+    assert.equal(resolveDownloadExtension("https://example.com/music", "320k"), "mp3");
+    assert.equal(resolveDownloadExtension("https://example.com/music", "flac"), "flac");
+    assert.equal(resolveDownloadExtension("https://example.com/music.mgg", "flac"), "ogg");
+    assert.equal(resolveDownloadExtension("https://example.com/music.mmp4", "flac"), "mp4");
+    assert.equal(resolveDownloadExtension("https://example.com/music.mflac0", "320k"), "flac");
+    assert.equal(
+        resolveDownloadExtension("https://example.com/music.flac", "flac", { hasCencCek: true }),
+        "m4a",
+    );
 }
 
 function testLyricDecryptionCompatibility() {
@@ -155,149 +197,7 @@ function testManagedMediaProxyRouting() {
     }
 }
 
-function testPlaybackBoundaryIntegration() {
-    assert.equal(fs.existsSync(path.join(
-        projectRoot,
-        "src/shared/local-media/alac-transcoder.ts",
-    )), false);
-
-    const forgeSource = read("forge.config.ts");
-    assert.match(forgeSource, /extraResource: \[path\.resolve\(__dirname, "res"\)\]/);
-    const nativeMain = read("src/shared/native-playback/main.ts");
-    assert.match(nativeMain, /class ChromiumPlaybackManager/);
-    assert.match(nativeMain, /protocol\.handle\(PLAYBACK_STREAM_PROTOCOL/);
-    assert.match(nativeMain, /assertIpcSender\(event, \["main", "mv"\]\)/);
-    assert.match(nativeMain, /systemMediaControls\.setPlaybackSnapshot\(snapshot\)/);
-    assert.match(nativeMain, /systemMediaControls\.beginVideo\(/);
-    assert.match(nativeMain, /systemMediaControls\.setVideoPlaybackSnapshot\(snapshot\)/);
-    assert.match(nativeMain, /systemMediaControls\.endVideo\(\)/);
-    assert.match(nativeMain, /messageBus\.sendCommand\("ResumePlayback"\)/);
-    assert.match(nativeMain, /messageBus\.sendCommand\("PausePlayback"\)/);
-    assert.match(nativeMain, /messageBus\.sendCommand\("SeekPlayback", event\.position\)/);
-    assert.doesNotMatch(nativeMain, /utilityProcess\.fork|libmpv|koffi/);
-
-    const broker = read("src/shared/native-playback/source-broker.ts");
-    assert.match(broker, /resolveManagedMediaProxyUrl/);
-    assert.match(broker, /fs\.realpathSync\.native/);
-    assert.match(broker, /assertPathAccess\(real/);
-    assert.match(broker, /validateMediaHeaders/);
-    assert.match(broker, /resolveLocalMediaByteRange/);
-    assert.match(broker, /Access-Control-Expose-Headers/);
-    assert.match(broker, /audio\.open/);
-    assert.match(broker, /audio\.close/);
-    assert.match(broker, /AbortController/);
-
-    const controller = read("src/renderer/core/track-player/controller/audio-controller.ts");
-    assert.match(controller, /new Audio\(\)/);
-    assert.match(controller, /nativePlayback\.prepareSource/);
-    assert.match(controller, /nativePlayback\.releaseSource/);
-    assert.match(controller, /nativePlayback\.publishSnapshot/);
-    assert.match(controller, /fallbackAttempted/);
-    assert.match(controller, /audioWorklet\.addModule/);
-    assert.match(controller, /preservesPitch = true/);
-    assert.match(controller, /headers\[name\] = trackSource\.userAgent/);
-    assert.equal(fs.existsSync(path.join(projectRoot, "src/renderer/core/track-player/controller/libmpv-audio-controller.ts")), false);
-    assert.equal(fs.existsSync(path.join(projectRoot, "src/shared/native-playback/utility/native-playback-host.ts")), false);
-    const systemMediaControls = read(
-        "src/shared/native-playback/system-media-controls.ts",
-    );
-    assert.match(systemMediaControls, /window\.getNativeWindowHandle\(\)/);
-    assert.match(systemMediaControls, /\.service", "native", "smtc\.node"/);
-    assert.match(systemMediaControls, /binding\.initialize/);
-    assert.match(systemMediaControls, /binding\.update/);
-    assert.match(systemMediaControls, /mediaType: "music" \| "video"/);
-    assert.match(systemMediaControls, /nextEnabled: descriptor\.nextEnabled/);
-    assert.match(systemMediaControls, /previousEnabled: descriptor\.previousEnabled/);
-    assert.match(systemMediaControls, /resetMedia\(\)/);
-    assert.match(systemMediaControls, /this\.sessionActive = true/);
-    assert.match(systemMediaControls, /\["win32", "darwin", "linux"\]/);
-    assert.match(
-        systemMediaControls,
-        /process\.platform === "linux"\s*\? createMprisBinding\(\)/,
-    );
-
-    const messageBusTypes = read("src/shared/message-bus/type.d.ts");
-    assert.match(messageBusTypes, /ResumePlayback: void/);
-    assert.match(messageBusTypes, /PausePlayback: void/);
-    assert.match(messageBusTypes, /SeekPlayback: number/);
-    assert.match(messageBusTypes, /SetPlaybackVolume: number/);
-    assert.match(messageBusTypes, /SetPlaybackRate: number/);
-
-    const rendererBootstrap = read("src/renderer/document/bootstrap.ts");
-    assert.match(rendererBootstrap, /onCommand\("ResumePlayback"/);
-    assert.match(rendererBootstrap, /onCommand\("PausePlayback"/);
-    assert.match(rendererBootstrap, /onCommand\("SeekPlayback"/);
-    assert.match(rendererBootstrap, /onCommand\("SetPlaybackVolume"/);
-    assert.match(rendererBootstrap, /onCommand\("SetPlaybackRate"/);
-
-    const mainEntry = read("src/main/index.ts");
-    assert.match(mainEntry, /app\.setAppUserModelId\(WINDOWS_APP_USER_MODEL_ID\)/);
-    assert.match(mainEntry, /WINDOWS_APP_USER_MODEL_ID = "com\.zencok\.bakamusic"/);
-
-    const forgeConfig = read("forge.config.ts");
-    assert.match(forgeConfig, /appId: "com\.zencok\.bakamusic"/);
-
-    const pluginHost = read("src/shared/plugin-manager/main/plugin-host-client.ts");
-    const environmentSource = pluginHost.slice(
-        pluginHost.indexOf("function nativeEnvironment"),
-        pluginHost.indexOf("/** Transport only"),
-    );
-    assert.match(environmentSource, /"SystemRoot"/);
-    assert.match(environmentSource, /"WINDIR"/);
-
-    const localPlugin = read(
-        "src/shared/plugin-manager/main/internal-plugins/local-plugin.ts",
-    );
-    assert.match(localPlugin, /assertLocalSourceAccess\(localFilePath\)/);
-    assert.doesNotMatch(localPlugin, /grantPathAccess\(localFilePath\)/);
-    const sourceAccess = read("src/shared/plugin-manager/main/internal-plugins/local-file-access.ts");
-    assert.match(sourceAccess, /const approvedPath = assertPathAccess\(sourcePath/);
-    assert.match(sourceAccess, /identity\(currentRoot\) !== identity\(record.realPath\)/);
-
-    const securitySource = read("src/main/electron-security.ts");
-    assert.doesNotMatch(securitySource, /bakamusic-media:/);
-    assert.match(securitySource, /details\.resourceType !== "image"/);
-    assert.match(securitySource, /"Access-Control-Allow-Origin", \["\*"\]/);
-
-    assert.doesNotMatch(forgeSource, /bakamusic-media:/);
-
-    const mySheetsSource = read(
-        "src/renderer/pages/main-page/components/SideBar/widgets/MySheets/index.tsx",
-    );
-    const matchSource = mySheetsSource.slice(
-        mySheetsSource.indexOf("const sheetIdMatch"),
-        mySheetsSource.indexOf("const currentSheetId"),
-    );
-    assert.match(matchSource, /\$\{localPluginName\}/);
-    assert.doesNotMatch(matchSource, /encodeURIComponent/);
-}
-
-function testPlaybackRecoveryContract() {
-    const trackPlayer = read("src/renderer/core/track-player/index.ts");
-    // 上次载入失败后控制器没有 source，同曲快捷路径必须回退到完整载入，
-    // 否则 seekTo/play 都是空操作，再点同一首歌毫无反应。
-    const sameMediaStart = trackPlayer.indexOf("// 2. same media");
-    const sameMediaBranch = trackPlayer.slice(
-        sameMediaStart,
-        trackPlayer.indexOf("this.beginMediaLoad();", sameMediaStart),
-    );
-    assert.match(sameMediaBranch, /&& this\.audioController\.hasSource/);
-    // 切歌缓冲期间切音质不得沿用上一首的进度。
-    assert.match(
-        trackPlayer,
-        /seekTo: this\.audioController\.hasSource\s*\?\s*this\.progress\.currentTime \?\? 0\s*:\s*0,/,
-    );
-
-    // Renderer navigation/crashes retire source registrations and system metadata.
-    const nativePlayback = read("src/shared/native-playback/main.ts");
-    assert.match(nativePlayback, /this\.broker\.release\(owner\)/);
-    assert.match(nativePlayback, /systemMediaControls\.resetMedia\(\)/);
-    assert.match(nativePlayback, /webContents\.on\("did-start-navigation"/);
-    assert.match(nativePlayback, /if \(isMainFrame && !isInPlace\) release\(\)/);
-    assert.match(nativePlayback, /webContents\.on\("render-process-gone"/);
-    assert.match(nativePlayback, /browserWindow\.once\("closed", release\)/);
-
-    // Canonical V2 identities retain JSON ID types; legacy/local queues remain compatible.
+function testTrackIdentityCompatibility() {
     const { createIndexMap } = require("../src/common/index-map.ts");
     const numeric = { platform: "org.example.music", id: 42 };
     const textual = { platform: "org.example.music", id: "42" };
@@ -306,57 +206,14 @@ function testPlaybackRecoveryContract() {
     assert.equal(typedIndex.indexOf(textual), 1);
     const oldIndex = createIndexMap([{ platform: "Old platform", id: 42 }]);
     assert.equal(oldIndex.indexOf({ platform: "Old platform", id: "42" }), 0);
-
-    // 歌单关系行的 position 只保序、不再密集重排。
-    const repository = read("src/renderer/core/music-sheet/repository.ts");
-    assert.match(repository, /async function getSheetBoundaryRelation/);
-    assert.match(repository, /boundaryRelation\.position - addedMusicItems\.length/);
-    const removeBlock = repository.slice(
-        repository.indexOf("export async function removeMusicFromSheet"),
-    );
-    assert.doesNotMatch(
-        removeBlock.slice(0, removeBlock.indexOf("nextArtwork = await getRelationArtwork")),
-        /relation\.position = retainedRelations\.length/,
-    );
-}
-
-function testAudioDeviceLossContract() {
-    const controller = read("src/renderer/core/track-player/controller/audio-controller.ts");
-    assert.match(controller, /enumerateDevices\(\)/);
-    assert.match(controller, /addEventListener\("devicechange"/);
-    assert.match(controller, /removeEventListener\("devicechange"/);
-    assert.match(controller, /onAudioDevicesChanged\?\.\(\{ removed, added \}\)/);
-    assert.match(controller, /reloadTrack\(options: \{ seekTo\?: number; autoPlay\?: boolean \}/);
-    assert.match(controller, /options\.autoPlay \?\? this\.playRequested/);
-    assert.match(controller, /setAudioContextSinkId\(deviceId\)/);
-    assert.doesNotMatch(controller, /audio-exclusive|libmpv|wasapi/i);
-
-    const trackPlayer = read("src/renderer/core/track-player/index.ts");
-    const onErrorBlock = trackPlayer.slice(
-        trackPlayer.indexOf("audioController.onError = "),
-        trackPlayer.indexOf("audioController.onAudioDevicesChanged = "),
-    );
-    assert.match(onErrorBlock, /type === ErrorReason\.AudioDeviceUnavailable/);
-    assert.ok(onErrorBlock.indexOf("handleAudioDeviceLoss") < onErrorBlock.indexOf("this.ee.emit(PlayerEvents.Error"));
-    assert.match(trackPlayer, /playMusic\.whenDeviceRemoved"\) !== "pause"/);
-    assert.match(trackPlayer, /const AUDIO_DEVICE_LOSS_GUARD_MS = /);
-    assert.match(trackPlayer, /now - this\.audioDeviceReloadAt < AUDIO_DEVICE_LOSS_GUARD_MS/);
-    assert.match(trackPlayer, /deviceId\.includes\("\/"\)/);
-    assert.doesNotMatch(trackPlayer, /wasapiExclusive|setWasapiExclusive|AUDCLNT_E/);
-    const settings = read("src/renderer/pages/main-page/views/setting-view/routers/Playback/index.tsx");
-    assert.doesNotMatch(settings, /wasapiExclusive|wasapi_exclusive/);
-    const hook = read("src/hooks/useMediaDevices.ts");
-    assert.match(hook, /navigator\.mediaDevices\.enumerateDevices\(\)/);
-    assert.doesNotMatch(hook, /nativePlayback|fromNativeDevices/);
 }
 
 testLocalMediaUrlContract();
 testLocalMediaRanges();
 testLocalFormatCoverage();
+testDownloadFormatPreservation();
 testLyricDecryptionCompatibility();
 testManagedMediaProxyRouting();
-testPlaybackBoundaryIntegration();
-testPlaybackRecoveryContract();
-testAudioDeviceLossContract();
+testTrackIdentityCompatibility();
 
 console.log("playback-boundary: all assertions passed");

@@ -1,0 +1,15 @@
+Generated test audio: 440 Hz synthetic sine, 0.08 seconds, stereo.
+No third-party music or recordings are included.
+
+All fixtures generated with FFmpeg using the equivalent argument array:
+ffmpeg -v error -f lavfi -i sine=frequency=440:duration=0.08 -ac 2 -c:a CODEC -metadata artist=A -metadata album=Original tone.EXT -y
+
+EXT / CODEC:
+mp3 / libmp3lame
+flac / flac
+m4a / alac
+ogg / libvorbis
+opus / libopus
+
+WMA fixture command:
+ffmpeg -v error -f lavfi -i sine=frequency=440:duration=0.08 -ac 2 -c:a wmav2 -metadata "title=ASF title" -metadata "artist=ASF artist" -metadata "album=ASF album" -metadata "album_artist=ASF album artist" -metadata "lyrics=[00:00]ASF lyric" tone.wma -y

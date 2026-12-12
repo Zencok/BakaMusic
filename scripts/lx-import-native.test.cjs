@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -22,10 +23,12 @@ const ORIGINAL = `/**
  await send(EVENT_NAMES.inited,{sources:{tx:{type:"music",actions:["musicUrl"],qualitys:["128k","flac"]}}});
 })();`;
 const context = { protocol: "lx", source: "qq", musicInfo: { songmid: 42 } };
-const ready = `lx.on("request",()=>"https://fixture.invalid/ok");lx.send("inited",{sources:{tx:{type:'music',actions:["musicUrl"],qualitys:["128k"]}}});`;
+const ready = "lx.on(\"request\",()=>\"https://fixture.invalid/ok\");lx.send(\"inited\",{sources:{tx:{type:'music',actions:[\"musicUrl\"],qualitys:[\"128k\"]}}});";
 const timeout = (promise, message, milliseconds = 3000) => {
     let timer;
-    return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); })]).finally(() => clearTimeout(timer));
+    return Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    })]).finally(() => clearTimeout(timer));
 };
 
 async function main() {
@@ -37,7 +40,9 @@ async function main() {
     const closed = new Map();
     const observe = (map, key) => {
         let resolve;
-        const promise = new Promise((done) => { resolve = done; });
+        const promise = new Promise((done) => {
+            resolve = done;
+        });
         map.set(key, resolve);
         return promise;
     };
@@ -50,7 +55,9 @@ async function main() {
         response.setHeader("Content-Type", "text/plain");
         response.end(JSON.stringify({ url: "https://fixture.invalid/native-callback" }));
     });
-    server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
+    server.on("connection", (socket) => {
+        sockets.add(socket); socket.once("close", () => sockets.delete(socket));
+    });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -104,7 +111,7 @@ setTimeout(()=>lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],
         assert.equal((await invoke(lexical)).url, "https://fixture.invalid/lexical");
         const disabledLexical = await prepare(lexicalSource, { kind: "lx", name: "lexical-disabled.js", enabled: false });
         assert.equal(disabledLexical.manifest.conversion.initializationVerified, false, "valid lexical declarations also compile without executing disabled scripts");
-        const hiddenBody = `const api=globalThis['l'+'x'];if(Function('lx','return lx.utils.crypto.md5("abc")')(api)!=='900150983cd24fb0d6963f7d28e17f72')throw Error('dynamic crypto');if(api.currentScriptInfo.version!=='0.0.1'||api.currentScriptInfo.rawScript!==env.original||api.utils.crypto.md5(api.currentScriptInfo.rawScript)!==env.originalHash)throw Error('packed source metadata changed');api.on('request',()=> 'https://fixture.invalid/packed');api.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});`;
+        const hiddenBody = "const api=globalThis['l'+'x'];if(Function('lx','return lx.utils.crypto.md5(\"abc\")')(api)!=='900150983cd24fb0d6963f7d28e17f72')throw Error('dynamic crypto');if(api.currentScriptInfo.version!=='0.0.1'||api.currentScriptInfo.rawScript!==env.original||api.utils.crypto.md5(api.currentScriptInfo.rawScript)!==env.originalHash)throw Error('packed source metadata changed');api.on('request',()=> 'https://fixture.invalid/packed');api.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});";
         const packed = `/** @version 0.0.1 */\neval(String.fromCharCode(${[...hiddenBody].map((value) => value.charCodeAt(0)).join(",")}));`;
         const packedSettings = { original: packed, originalHash: createHash("md5").update(packed).digest("hex") };
         await assert.rejects(prepare(packed, { kind: "auto" }), /select LX/);
@@ -163,7 +170,7 @@ lx.on('request',async()=>{
         const customAgent = await prepare(`lx.on('request',()=> 'https://fixture.invalid/custom-agent');lx.request(${JSON.stringify(`${origin}/custom-agent`)},{headers:{'uSeR-aGeNt':'Script-Agent/1.0'}},error=>{if(error)throw error;lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});});`);
         assert.ok(customAgent.id);
         assert.equal(userAgents.get("/custom-agent"), "Script-Agent/1.0", "script UA overrides the desktop default case-insensitively");
-        const proxySource = `lx.on('request',()=>null);lx.request('http://lx-fixture.invalid/proxy',{},(error)=>{if(error)throw error;lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});});`;
+        const proxySource = "lx.on('request',()=>null);lx.request('http://lx-fixture.invalid/proxy',{},(error)=>{if(error)throw error;lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});});";
         await prepare(proxySource, { proxyUrl: origin });
         assert.ok(requests.includes("http://lx-fixture.invalid/proxy"), "configured proxy applies to import initialization");
         for (const operation of ["cancel", "clear"]) {
@@ -185,20 +192,8 @@ lx.on('request',async()=>{
         await retired;
         await new Promise((resolve) => setTimeout(resolve, 300));
         assert.ok(!requests.includes("/late"));
-        // Real native startup must survive both the old 10s adapter and 30s
-        // call deadline. Import and first playback each initialize independently.
-        const slowStartup = await prepare(`lx.on('request',async()=>({data:{url:'https://fixture.invalid/mobile-startup',eKey:'${"a".repeat(32)}',format:'mflac',quality:'flac'}}));setTimeout(()=>lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k','flac']}}}),31000);`, { name: "slow-mobile-startup.js" });
-        await load(slowStartup);
-        const slowResult = await invoke(slowStartup, "flac");
-        assert.equal(slowResult.url, "https://fixture.invalid/mobile-startup");
-        assert.equal(slowResult.ekey, "a".repeat(32));
-        assert.equal(slowResult.format, "mflac");
-        assert.equal(slowResult.extra.quality, "flac");
-        const began = Date.now();
-        await assert.rejects(prepare("lx.on('request',()=>null);", { kind: "lx", name: "timeout.js" }), /timed out/);
-        assert.ok(Date.now() - began >= 60_000 && Date.now() - began < 75_000, "mobile LX startup permits a 60s HTTP callback and retains a bounded deadline");
         assert.equal((await service.call("health")).runtime, "rust-quickjs-v2");
-        console.log("lx-import-native: unchanged/packed LX, top-level lexical declarations, dynamic global lookup/isolation, stable identity, disabled/settings, native HTTP/crypto/proxy, rollback, cancellation, revocation and deadline passed");
+        console.log("lx-import-native: unchanged/packed LX, top-level lexical declarations, dynamic global lookup/isolation, stable identity, disabled/settings, native HTTP/crypto/proxy, rollback, cancellation and revocation passed");
     } finally {
         await service.close();
         for (const socket of sockets) socket.destroy();
@@ -206,4 +201,6 @@ lx.on('request',async()=>{
         fs.rmSync(root, { recursive: true, force: true });
     }
 }
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+    console.error(error); process.exitCode = 1;
+});

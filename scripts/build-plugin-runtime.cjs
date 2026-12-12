@@ -20,18 +20,9 @@ async function prunePackagedRuntime(buildPath, platform, arch) {
     if (!path.resolve(resources).startsWith(`${stagedRoot}${path.sep}`)) {
         throw new Error("Packaged resources must stay inside the staging directory");
     }
-    // Remove retired engines only from Forge's staged resource copy. Local
-    // generated assets remain available to independent native checkouts.
+    // Retired media engines and custom addons must never enter release resources.
     await fs.promises.rm(path.join(resources, "res", ".runtime", "mpv"), { recursive: true, force: true });
-    const pruneTranscode = async (directory) => {
-        if (!fs.existsSync(directory)) return;
-        for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
-            const filename = path.join(directory, entry.name);
-            if (entry.isDirectory()) await pruneTranscode(filename);
-            else if (entry.name === "transcode.node") await fs.promises.rm(filename, { force: true });
-        }
-    };
-    await pruneTranscode(path.join(resources, "res", ".service", "native"));
+    await fs.promises.rm(path.join(resources, "res", ".service", "native"), { recursive: true, force: true });
     const runtimeRoot = path.join(resources, "res", ".service", "plugin-v2");
     const target = `${runtimePlatform}-${arch}`;
     const binary = `baka-plugin-runtime${runtimePlatform === "win32" ? ".exe" : ""}`;

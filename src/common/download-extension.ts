@@ -1,4 +1,4 @@
-import { supportLocalMediaType } from "@/common/constant";
+import { recognizedDownloadMediaExtensions } from "@/common/constant";
 
 /**
  * Download file extension resolution — aligned with MusicFree
@@ -10,16 +10,17 @@ import { supportLocalMediaType } from "@/common/constant";
  *    - `.mgg` → `ogg`
  *    - `.mmp4` → `mp4`
  *    - `.mflac` / `.mflac0` → `flac`
- * 3. 其它平台：优先信任返回 URL 的**真实**后缀（须在 supportLocalMediaType 内）
+ * 3. 其它平台：优先信任返回 URL 的**真实**后缀（须在 recognizedDownloadMediaExtensions 内）
  * 4. URL 无可用后缀时才用音质兜底：128k/192k/320k → mp3，其余 → flac
  *
  * Note: MusicFree `getExtensionName` defaults to "mp3" when missing, which
  * makes the quality fallback dead. We only treat a suffix as present when the
- * path actually contains one (then still require supportLocalMediaType).
+ * path actually contains one (then still require recognizedDownloadMediaExtensions).
+ * Download suffix recognition does not imply local import/playback support.
  */
 
-const supportLocalExtSet = new Set(
-    supportLocalMediaType.map((ext) => ext.toLowerCase()),
+const recognizedDownloadExtSet = new Set(
+    recognizedDownloadMediaExtensions.map((ext) => ext.toLowerCase()),
 );
 
 /**
@@ -77,10 +78,10 @@ export function resolveDownloadExtension(
         return "flac";
     }
 
-    // 3. Prefer real URL extension when it is a known audio container
+    // 3. Preserve recognized media suffixes regardless of local decoder support.
     //    (covers mflac-proxy rewritten `.../token.flac` and plain CDN `.../a.ape`)
     const urlExtension = tryGetExtensionNameFromUrl(url);
-    if (urlExtension && supportLocalExtSet.has(`.${urlExtension}`)) {
+    if (urlExtension && recognizedDownloadExtSet.has(`.${urlExtension}`)) {
         return urlExtension;
     }
 

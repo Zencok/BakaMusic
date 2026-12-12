@@ -1,4 +1,8 @@
 import BoundedLruCache, { estimateStringBytes } from "./bounded-lru-cache";
+import processArtwork, {
+    loadArtworkImage,
+    releaseArtworkImage,
+} from "./artwork-processing-queue";
 
 const MAX_ARTWORK_NORMALIZE_CACHE_SIZE = 80;
 const MAX_ARTWORK_NORMALIZE_CACHE_BYTES = 32 * 1024 * 1024;
@@ -36,26 +40,15 @@ function setCachedArtwork(
     artworkNormalizeCache.set(cacheKey, value, estimatedBytes);
 }
 
-function loadImage(src: string) {
-    return new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.decoding = "async";
-        if (/^https?:\/\//i.test(src)) {
-            image.crossOrigin = "anonymous";
-            image.referrerPolicy = "no-referrer";
-        }
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = src;
-    });
-}
-
 /**
  * Keep network artwork as-is and only trim transparent margins on data URLs.
  * The output canvas keeps the trimmed source dimensions instead of applying a
  * fixed 256px cap, so artwork is never downsampled by the renderer.
  */
-export default async function normalizeArtworkDisplaySrc(src?: string) {
+export default async function normalizeArtworkDisplaySrc(
+    src?: string,
+    signal?: AbortSignal,
+) {
     if (
         !src ||
         !src.startsWith("data:image/") ||
@@ -64,21 +57,27 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
         return src;
     }
 
+    // JPEG cannot have transparent margins. Require its signature as well as MIME.
+    if (/^data:image\/jpe?g;base64,\/9j\//i.test(src)) {
+        return src;
+    }
+
     const cacheKey = getArtworkCacheKey(src);
     const cached = getCachedArtwork(cacheKey);
     if (typeof cached === "string") {
         return cached;
     }
-    if (cached) {
+    if (cached && !signal) {
         return cached;
     }
 
-    const task = (async () => {
+    let failed = false;
+    const task = processArtwork(async () => {
         let analysisCanvas: HTMLCanvasElement | null = null;
         let outputCanvas: HTMLCanvasElement | null = null;
         let image: HTMLImageElement | null = null;
         try {
-            image = await loadImage(src);
+            image = await loadArtworkImage(src, signal);
             const width = image.naturalWidth;
             const height = image.naturalHeight;
 
@@ -213,6 +212,7 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
 
             return result;
         } catch {
+            failed = true;
             return src;
         } finally {
             // Ensure canvas buffers are released even on error paths
@@ -226,19 +226,32 @@ export default async function normalizeArtworkDisplaySrc(src?: string) {
             }
             // Release decoded image bitmap from native memory
             if (image) {
-                image.src = "";
-                image.onload = null;
-                image.onerror = null;
+                releaseArtworkImage(image);
             }
         }
-    })();
+    }, {
+        retainedBytes: estimateStringBytes(src),
+        signal,
+        fallback: () => {
+            failed = true;
+            return src;
+        },
+    });
 
-    setCachedArtwork(
-        cacheKey,
-        task,
-        Math.min(estimateStringBytes(src), MAX_ARTWORK_NORMALIZE_CACHE_BYTES),
-    );
+    if (!signal) {
+        setCachedArtwork(
+            cacheKey,
+            task,
+            Math.min(estimateStringBytes(src), MAX_ARTWORK_NORMALIZE_CACHE_BYTES),
+        );
+    }
     const result = await task;
-    setCachedArtwork(cacheKey, result, estimateStringBytes(result));
+    // Failed/pressure fallbacks must remain retryable after resources are available.
+    if (!signal && artworkNormalizeCache.get(cacheKey) === task) {
+        artworkNormalizeCache.delete(cacheKey);
+    }
+    if (!failed && !signal?.aborted) {
+        setCachedArtwork(cacheKey, result, estimateStringBytes(result));
+    }
     return result;
 }

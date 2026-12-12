@@ -4,7 +4,10 @@ import type { AmlLyricLineTiming, IBakaAmlLyricLine } from "@/common/amll-lyric"
 import { DomLyricPlayer } from "@amll-core/lyric-player/dom/index";
 import { MaskObsceneWordsMode } from "@amll-core/lyric-player/index";
 import type { LyricLine } from "@amll-core/interfaces";
-import { settlePausedLyricLayout, shouldRunLyricAnimation } from "./animation-state";
+import { createLyricFrameClock, settlePausedLyricLayout, shouldRunLyricAnimation } from "./animation-state";
+import { createLinePlayStateSynchronizer } from "./line-play-state";
+import { disposeLyricPlayer, LyricResourceCache } from "./resource-cache";
+import { observeLyricAnimationBudget } from "./animation-budget";
 
 interface IAppleMusicLyricPlayerProps {
     active?: boolean;
@@ -43,14 +46,14 @@ interface IAmlLineClickEvent extends Event {
     };
 }
 
-type LyricLinePlayState = "played" | "current" | "future";
-
 interface IAmlLyricLineObject {
     getLine: () => LyricLine;
     getElement: () => HTMLElement;
+    teardownContent: () => void;
 }
 
 interface IAmlLyricLineGroup {
+    element: HTMLElement;
     mainLine: IAmlLyricLineObject;
     bgLine?: IAmlLyricLineObject;
 }
@@ -63,6 +66,11 @@ function getLyricLineTiming(line: LyricLine): AmlLyricLineTiming {
     return (line as IBakaAmlLyricLine).__bakaTiming ?? "line";
 }
 
+const linePlayStateSynchronizers = new WeakMap<
+    DomLyricPlayer,
+    ReturnType<typeof createLinePlayStateSynchronizer<LyricLine>>
+>();
+
 function syncLyricLinePlayState(
     player: DomLyricPlayer | null,
     currentTimeMs: number,
@@ -71,36 +79,27 @@ function syncLyricLinePlayState(
     if (!enabled || !player) {
         return;
     }
-
-    const lineObjects = (player as unknown as IAmlLyricPlayerWithLineGroups)
-        .currentLyricGroups
-        ?.flatMap((group) => (
-            group.bgLine ? [group.mainLine, group.bgLine] : [group.mainLine]
-        ));
-    if (!lineObjects?.length) {
-        return;
+    let synchronize = linePlayStateSynchronizers.get(player);
+    if (!synchronize) {
+        synchronize = createLinePlayStateSynchronizer(getLyricLineTiming);
+        linePlayStateSynchronizers.set(player, synchronize);
     }
+    synchronize(
+        (player as unknown as IAmlLyricPlayerWithLineGroups).currentLyricGroups,
+        currentTimeMs,
+    );
+}
 
-    lineObjects.forEach((lineObject) => {
-        const line = lineObject.getLine();
-        let playState: LyricLinePlayState = "future";
-
-        if (line.endTime <= currentTimeMs) {
-            playState = "played";
-        } else if (line.startTime <= currentTimeMs && line.endTime > currentTimeMs) {
-            playState = "current";
-        }
-
-        const element = lineObject.getElement();
-        const timing = getLyricLineTiming(line);
-
-        if (element.dataset.lyricPlayState !== playState) {
-            element.dataset.lyricPlayState = playState;
-        }
-        if (element.dataset.lyricTiming !== timing) {
-            element.dataset.lyricTiming = timing;
-        }
-    });
+function pruneLyricResources(
+    player: DomLyricPlayer,
+    cache: LyricResourceCache,
+    now: number,
+    force = false,
+) {
+    const groups = (player as unknown as IAmlLyricPlayerWithLineGroups).currentLyricGroups;
+    if (groups) {
+        cache.prune(groups, now, force);
+    }
 }
 
 export default function AppleMusicLyricPlayer({
@@ -130,7 +129,7 @@ export default function AppleMusicLyricPlayer({
     const stageRef = useRef<HTMLDivElement>(null);
     const playerRef = useRef<DomLyricPlayer | null>(null);
     const rafRef = useRef(0);
-    const lastFrameTimeRef = useRef(0);
+    const resourceCache = useMemo(() => new LyricResourceCache(), []);
     const anchorTimeRef = useRef(currentTimeMs);
     const anchorFrameTimeRef = useRef(0);
     const lastSyncedTimeRef = useRef(currentTimeMs);
@@ -148,6 +147,7 @@ export default function AppleMusicLyricPlayer({
     lyricLinesRef.current = lyricLines;
     onLineClickRef.current = onLineClick;
 
+    const renderActive = active && documentVisible;
     const hasLyricLines = lyricLines.length > 0;
     const lineClickEnabled = typeof onLineClick === "function";
 
@@ -170,11 +170,13 @@ export default function AppleMusicLyricPlayer({
 
     useEffect(() => {
         const stage = stageRef.current;
-        if (!stage) {
+        if (!stage || !renderActive) {
             return;
         }
 
         const player = new DomLyricPlayer();
+        lastLyricSignatureRef.current = null;
+        resourceCache.clear();
         // AMLL already dispatches `line-click` from its click handler; we only listen.
         const handleLineClick = (event: Event) => {
             const handler = onLineClickRef.current;
@@ -195,17 +197,20 @@ export default function AppleMusicLyricPlayer({
             handleLineClick,
         );
         stage.appendChild(player.getElement());
+        const stopAnimationBudget = observeLyricAnimationBudget(player.getElement());
 
         return () => {
             cancelAnimationFrame(rafRef.current);
+            stopAnimationBudget();
             (player as unknown as EventTarget).removeEventListener(
                 "line-click",
                 handleLineClick,
             );
-            player.dispose();
+            disposeLyricPlayer(player as unknown as Parameters<typeof disposeLyricPlayer>[0]);
+            resourceCache.clear();
             playerRef.current = null;
         };
-    }, []);
+    }, [renderActive, resourceCache]);
 
     useEffect(() => {
         const player = playerRef.current;
@@ -222,7 +227,7 @@ export default function AppleMusicLyricPlayer({
         player.setHidePassedLines(hidePassedLines);
         player.setWordFadeWidth(wordFadeWidth);
         player.setInactiveBrightness(inactiveBrightness);
-    }, [alignAnchor, alignPosition, centerInterludeDots, enableBlur, enableScale, enableSpring, hidePassedLines, wordFadeWidth, inactiveBrightness]);
+    }, [renderActive, alignAnchor, alignPosition, centerInterludeDots, enableBlur, enableScale, enableSpring, hidePassedLines, wordFadeWidth, inactiveBrightness]);
 
     const lyricSignature = useMemo(
         () => lyricLines
@@ -247,7 +252,7 @@ export default function AppleMusicLyricPlayer({
 
     useEffect(() => {
         const player = playerRef.current;
-        if (!player || !active) {
+        if (!player || !renderActive) {
             return;
         }
 
@@ -275,7 +280,8 @@ export default function AppleMusicLyricPlayer({
         if (!playingRef.current) {
             settlePausedLyricLayout((delta) => player.update(delta));
         }
-    }, [active, lyricSignature, markLinePlayState]);
+        pruneLyricResources(player, resourceCache, performance.now(), true);
+    }, [renderActive, lyricSignature, markLinePlayState, resourceCache]);
 
     useEffect(() => {
         const player = playerRef.current;
@@ -313,7 +319,7 @@ export default function AppleMusicLyricPlayer({
         anchorFrameTimeRef.current = performance.now();
 
         const player = playerRef.current;
-        if (!player || !active) {
+        if (!player || !renderActive) {
             lastPropTimeRef.current = currentTimeMs;
             return;
         }
@@ -327,7 +333,8 @@ export default function AppleMusicLyricPlayer({
         if (!playingRef.current) {
             settlePausedLyricLayout((delta) => player.update(delta));
         }
-    }, [active, currentTimeMs, markLinePlayState]);
+        pruneLyricResources(player, resourceCache, performance.now(), isSeek);
+    }, [renderActive, currentTimeMs, markLinePlayState, resourceCache]);
 
     useEffect(() => {
         speedRef.current = speed || 1;
@@ -339,16 +346,14 @@ export default function AppleMusicLyricPlayer({
         if (!active || !shouldRunLyricAnimation(hasLyricLines, playing, documentVisible)) {
             cancelAnimationFrame(rafRef.current);
             rafRef.current = 0;
-            lastFrameTimeRef.current = 0;
             return;
         }
 
+        const frameClock = createLyricFrameClock();
         const animate = (timestamp: number) => {
             const player = playerRef.current;
-            if (player) {
-                const lastFrameTime = lastFrameTimeRef.current || timestamp;
-                const delta = Math.max(0, timestamp - lastFrameTime);
-                lastFrameTimeRef.current = timestamp;
+            const delta = frameClock(timestamp);
+            if (player && delta !== null) {
 
                 const frameTime = playingRef.current
                     ? anchorTimeRef.current + (timestamp - anchorFrameTimeRef.current) * speedRef.current
@@ -358,6 +363,7 @@ export default function AppleMusicLyricPlayer({
                 syncLyricLinePlayState(player, frameTime, markLinePlayState);
                 lastSyncedTimeRef.current = frameTime;
                 player.update(delta);
+                pruneLyricResources(player, resourceCache, timestamp);
             }
 
             rafRef.current = requestAnimationFrame(animate);
@@ -366,9 +372,8 @@ export default function AppleMusicLyricPlayer({
         rafRef.current = requestAnimationFrame(animate);
         return () => {
             cancelAnimationFrame(rafRef.current);
-            lastFrameTimeRef.current = 0;
         };
-    }, [active, documentVisible, hasLyricLines, markLinePlayState, playing]);
+    }, [active, documentVisible, hasLyricLines, markLinePlayState, playing, resourceCache]);
 
     const rootClassName = [
         "apple-music-lyric-player",

@@ -11,7 +11,16 @@ export class AudioRuntimeClient {
         timer: ReturnType<typeof setTimeout>;
     }>();
 
-    constructor(private readonly executable: string) {}
+    constructor(private readonly executable: string, private readonly limits = {
+        requestBytes: 128 * 1024,
+        responseBytes: 1024 * 1024,
+    }, private readonly onFailure?: (error: Error) => void) {
+        for (const limit of Object.values(limits)) {
+            if (!Number.isSafeInteger(limit) || limit < 1024 || limit > 12 * 1024 * 1024) {
+                throw new Error("Invalid runtime transport limit");
+            }
+        }
+    }
 
     private start() {
         if (this.child && this.child.exitCode === null && !this.child.killed) return this.child;
@@ -28,7 +37,7 @@ export class AudioRuntimeClient {
         child.stdout.on("data", (chunk: string) => {
             if (this.child !== child) return;
             buffer += chunk;
-            if (Buffer.byteLength(buffer) > 1024 * 1024) {
+            if (Buffer.byteLength(buffer) > this.limits.responseBytes) {
                 this.fail(child, new Error("Audio decoder control response is too large"));
                 return;
             }
@@ -60,13 +69,13 @@ export class AudioRuntimeClient {
         return child;
     }
 
-    call<T>(method: "audio.open" | "audio.close" | "audio.probe" | "audio.transcode" | "video.open" | "video.close" | "video.probe" | "video.control", params: object, timeoutMs = 30_000, signal?: AbortSignal): Promise<T> {
+    call<T>(method: "encrypted_media.register" | "encrypted_media.close" | "metadata.read" | "metadata.write" | "audio.open" | "audio.close" | "audio.probe" | "audio.transcode" | "video.open" | "video.close" | "video.probe" | "video.control", params: object, timeoutMs = 30_000, signal?: AbortSignal): Promise<T> {
         if (signal?.aborted) return Promise.reject(new Error("Audio decoder request cancelled"));
         if (this.pending.size >= 16) return Promise.reject(new Error("Audio decoder request limit reached"));
         const child = this.start();
         const id = `audio-${++this.sequence}`;
         const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
-        if (Buffer.byteLength(frame) > 128 * 1024) return Promise.reject(new Error("Audio decoder request is too large"));
+        if (Buffer.byteLength(frame) > this.limits.requestBytes) return Promise.reject(new Error("Audio decoder request is too large"));
         return new Promise<T>((resolve, reject) => {
             const timer = setTimeout(() => this.fail(child, new Error(`Audio decoder timed out: ${method}`)), timeoutMs);
             const abort = () => {
@@ -108,6 +117,7 @@ export class AudioRuntimeClient {
         }
         this.pending.clear();
         child.kill();
+        this.onFailure?.(error);
     }
 
     dispose() {

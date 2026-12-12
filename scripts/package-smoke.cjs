@@ -4,6 +4,7 @@ const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createHash } = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const verifyPluginMigrationUI = require("./plugin-migration-package-smoke.cjs");
@@ -576,6 +577,10 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
     assert.ok(fs.existsSync(ac4FixturePath), "AC-4 playback fixture is missing");
     const ac4MediaPath = path.join(userDataPath, "native-media-ac4-smoke.ac4");
     await fs.promises.copyFile(ac4FixturePath, ac4MediaPath);
+    const wavpackMediaPath = path.join(userDataPath, "local-media-wavpack-smoke.wv");
+    await fs.promises.copyFile(path.resolve(__dirname, "../src/rust/crates/baka-audio-decode/src/decoders/fixtures/wavpack-stereo.wv"), wavpackMediaPath);
+    const apeMediaPath = path.join(userDataPath, "local-media-ape-smoke.ape");
+    await fs.promises.copyFile(path.resolve(__dirname, "../src/rust/crates/baka-audio-decode/src/decoders/fixtures/ape-sine_16m_c2000.ape"), apeMediaPath);
     const av3aMediaPath = av3aFixture ? path.join(userDataPath, "native-media-av3a-smoke.mp4") : undefined;
     if (av3aFixture) await fs.promises.copyFile(av3aFixture, av3aMediaPath);
     const localScanPath = path.join(userDataPath, "local-scan-smoke");
@@ -652,6 +657,15 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
             '(async () => (await window["@shared/app-config"].syncConfig())["normal.checkUpdate"])()',
             "smoke startup config",
         ), false, "Smoke config must disable automatic update requests");
+        const encodedPath = path.join(userDataPath, "Baka 中文 # %.wav");
+        const pathBridgeState = await mainSession.evaluate(`(() => {
+            const bridge=window["@shared/utils"].fs;
+            const fromPath=bridge.addFileScheme(${JSON.stringify(encodedPath)});
+            const fromUrl=bridge.addFileScheme(${JSON.stringify(pathToFileURL(encodedPath).href)});
+            return {path:new URL(fromUrl).searchParams.get("path"),same:fromPath===fromUrl,
+                unchanged:bridge.addFileScheme(fromUrl)===fromUrl};
+        })()`, "sandboxed file URL conversion preserves encoded local paths");
+        assert.deepEqual(pathBridgeState, {path:encodedPath,same:true,unchanged:true});
         const rendererBoundary = await mainSession.evaluate(`(() => {
             const pluginBridge = window["@shared/plugin-manager"];
             const nodeRuntime = window["@shared/node-runtime"];
@@ -761,6 +775,43 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
             focusRestored: document.activeElement?.classList.contains("classic-amll-output-button"),
             detailStillOpen: !!document.querySelector(".music-detail--container:not([inert])"),
         }))()`, { closed: true, focusRestored: true, detailStillOpen: true }, "DLNA dialog Escape and focus restore");
+        const backgroundBudget = await retry(async () => {
+            const state = await mainSession.evaluate(`(() => {
+                const host=document.querySelector('.classic-amll-background');
+                const canvas=host?.querySelector('canvas');
+                if(!canvas || host.dataset.rendererReady!=='true' || !canvas.width || !canvas.height)return {ready:host?.dataset.rendererReady,active:host?.dataset.active,canvas:!!canvas,width:canvas?.width,height:canvas?.height,visibility:document.visibilityState};
+                window.__perfBackgroundCanvas=canvas;
+                return {width:canvas.width,height:canvas.height,active:host.dataset.active,contextLost:canvas.getContext('webgl').isContextLost()};
+            })()`, "classic background ready and physical surface budget");
+            if (!state || state.canvas !== undefined || state.width > 480 || state.height > 480 || state.active !== "true" || state.contextLost) {
+                throw new Error(`Classic background is not ready: ${JSON.stringify(state)}`);
+            }
+            return state;
+        });
+        // Focus emulation also forces document visibility. Retire it before the
+        // native hide check so this observes the actual BrowserWindow lifecycle.
+        await mainSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+        await mainSession.evaluate('window["@shared/utils"].appWindow.toggleMainWindowVisible()', "hide native window for GPU retirement");
+        await retry(async () => {
+            const state = await mainSession.evaluate(`({visibility:document.visibilityState,
+                canvas:!!document.querySelector('.classic-amll-background canvas'),
+                contextLost:window.__perfBackgroundCanvas.getContext('webgl').isContextLost()})`, "hidden window releases classic GPU context");
+            assert.deepEqual(state, { visibility: "hidden", canvas: false, contextLost: true });
+            return true;
+        });
+        await mainSession.evaluate('window["@shared/utils"].appWindow.showMainWindow()', "restore native window after GPU retirement");
+        await retry(() => mainSession.evaluate(`(() => {
+            const host=document.querySelector('.classic-amll-background');
+            const canvas=host?.querySelector('canvas');
+            return document.visibilityState==='visible' && host?.dataset.rendererReady==='true'
+                && canvas && canvas!==window.__perfBackgroundCanvas && canvas.width>0 && canvas.height>0
+                && canvas.width<=480 && canvas.height<=480 && !canvas.getContext('webgl').isContextLost();
+        })()`, "classic background recreates bounded GPU surface on restore"));
+        await mainSession.evaluate('delete window.__perfBackgroundCanvas', "release GPU smoke reference");
+        // The native visibility assertions above must use real lifecycle signals.
+        // Subsequent muted decode fixtures need foreground semantics: Chromium
+        // may suspend them when another Windows application occludes this window.
+        await mainSession.send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await mainSession.evaluate(
             'window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }))',
             "close AMLL detail",
@@ -887,6 +938,8 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
                 ["alac", ${JSON.stringify(alacMediaPath)}, false, true],
                 ["dsf", ${JSON.stringify(dsfMediaPath)}, false, true],
                 ["ac4", ${JSON.stringify(ac4MediaPath)}, false, true],
+                ["wavpack", ${JSON.stringify(wavpackMediaPath)}, false, true],
+                ["ape", ${JSON.stringify(apeMediaPath)}, false, true],
                 ["remote", ${JSON.stringify(`${resourceOrigin}/native-audio.wav`)}, true, false],
             ];
             const results = {};
@@ -1057,8 +1110,8 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
                 available: true,
                 engine: "chromium-rust",
                 rustDecoderAvailable: true,
-                playing: { wav: true, alac: true, dsf: true, ac4: true, remote: true },
-                modes: { wav: "chromium", alac: "rust", dsf: "rust", ac4: "rust", remote: "chromium" },
+                playing: { wav: true, alac: true, dsf: true, ac4: true, wavpack: true, ape: true, remote: true },
+                modes: { wav: "chromium", alac: "rust", dsf: "rust", ac4: "rust", wavpack: "rust", ape: "rust", remote: "chromium" },
             },
             pluginResult: { items: [], nextCursor: null },
             v2PluginState: {
@@ -1214,25 +1267,14 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
             }
         }
 
-        const serviceHosts = await retry(async () => {
-            const hosts = await mainSession.evaluate(`(() => {
-                const serviceManager = window["@shared/service-manager"];
-                return ${JSON.stringify(serviceNames)}.reduce((result, name) => {
-                    result[name] = serviceManager.getServiceHost(name) || null;
-                    return result;
-                }, {});
-            })()`);
-            return Object.values(hosts).every(Boolean) ? hosts : null;
-        });
-        const serviceStates = {};
-        for (const [name, host] of Object.entries(serviceHosts)) {
-            const response = await fetch(`${host}/heartbeat`);
-            serviceStates[name] = {
-                status: response.status,
-                body: await response.text(),
-            };
-            assert.deepEqual(serviceStates[name], { status: 200, body: "OK" });
-        }
+        const serviceStates = await mainSession.evaluate(`(() => {
+            const serviceManager = window["@shared/service-manager"];
+            return ${JSON.stringify(serviceNames)}.reduce((result, name) => {
+                result[name] = serviceManager.getServiceHost(name) || null;
+                return result;
+            }, {});
+        })()`, "encrypted services remain lazy until registration");
+        assert.deepEqual(serviceStates, Object.fromEntries(serviceNames.map((name) => [name, null])));
 
         await mvSession.evaluate(`(() => {
             setTimeout(() => window["@shared/mv-overlay"].close(), 0);
@@ -1276,6 +1318,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:["musicUrl"],qu
             pluginMigrationUI,
             dlnaClosed,
             mvPlaybackState,
+            backgroundBudget,
             advancedAudioState,
             nativeDoviState,
             serviceStates,

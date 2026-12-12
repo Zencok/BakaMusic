@@ -26,6 +26,18 @@
     --amll-lp-line-width-aspect: 1;
     --amll-lp-line-padding-x: 0.24em;
     --amll-lp-bg-line-scale: 0.82;
+
+    // Promote moving words as needed. Permanent hints/backface layers retain
+    // surfaces for every idle glyph, even after its animation is released.
+    & [class*="lyricLine"],
+    & [class*="lyricMainLine"] span {
+      will-change: auto !important;
+      backface-visibility: visible !important;
+    }
+
+    & [class*="lyricLineWrapper"] {
+      will-change: transform !important;
+    }
   }
 
   & .apple-music-lyric-player--placeholder {

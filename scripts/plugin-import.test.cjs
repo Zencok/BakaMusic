@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -11,7 +12,9 @@ async function main() {
     const script = provider();
     const hash = digest(script);
     try {
-        await manager.setup({ mainWindow: { isDestroyed: () => false, webContents: { send() {} } } });
+        await manager.setup({ mainWindow: { isDestroyed: () => false, webContents: { send() {
+            return undefined;
+        } } } });
         for (const suffix of ["/plugin", "/plugin?token=fixture", "/plugin.js?v=2", "/plugin.txt", "/plugin.json"]) {
             const url = `https://plugins.example${suffix}`;
             downloads.set(url, script);
@@ -21,7 +24,7 @@ async function main() {
         }
         for (const suffix of ["/subscription", "/subscription.json?token=fixture", "/subscription.js"]) {
             const url = `https://plugins.example${suffix}`;
-            downloads.set(url, '\uFEFF' + JSON.stringify({ apiVersion: 2, plugins: [{ id: providerId, url: "./child?version=1", sha256: hash }] }));
+            downloads.set(url, "\uFEFF" + JSON.stringify({ apiVersion: 2, plugins: [{ id: providerId, url: "./child?version=1", sha256: hash }] }));
             downloads.set("https://plugins.example/child?version=1", script);
             await manager.installPluginFromRemoteUrl(url);
             assert.equal(manager.plugins[0].id, providerId);
@@ -85,7 +88,7 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         // The remaining fixtures intentionally reinstall the original version.
         await manager.uninstallPlugin(providerId);
         await manager.installPluginFromRemoteUrl("https://plugins.example/plugin");
-        for (const body of ["null", "[]", "{}", '{"plugins":"invalid"}', JSON.stringify({ plugins: [{ url: "./child" }] }), '<html>Not a plugin</html>']) {
+        for (const body of ["null", "[]", "{}", "{\"plugins\":\"invalid\"}", JSON.stringify({ plugins: [{ url: "./child" }] }), "<html>Not a plugin</html>"]) {
             downloads.set("https://plugins.example/invalid", body);
             await assert.rejects(manager.installPluginFromRemoteUrl("https://plugins.example/invalid"));
             assert.equal(manager.plugins.length, 1);
@@ -117,21 +120,25 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         const redirect = downloadOptions.at(-1).beforeRedirect;
         for (const protocol of ["http:", "https:"]) assert.doesNotThrow(() => redirect({ protocol }));
         for (const protocol of ["file:", "ftp:", "data:", undefined]) assert.throws(() => redirect({ protocol }), /protocol is not accepted/);
-        const source = fs.readFileSync(path.join(__dirname, "../src/shared/plugin-manager/main/index.ts"), "utf8");
-        assert.match(source, /maxRedirects: 5/);
-        assert.match(source, /maxContentLength: MAX_PLUGIN_CODE_BYTES/);
+        assert.equal(downloadOptions.at(-1).maxRedirects, 5);
+        assert.equal(downloadOptions.at(-1).maxContentLength, 32 * 1024 * 1024);
+        assert.equal(downloadOptions.at(-1).maxBodyLength, 32 * 1024 * 1024);
         const deepLinkInstalls = [];
         let confirmations = 0;
         let confirm = true;
         const deepLinks = load("src/main/deep-link/index.ts", {
-            electron: { app: { whenReady: async () => {} }, dialog: { showMessageBox: async () => {
+            electron: { app: { whenReady: async () => undefined }, dialog: { showMessageBox: async () => {
                 confirmations++;
                 return { response: confirm ? 0 : 1 };
             } } },
-            "@shared/plugin-manager/main": { whenReady: async () => {}, installPluginFromRemoteUrl: async (url) => deepLinkInstalls.push(url) },
+            "@shared/plugin-manager/main": { whenReady: async () => undefined, installPluginFromRemoteUrl: async (url) => deepLinkInstalls.push(url) },
             "@shared/message-bus/main": {},
-            "@main/window-manager": { showMainWindow() {}, mainWindow: {} },
-            "@shared/logger/main": { logError() {} },
+            "@main/window-manager": { showMainWindow() {
+                return undefined;
+            }, mainWindow: {} },
+            "@shared/logger/main": { logError() {
+                return undefined;
+            } },
             "@/common/error-util": { toError: (error) => error },
             "@/common/constant": { qualityKeys: [] },
             "@shared/i18n/main": { t: (key) => key },
@@ -162,7 +169,7 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         assert.ok(manager.plugins.some((plugin) => plugin.id === normalizedId), "signed normalized source remains verifiable after restart");
         const catalogUrl = "https://plugins.example/shared-catalog";
         const catalogIds = ["test.catalog.first", "test.catalog.second"];
-        const catalogScript = (id, version) => provider(version, id).replace('sourceId:"fixture"', `srcUrl:${JSON.stringify(catalogUrl)},sourceId:"fixture"`);
+        const catalogScript = (id, version) => provider(version, id).replace("sourceId:\"fixture\"", `srcUrl:${JSON.stringify(catalogUrl)},sourceId:"fixture"`);
         downloads.set(catalogUrl, JSON.stringify({ apiVersion: 2, plugins: catalogIds.map((id, index) => ({ id, url: `./catalog-child-${index}` })) }));
         for (const [index, id] of catalogIds.entries()) downloads.set(`https://plugins.example/catalog-child-${index}`, catalogScript(id, "1.0.0"));
         await manager.installPluginFromRemoteUrl(catalogUrl);
@@ -188,4 +195,6 @@ lx.send('inited',{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k
         fs.rmSync(taskRoot, { recursive: true, force: true });
     }
 }
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+    console.error(error); process.exitCode = 1;
+});

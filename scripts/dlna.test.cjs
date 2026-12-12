@@ -137,6 +137,7 @@ async function controllerTests() {
     const originalClearTimeout = globalThis.clearTimeout;
     const timers = new Map();
     const commands = [];
+    const mediaSnapshots = [];
     let timerId = 0;
     let snapshot = { state: "PLAYING", currentTime: 60, duration: 180 };
     let loadGate = null;
@@ -164,6 +165,10 @@ async function controllerTests() {
     Module._load = function (request, parent, isMain) {
         if (request === "@/common/constant") return { PlayerState: state };
         if (request === "@shared/dlna/renderer") return { __esModule: true, default: bridge };
+        if (request === "@shared/native-playback/renderer") return { __esModule: true, default: {
+            publishRemoteSnapshot: async (snapshot) => mediaSnapshots.push(snapshot),
+        } };
+        if (request === "@shared/logger/renderer") return { __esModule: true, default: { logInfo: () => {} } };
         if (request === "i18next") return { __esModule: true, default: { t: (key) => key } };
         return originalLoad.call(this, request, parent, isMain);
     };
@@ -200,6 +205,9 @@ async function controllerTests() {
         assert.deepEqual(commands.map((command) => command.operation), ["load", "volume", "seek", "play"]);
         await tick();
         assert.equal(controller.playerState, state.Playing);
+        assert.equal(mediaSnapshots.at(-1).state, "playing");
+        assert.equal(mediaSnapshots.at(-1).currentTime, 60);
+        assert.match(mediaSnapshots.at(-1).sourceId, /^remote-/);
         snapshot = { state: "STOPPED", currentTime: 0, duration: 0 };
         await tick();
         assert.equal(ended, 0, "manual stop mid-track must not advance the queue");
@@ -212,6 +220,7 @@ async function controllerTests() {
         controller.reset();
         await flush();
         assert.equal(timers.size, 0);
+        assert.equal(mediaSnapshots.at(-1).state, "none");
 
         volumeFailure = true;
         controller.setTrackSource({ url: loadRequest.url }, music);

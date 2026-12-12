@@ -1,4 +1,8 @@
 import BoundedLruCache, { estimateStringBytes } from "./bounded-lru-cache";
+import processArtwork, {
+    loadArtworkImage,
+    releaseArtworkImage,
+} from "./artwork-processing-queue";
 
 const MIN_ARTWORK_DATA_URL_LENGTH_TO_OPTIMIZE = 24 * 1024;
 const MAX_LOCAL_ARTWORK_THUMBNAIL_SIZE = 160;
@@ -33,16 +37,6 @@ function setCachedArtwork(
     optimizedArtworkCache.set(cacheKey, value, estimatedBytes);
 }
 
-function loadImage(src: string) {
-    return new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.decoding = "async";
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = src;
-    });
-}
-
 export function shouldOptimizeArtworkDataUrl(src?: string | null): src is string {
     return !!src &&
         src.startsWith("data:image/") &&
@@ -50,7 +44,10 @@ export function shouldOptimizeArtworkDataUrl(src?: string | null): src is string
         src.length > MIN_ARTWORK_DATA_URL_LENGTH_TO_OPTIMIZE;
 }
 
-export default async function optimizeArtworkDataUrl(src?: string | null) {
+export default async function optimizeArtworkDataUrl(
+    src?: string | null,
+    signal?: AbortSignal,
+) {
     if (!shouldOptimizeArtworkDataUrl(src)) {
         return src;
     }
@@ -60,14 +57,16 @@ export default async function optimizeArtworkDataUrl(src?: string | null) {
     if (typeof cached === "string") {
         return cached;
     }
-    if (cached) {
+    if (cached && !signal) {
         return cached;
     }
 
-    const task = (async () => {
+    let failed = false;
+    const task = processArtwork(async () => {
         let canvas: HTMLCanvasElement | null = null;
+        let image: HTMLImageElement | null = null;
         try {
-            const image = await loadImage(src);
+            image = await loadArtworkImage(src, signal);
             const width = image.naturalWidth;
             const height = image.naturalHeight;
 
@@ -117,21 +116,40 @@ export default async function optimizeArtworkDataUrl(src?: string | null) {
 
             return optimizedSrc;
         } catch {
+            failed = true;
             return src;
         } finally {
+            if (image) {
+                releaseArtworkImage(image);
+            }
             if (canvas) {
                 canvas.width = 0;
                 canvas.height = 0;
             }
         }
-    })();
+    }, {
+        retainedBytes: estimateStringBytes(src),
+        signal,
+        fallback: () => {
+            failed = true;
+            return src;
+        },
+    });
 
-    setCachedArtwork(
-        cacheKey,
-        task,
-        Math.min(estimateStringBytes(src), MAX_OPTIMIZED_ARTWORK_CACHE_BYTES),
-    );
+    if (!signal) {
+        setCachedArtwork(
+            cacheKey,
+            task,
+            Math.min(estimateStringBytes(src), MAX_OPTIMIZED_ARTWORK_CACHE_BYTES),
+        );
+    }
     const result = await task;
-    setCachedArtwork(cacheKey, result, estimateStringBytes(result));
+    // Failed/pressure fallbacks must remain retryable after resources are available.
+    if (!signal && optimizedArtworkCache.get(cacheKey) === task) {
+        optimizedArtworkCache.delete(cacheKey);
+    }
+    if (!failed && !signal?.aborted) {
+        setCachedArtwork(cacheKey, result, estimateStringBytes(result));
+    }
     return result;
 }

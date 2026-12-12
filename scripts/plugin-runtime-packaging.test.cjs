@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires, no-console */
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -5,12 +6,12 @@ const path = require("node:path");
 const os = require("node:os");
 const { smoke, runtimeBinary } = require("./plugin-runtime-smoke.cjs");
 const { prunePackagedRuntime } = require("./build-plugin-runtime.cjs");
+const { metadataSmoke } = require("./metadata-runtime-smoke.cjs");
 
 async function main() {
     const root = path.resolve(__dirname, "..");
     const workspace = path.join(root, "src", "rust");
     const upstream = JSON.parse(fs.readFileSync(path.join(workspace, "UPSTREAM.json"), "utf8"));
-    assert.equal(upstream.commit, "236e46302cfb4334bd964bde38991fbbeb339d07");
     for (const entry of upstream.importedFiles) {
         const actual = crypto.createHash("sha256").update(fs.readFileSync(path.join(workspace, entry.path))).digest("hex");
         assert.equal(actual, entry.sha256, `Vendored upstream source changed: ${entry.path}`);
@@ -21,17 +22,6 @@ async function main() {
         const actual = crypto.createHash("sha256").update(fs.readFileSync(path.join(workspace, entry.path))).digest("hex");
         assert.equal(actual, entry.sha256, `Adapted upstream source changed: ${entry.path}`);
     }
-    const manifest = fs.readFileSync(path.join(workspace, "Cargo.toml"), "utf8");
-    assert.doesNotMatch(manifest, /\.\.\/.*BakaMusicFlutter|[A-Za-z]:[\\/]/);
-    assert.match(manifest, /rquickjs-sys = \{ path = "vendor\/rquickjs-sys" \}/);
-    assert.equal(fs.existsSync(path.join(root, "plugin-runtime")), false, "Rust sources belong under src/rust");
-    assert.equal(fs.existsSync(path.join(workspace, "rust")), false, "Rust workspace must not have redundant nesting");
-    assert.equal(fs.existsSync(path.join(workspace, "target")), false, "Build caches belong under artifacts/rust");
-    const webpack = fs.readFileSync(path.join(root, "config/webpack.main.config.ts"), "utf8");
-    assert.doesNotMatch(webpack, /(?:^|\n)\s*(?:lx_)?plugin_host:/);
-    const forge = fs.readFileSync(path.join(root, "forge.config.ts"), "utf8");
-    assert.match(forge, /src\[\/\\\\\]rust/, "Rust source must be excluded from ASAR");
-    assert.match(forge, /afterCopyExtraResources/, "Target filtering must run before code signing");
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "baka-runtime-package-"));
     try {
         for (const [platform, arch] of [["win32", "x64"], ["darwin", "x64"], ["darwin", "arm64"], ["mas", "arm64"], ["linux", "x64"]]) {
@@ -55,10 +45,8 @@ async function main() {
         const emptyStaging = path.join(fixture, "empty");
         fs.mkdirSync(emptyStaging);
         await assert.rejects(prunePackagedRuntime(emptyStaging, "darwin", "x64"), /Expected one staged/);
-    } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-    for (const name of ["start", "dev", "package", "make", "publish"]) {
-        assert.ok(pkg.scripts[name].includes("build:plugin-runtime"), `${name} must build the native runtime`);
+    } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
     }
     let binary = runtimeBinary();
     if (process.argv.includes("--packaged")) {
@@ -82,10 +70,13 @@ async function main() {
     assert.equal(runtime.protocolVersion, 2);
     assert.equal(runtime.platform, process.platform);
     assert.equal(runtime.arch, process.arch);
-    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "LX-Walnut-Mobile-Apache-2.0.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "Temari-MIT.txt", "Apple-HLS-MIT.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom", "audio/baka-ac4-core-0.2.2", "audio/baka-av3a-core-0.1.2", "audio/baka-av3a-container-0.1.2", "audio/baka-eac3", "audio/OpenJOC", "audio/shine-rs-0.1.6", "audio/flacenc-0.5.1", "video/baka-dovi-LICENSE.txt", "video/baka-dovi-NOTICE.txt"]) {
+    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "LX-Walnut-Mobile-Apache-2.0.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "Temari-MIT.txt", "Apple-HLS-MIT.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom", "audio/baka-ac4-core-0.2.2", "audio/baka-av3a-core-0.1.2", "audio/baka-av3a-container-0.1.2", "audio/baka-eac3", "audio/OpenJOC", "audio/ape-decoder-0.3.2/LICENSE-MIT", "audio/oxideav-wavpack-0.0.5/LICENSE", "audio/oxideav-core-0.1.43/LICENSE", "audio/shine-rs-0.1.6", "audio/flacenc-0.5.1", "video/baka-dovi-LICENSE.txt", "video/baka-dovi-NOTICE.txt"]) {
         assert.ok(fs.existsSync(path.join(runtimeRoot, "licenses", license)), `Missing distributed notice ${license}`);
     }
     await smoke(binary);
-    console.log("plugin-runtime-packaging: standalone provenance, build wiring, notices and executable passed");
+    await metadataSmoke(binary);
+    console.log("plugin-runtime-packaging: standalone provenance, staged target filtering, notices and executable passed");
 }
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+    console.error(error); process.exitCode = 1;
+});

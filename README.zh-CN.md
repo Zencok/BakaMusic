@@ -24,7 +24,7 @@ BakaMusic 是基于 Electron、React 和 TypeScript 的跨平台桌面音乐播�
 - **全平台 MV**：Windows、macOS 和 Linux 均支持 MV 播放、清晰度切换、倍速、全屏及下载；音频与视频状态可同步到 Windows SMTC、macOS MediaPlayer 和 Linux MPRIS2。
 - **V2 插件体系**：内容插件按声明的能力提供搜索、歌单、榜单、歌词、MV、下载与识曲；播放解析插件可与兼容的内容插件显式绑定。现有 LX 脚本（含混淆脚本）仍可原样导入；自动识别失败时可显式选择 LX。停用的是旧版 Baka/MusicFree 插件。
 - **完整歌词体验**：支持 TTML、LRC、YRC、QRC、ESLRC 等格式，以及逐字、翻译、罗马音、Ruby 注音、背景人声、对唱、桌面歌词和迷你模式。
-- **本地库与下载**：提供本地媒体扫描、专辑/艺术家/文件夹浏览、断点续传、批量任务、标签与封面写入、歌词保存和可选下载后转码。
+- **本地库与下载**：提供本地媒体扫描、专辑/艺术家/文件夹浏览、断点续传、批量任务、标签与封面写入、歌词保存和可选下载后转码。本地导入仅列出当前支持的音频和容器格式；APE 支持格式版本 3.98–3.99 的单声道/立体声整数 PCM；WavPack 支持标准扬声器布局的无损整数/浮点 PCM，暂不支持混合模式、纠错文件和 WavPack DSD。WMA 和模块音乐暂不支持本地播放。下载文件保留已识别的原始扩展名，与播放兼容性分别处理。标签写入失败时保留原文件；WMA、DFF 和带前置 ID3 标签的 FLAC 仅支持读取。超过 256 MiB 的文件仅支持 FLAC、DSF 标签写入。
 - **个性化与数据管理**：提供玻璃/扁平界面、自动跟随系统的浅色/深色默认主题、V2 主题包、歌单与听歌统计、WebDAV 备份，以及简体中文、繁体中文和 English。
 
 > HDR 视频呈现取决于 Chromium、操作系统、显示器与驱动。空间音频档位标识不代表实际输出为空间音频。
@@ -102,13 +102,15 @@ npm install
 npm start
 ```
 
-提交前运行：
+提交前运行核心应用测试、类型检查和 lint：
 
 ```bash
 npm exec tsc -- --noEmit --pretty false
 npm exec eslint -- ./src
 npm test
 ```
+
+Rust 媒体与加密测试使用 `npm run test:audio-runtime`，资源与时序测试使用 `npm run test:performance`，Electron 开发预加载启动检查使用 `npm run test:startup`。启动检查需要图形桌面环境。
 
 涉及窗口、preload、IPC、服务、native 或打包的变更还需运行：
 

@@ -41,6 +41,22 @@ async function run() {
     const malformed = client.call("audio.probe", {}); children.at(-1).stdout.write("invalid\n");
     await assert.rejects(malformed); assert.equal(children.at(-1).killed, true);
     client.dispose();
+    assert.throws(() => new AudioRuntimeClient("decoder", { requestBytes: 0, responseBytes: 1024 }), /limit/);
+    assert.throws(() => new AudioRuntimeClient("decoder", { requestBytes: 1024, responseBytes: 13 * 1024 * 1024 }), /limit/);
+    const metadata = new AudioRuntimeClient("decoder", { requestBytes: 2 * 1024 * 1024, responseBytes: 2 * 1024 * 1024 });
+    const cover = "a".repeat(1200 * 1024);
+    const metadataRequest = metadata.call("metadata.read", { path: "fixture.flac" });
+    respond(frames.at(-1), { pictures: [{ dataBase64: cover }] });
+    assert.equal((await metadataRequest).pictures[0].dataBase64.length, cover.length);
+    const largeWrite = metadata.call("metadata.write", { tags: { pictures: [{ dataBase64: cover }] } });
+    respond(frames.at(-1), null); await largeWrite;
+    metadata.dispose();
+    const bounded = new AudioRuntimeClient("decoder", { requestBytes: 1024, responseBytes: 1024 });
+    await assert.rejects(bounded.call("metadata.write", { data: "a".repeat(1024) }), /too large/);
+    const overflowing = bounded.call("metadata.read", {});
+    children.at(-1).stdout.write("a".repeat(1025));
+    await assert.rejects(overflowing, /too large/);
+    bounded.dispose();
     console.log("Rust audio client: cancellation races, request bounds, timeout and malformed responses passed");
 }
 run().catch((error) => { console.error(error); process.exitCode = 1; });

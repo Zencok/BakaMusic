@@ -2,9 +2,11 @@
 mod apple_playback;
 mod audio;
 mod audio_transcode;
-mod video;
+mod encrypted_media;
 mod lx_adapter_refresh;
 mod lx_v2_migration;
+mod metadata;
+mod video;
 
 use baka_core::BakaError;
 use baka_plugin_host::{PluginHost, plugin_network::PluginNetwork};
@@ -82,6 +84,13 @@ impl From<BakaError> for Error {
     }
 }
 type Result<T> = std::result::Result<T, Error>;
+
+struct MetadataCancellation(Arc<std::sync::atomic::AtomicBool>);
+impl Drop for MetadataCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -338,8 +347,40 @@ impl Engine {
         }
     }
     async fn dispatch(&self, request: &Request) -> Result<Value> {
+        if request.method == "metadata.read" || request.method == "metadata.write" {
+            static SLOTS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
+            let permit = SLOTS
+                .get_or_init(|| Arc::new(Semaphore::new(2)))
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| Error::cancelled())?;
+            let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let _guard = MetadataCancellation(cancelled.clone());
+            let params = request.params.clone();
+            let write = request.method == "metadata.write";
+            return tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                if write {
+                    metadata::write(&params, &cancelled)
+                } else {
+                    metadata::read(&params)
+                }
+            })
+            .await
+            .map_err(|_| Error::new(-32000, "metadata_worker", "Metadata worker stopped"))?
+            .map_err(|message| Error::new(-32000, "metadata_error", message));
+        }
+        if request.method.starts_with("encrypted_media.") {
+            return encrypted_media::dispatch(&request.method, request.params.clone())
+                .await
+                .map_err(|message| Error::new(-32000, "encrypted_media_error", message));
+        }
         if request.method.starts_with("video.") {
-            return self.video.dispatch(&request.method, request.params.clone()).await;
+            return self
+                .video
+                .dispatch(&request.method, request.params.clone())
+                .await;
         }
         if request.method.starts_with("audio.") {
             return self
@@ -727,7 +768,8 @@ async fn main() -> std::io::Result<()> {
                             .await?;
                         if converted_lx(&manifest) { 130 } else { 30 }
                     }
-                    "audio.open" | "audio.probe" | "audio.transcode" => 600,
+                    "audio.open" | "audio.probe" | "audio.transcode" | "metadata.write" => 600,
+                    "metadata.read" | "encrypted_media.register" => 60,
                     "video.open" | "video.probe" => 60,
                     "prepareImport" => 75,
                     _ => 10,

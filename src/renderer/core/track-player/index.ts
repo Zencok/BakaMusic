@@ -347,14 +347,6 @@ class TrackPlayer {
                 }
             }
         });
-
-        navigator.mediaSession.setActionHandler("nexttrack", () => {
-            this.skipToNext();
-        });
-
-        navigator.mediaSession.setActionHandler("previoustrack", () => {
-            this.skipToPrev();
-        });
     }
 
 

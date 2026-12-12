@@ -7,6 +7,11 @@ import { useCurrentMusic } from "@renderer/core/track-player/hooks";
 import normalizeArtworkDisplaySrc, {
     getArtworkCacheKey,
 } from "@/renderer/utils/normalize-artwork-display-src";
+import processArtwork, {
+    loadArtworkImage,
+    releaseArtworkImage,
+} from "@/renderer/utils/artwork-processing-queue";
+import { estimateStringBytes } from "@/renderer/utils/bounded-lru-cache";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import { getCurrentPanel } from "@/renderer/components/Panel";
 import { isQualitySelectPopoverOpen } from "@/renderer/components/QualitySelectPopover";
@@ -63,7 +68,10 @@ function setCachedMusicBarPalette(
     }
 }
 
-async function extractMusicBarStyle(artwork?: string | null) {
+async function extractMusicBarStyle(
+    artwork?: string | null,
+    signal?: AbortSignal,
+) {
     if (!artwork) {
         return DEFAULT_MUSIC_BAR_STYLES;
     }
@@ -73,51 +81,46 @@ async function extractMusicBarStyle(artwork?: string | null) {
         return cachedStyle;
     }
 
-    let image: HTMLImageElement | null = null;
-    let canvas: HTMLCanvasElement | null = null;
-    try {
-        const loadedImage = new Image();
-        image = loadedImage;
-        loadedImage.decoding = "async";
-        loadedImage.crossOrigin = "anonymous";
-        loadedImage.referrerPolicy = "no-referrer";
+    return processArtwork(async () => {
+        let image: HTMLImageElement | null = null;
+        let canvas: HTMLCanvasElement | null = null;
+        try {
+            const loadedImage = await loadArtworkImage(artwork, signal);
+            image = loadedImage;
 
-        await new Promise<void>((resolve, reject) => {
-            loadedImage.onload = () => resolve();
-            loadedImage.onerror = () => reject(new Error("image load failed"));
-            loadedImage.src = artwork;
-        });
+            canvas = document.createElement("canvas");
+            const width = 32;
+            const height = 32;
+            canvas.width = width;
+            canvas.height = height;
 
-        canvas = document.createElement("canvas");
-        const width = 32;
-        const height = 32;
-        canvas.width = width;
-        canvas.height = height;
+            const context = canvas.getContext("2d", { willReadFrequently: true });
+            if (!context) {
+                return DEFAULT_MUSIC_BAR_STYLES;
+            }
 
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        if (!context) {
+            context.drawImage(loadedImage, 0, 0, width, height);
+            const { data } = context.getImageData(0, 0, width, height);
+            const nextStyle = buildMusicBarPalette(data, width, height)
+                ?? DEFAULT_MUSIC_BAR_STYLES;
+            setCachedMusicBarPalette(artwork, nextStyle);
+            return nextStyle;
+        } catch {
             return DEFAULT_MUSIC_BAR_STYLES;
+        } finally {
+            if (image) {
+                releaseArtworkImage(image);
+            }
+            if (canvas) {
+                canvas.width = 0;
+                canvas.height = 0;
+            }
         }
-
-        context.drawImage(loadedImage, 0, 0, width, height);
-        const { data } = context.getImageData(0, 0, width, height);
-        const nextStyle = buildMusicBarPalette(data, width, height)
-            ?? DEFAULT_MUSIC_BAR_STYLES;
-        setCachedMusicBarPalette(artwork, nextStyle);
-        return nextStyle;
-    } catch {
-        return DEFAULT_MUSIC_BAR_STYLES;
-    } finally {
-        if (image) {
-            image.src = "";
-            image.onload = null;
-            image.onerror = null;
-        }
-        if (canvas) {
-            canvas.width = 0;
-            canvas.height = 0;
-        }
-    }
+    }, {
+        retainedBytes: estimateStringBytes(artwork),
+        signal,
+        fallback: () => DEFAULT_MUSIC_BAR_STYLES,
+    });
 }
 
 const FLAT_DOCK_STYLE: MusicBarPaletteStyle = {
@@ -244,27 +247,28 @@ export default function MusicBar() {
     }, []);
 
     useEffect(() => {
-        let aborted = false;
+        const controller = new AbortController();
+        const { signal } = controller;
 
         const syncMusicBarArtwork = async () => {
             const flat = isFlatUiStyleActive();
 
             // Flat dock: solid readable theme colors (never light text on forced white)
             if (flat && !musicDetailShown) {
-                if (!aborted) {
+                if (!signal.aborted) {
                     setMusicBarStyle(FLAT_DOCK_STYLE);
                 }
                 return;
             }
 
-            const nextArtwork = await normalizeArtworkDisplaySrc(artwork);
-            if (aborted) {
+            const nextArtwork = await normalizeArtworkDisplaySrc(artwork, signal);
+            if (signal.aborted) {
                 return;
             }
 
             const resolvedArtwork = nextArtwork ?? artwork;
-            const nextStyles = await extractMusicBarStyle(resolvedArtwork);
-            if (aborted) {
+            const nextStyles = await extractMusicBarStyle(resolvedArtwork, signal);
+            if (signal.aborted) {
                 return;
             }
 
@@ -281,7 +285,7 @@ export default function MusicBar() {
         void syncMusicBarArtwork();
 
         return () => {
-            aborted = true;
+            controller.abort();
         };
     }, [appearanceTick, artwork, musicDetailShown]);
 

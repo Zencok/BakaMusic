@@ -1,0 +1,4 @@
+ape-decoder 0.3.2
+Upstream: https://github.com/OMBS-IO/ape-decoder
+Distributed source: crates.io ape-decoder 0.3.2, pinned in Cargo.lock.
+See the unmodified accompanying upstream license text.

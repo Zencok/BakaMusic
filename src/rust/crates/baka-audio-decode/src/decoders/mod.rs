@@ -1,7 +1,8 @@
-//! Unified pure-Rust audio decoder multiplexer (Symphonia, DSD/DFF/DST, E-AC-3, AC-4, AV3A).
+//! Unified pure-Rust audio decoder multiplexer (Symphonia, APE, WavPack, DSD, E-AC-3, AC-4, AV3A).
 //! Explicitly rejects closed-source DTS streams with `UNSUPPORTED_CODEC`.
 
 pub mod ac4_dec;
+pub mod ape_dec;
 pub mod av3a_dec;
 mod av3a_mp4;
 pub mod dsd_dec;
@@ -10,6 +11,7 @@ mod raw;
 pub mod symphonia_dec;
 #[cfg(test)]
 mod tests;
+pub mod wavpack_dec;
 
 use crate::{PlaybackError, Result};
 use crate::{
@@ -130,6 +132,13 @@ fn open_unprimed(
             "UNSUPPORTED_CODEC",
             "检测到 DTS 音频流，BakaMusic PC 开源版不支持闭源 DTS 解码",
         ));
+    }
+
+    if head.starts_with(b"MAC ") || lower_hint.ends_with(".ape") {
+        return Ok(Box::new(ape_dec::ApeAudioDecoder::open(source)?));
+    }
+    if head.starts_with(b"wvpk") || lower_hint.ends_with(".wv") {
+        return Ok(Box::new(wavpack_dec::WavpackAudioDecoder::open(source)?));
     }
 
     // 1. DSF / DSDIFF (.dff, plain DSD or DST lossless)

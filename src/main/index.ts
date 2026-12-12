@@ -13,6 +13,14 @@ if (process.platform === "win32") {
 // Suppress Chromium GPU "Check failed: false" errors (non-fatal, Electron 25 known issue)
 app.commandLine.appendSwitch("log-level", "3");
 
+if (process.platform === "linux") {
+    // The application owns MPRIS, including volume, repeat and remote playback.
+    const disabledFeatures = app.commandLine.getSwitchValue("disable-features")
+        .split(",").filter(Boolean);
+    app.commandLine.appendSwitch("disable-features",
+        [...new Set([...disabledFeatures, "HardwareMediaKeyHandling"])].join(","));
+}
+
 // Electron 40 on macOS 26.x can crash during startup when forcing this service
 // into the browser process. Keep the optimization on other platforms.
 if (process.platform !== "darwin") {

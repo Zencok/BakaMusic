@@ -54,6 +54,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ape-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95097ef8efebf7b1e1d638b77935cfce25576163614427b464efe256bb8b2ec1"
+dependencies = [
+ "crc32fast",
+ "md-5 0.10.6",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -208,11 +218,13 @@ dependencies = [
 name = "baka-audio-decode"
 version = "0.1.0"
 dependencies = [
+ "ape-decoder",
  "baka-ac4-core",
  "baka-av3a-container",
  "baka-av3a-core",
  "baka-dsd",
  "baka-eac3",
+ "oxideav-wavpack",
  "rcgen",
  "reqwest",
  "rustls",
@@ -246,6 +258,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "baka-crypto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -319,7 +339,7 @@ dependencies = [
  "axum",
  "baka-core",
  "baka-logging",
- "base64",
+ "base64 0.23.1",
  "cbc",
  "chacha20poly1305",
  "encoding_rs",
@@ -359,10 +379,12 @@ dependencies = [
  "axum",
  "baka-audio-decode",
  "baka-core",
+ "baka-crypto",
  "baka-logging",
  "baka-plugin-host",
  "baka-proxy",
  "baka-video",
+ "base64 0.22.1",
  "bytes",
  "flacenc",
  "futures-util",
@@ -375,6 +397,7 @@ dependencies = [
  "sha2 0.10.9",
  "shine-rs",
  "symphonia",
+ "tempfile",
  "tokio",
 ]
 
@@ -385,7 +408,7 @@ dependencies = [
  "axum",
  "baka-core",
  "baka-plugin-host",
- "base64",
+ "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
  "hex",
@@ -409,6 +432,12 @@ dependencies = [
  "tokio",
  "wgpu",
 ]
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -1500,7 +1529,7 @@ version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -2183,6 +2212,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-core"
+version = "0.1.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce90bfbe978dfc46d0c98d137b7c4566ac8eaae8c9209585eb53a8aedb0ef53c"
+dependencies = [
+ "bytemuck",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxideav-wavpack"
+version = "0.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff032a975588a0e09ca9b07ba08e6d46942cffdb1f8a617f583aefe3a6c624cb"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2420,7 +2469,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-core",

@@ -20,11 +20,11 @@ BakaMusic is a cross-platform desktop music player built with Electron, React an
 
 - **Two player layouts**: Switch between an immersive record-style player and an AMLL-style two-column layout, with animated backgrounds, word-by-word lyrics, fullscreen mode and complete playback controls.
 - **Chromium playback with Rust decoding**: Chromium outputs audio and music videos; Rust supplies supplementary audio decoding. Supports local media, HTTP/HTTPS streams, custom request headers and multiple quality levels.
-- **Format-aware playback**: Rust supplies E-AC-3, AC-4 and AV3A decoding to PCM. Dolby Vision Profile 5/8 in supported MP4 files uses hardware HEVC decoding and GPU tone mapping to SDR. Other video compatibility depends on Chromium and the operating system. Dolby bitstream passthrough, exclusive audio output and DTS decoding are not available.
+- **Format-aware playback**: Rust supplies APE, WavPack, E-AC-3, AC-4 and AV3A decoding to PCM. Dolby Vision Profile 5/8 in supported MP4 files uses hardware HEVC decoding and GPU tone mapping to SDR. Other video compatibility depends on Chromium and the operating system. Dolby bitstream passthrough, exclusive audio output and DTS decoding are not available.
 - **Music videos on every platform**: Playback, audio/video switching, speed controls, fullscreen mode and downloads on Windows, macOS and Linux. Media state integrates with Windows SMTC, macOS MediaPlayer and Linux MPRIS2.
 - **V2 plugins**: Providers supply search, playlists, charts, lyrics, music videos, downloads and recognition through declared capabilities. Compatible resolvers can be explicitly bound to providers for playback. Existing LX scripts, including obfuscated scripts, remain importable without rewriting; select LX explicitly when automatic detection cannot identify the format. Legacy Baka/MusicFree plugins are retired.
 - **Rich lyrics**: Supports TTML, LRC, YRC, QRC and ESLRC, with word timing, translations, romanization, Ruby annotations and backing vocals, plus desktop lyrics and mini mode.
-- **Local library and downloads**: Scan local media; browse by album, artist or folder; manage playlists and download tasks; write tags and artwork; schedule playback to stop; optionally transcode after downloading.
+- **Local library and downloads**: Scan supported local audio and media containers; browse by album, artist or folder; manage playlists and download tasks; write tags and artwork; schedule playback to stop; optionally transcode after downloading. APE supports format versions 3.98–3.99 with mono/stereo integer PCM. WavPack supports lossless integer/float PCM with standard speaker layouts; hybrid/correction files and WavPack DSD are not supported. WMA and tracker audio are not currently supported for local playback. Downloads retain the original recognized file extension independently of playback compatibility. Tag writing preserves originals on failure; WMA, DFF and FLAC with leading ID3 tags are read-only. Tag writes above 256 MiB are supported only for FLAC and DSF.
 - **Personalization and data**: Glass and flat interfaces, automatic system light/dark themes, V2 theme packs, playlists, listening statistics, WebDAV backups, and English, Simplified Chinese and Traditional Chinese interfaces.
 
 > Dolby Vision playback requires an available platform HEVC decoder and compatible GPU; its native path displays SDR. HDR presentation through Chromium depends on the operating system, display and drivers. A spatial-audio quality label does not guarantee spatial output.
@@ -100,13 +100,15 @@ npm install
 npm start
 ```
 
-Before submitting changes, run:
+Before submitting changes, run the core application tests, type check and lint:
 
 ```bash
 npm exec tsc -- --noEmit --pretty false
 npm exec eslint -- ./src
 npm test
 ```
+
+Use `npm run test:audio-runtime` for Rust media and crypto, `npm run test:performance` for resource and timing behavior, and `npm run test:startup` for development preload startup in Electron. The startup check requires a graphical session.
 
 For window, preload, IPC, service, native or packaging changes, also run:
 

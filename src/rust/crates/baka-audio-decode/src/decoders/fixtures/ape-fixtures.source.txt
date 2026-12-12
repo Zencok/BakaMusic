@@ -1,0 +1,46 @@
+APE synthetic fixtures
+
+Source: https://github.com/OMBS-IO/ape-decoder/tree/main/tests/fixtures
+The .ape files are unmodified synthetic test streams from tests/fixtures/ape.
+ape-sine_32s_reference.wav is the corresponding unmodified encoder-input PCM
+reference from tests/fixtures/ref/sine_32s_c2000.wav. Files use APE version 3990.
+The upstream project is MIT OR Apache-2.0; its MIT license is reproduced below.
+
+Oracle: full-output FNV-1a-64 hashes over little-endian float32 PCM were generated
+with FFmpeg (test preparation only, no runtime/test execution dependency):
+  ffmpeg -v error -i INPUT.ape -f f32le -acodec pcm_f32le -
+FFmpeg does not decode the upstream 32-bit APE fixture; its oracle uses the
+original encoder-input reference WAV with the same command instead. Tests hash
+every output sample and separately compare repeated exact seeks with full linear
+PCM. The mono fixture verifies layout/sample count; the multi-frame fixture is
+three seconds, 44.1 kHz stereo. All fixture SHA-256 digests follow:
+
+83abd565f26578d1e1f21164264a969ca47f5afd66aeba0651d00324c29b70db  ape-multiframe_16s_c2000.ape
+b88f03b3ed951483434ee57252ab11448ececd13a94eddcf2935d7ab42cd2b4f  ape-short_16s_c2000.ape
+50fbec9734698c072ed838288fe815c6df441068d24fcd55338ec21ce1587293  ape-sine_16m_c2000.ape
+64a65d30f43f6278d355185c89d0778c9ab3890026f9646e4bc41dac749ad9f8  ape-sine_24s_c2000.ape
+80d1e4dd6d6d4159af4fa0c02890261d51994b41bb479185850ab237137740c5  ape-sine_32s_c2000.ape
+c0bf16af6f92370c9ce78781bf7652b43f95e4100687a6313bbae2420ae7c38b  ape-sine_32s_reference.wav
+acde9d871cdf0e890abbb5671a4267d1ac63e073d019a21b3eb15b79e88a7eb1  ape-sine_8s_c2000.ape
+
+MIT License
+
+Copyright (c) 2026 ombs.io
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

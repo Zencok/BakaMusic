@@ -1,5 +1,6 @@
-import fs from "fs";
 import path from "path";
+import { existsSync } from "fs";
+import { AudioRuntimeClient, audioRuntimePath } from "./audio-runtime-client";
 
 export interface ITaglibPicture {
     format: string;
@@ -13,6 +14,8 @@ export interface ITaglibReadOptions {
     duration?: boolean;
     /** When true, skip embedded cover extraction. Default false. */
     skipCovers?: boolean;
+    /** Scan artwork needs only the first embedded image. */
+    firstCoverOnly?: boolean;
 }
 
 export interface ITaglibReadResult {
@@ -48,116 +51,66 @@ export interface ITaglibWriteInput {
     clearPictures?: boolean;
 }
 
-interface ITaglibNativeBinding {
-    readTags: (filePath: string, options?: ITaglibReadOptions) => ITaglibReadResult;
-    writeTags: (filePath: string, tags: ITaglibWriteInput) => void;
-    taglibVersion: string;
-}
-
-let cachedBinding: ITaglibNativeBinding | null = null;
-
-/**
- * Load a N-API `.node` from an absolute path.
- *
- * Webpack rewrites bare `require` / `createRequire` in the utility-process
- * bundle. `new Function("return require(id)")` also fails there because
- * `require` is a CJS local, not a global → `ReferenceError: require is not defined`.
- *
- * Prefer Forge's `__non_webpack_require__` when present; otherwise use
- * `process.dlopen` which needs no CommonJS require (works in Electron
- * utilityProcess / ELECTRON_RUN_AS_NODE).
- */
-function requireNative(absPath: string): ITaglibNativeBinding {
-    const resolved = path.resolve(absPath);
-
-    const nonWebpackRequire = (
-        globalThis as typeof globalThis & {
-            __non_webpack_require__?: NodeRequire;
-        }
-    ).__non_webpack_require__;
-    if (typeof nonWebpackRequire === "function") {
-        return nonWebpackRequire(resolved) as ITaglibNativeBinding;
+let client: AudioRuntimeClient | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let activeRequests = 0;
+let clientPath: string | undefined;
+export function resolveMetadataRuntimePath(): string {
+    if (process.env.BAKA_AUDIO_RUNTIME_PATH) return process.env.BAKA_AUDIO_RUNTIME_PATH;
+    const roots = [
+        ...(typeof process.resourcesPath === "string" && process.resourcesPath ? [path.join(process.resourcesPath, "res")] : []),
+        path.resolve(__dirname, "../../res"),
+        path.resolve(process.cwd(), "res"),
+    ];
+    for (const root of roots) {
+        const executable = audioRuntimePath(root);
+        if (existsSync(executable)) return executable;
     }
-
-    // Minimal object for process.dlopen (only `exports` is required at runtime).
-    const nativeModule: { exports: ITaglibNativeBinding } = {
-        exports: {} as ITaglibNativeBinding,
-    };
-    process.dlopen(nativeModule as unknown as NodeModule, resolved);
-    return nativeModule.exports;
+    throw new Error("Rust metadata runtime executable is missing");
 }
-
-function candidateNativePaths(): string[] {
-    const fileName = "taglib.node";
-    const candidates: string[] = [];
-
-    if (typeof process.resourcesPath === "string" && process.resourcesPath) {
-        candidates.push(
-            path.join(process.resourcesPath, "res", ".service", "native", fileName),
-        );
+async function request<T>(method: "metadata.read" | "metadata.write", params: object, timeout = 60_000): Promise<T> {
+    const executable = resolveMetadataRuntimePath();
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (clientPath !== executable && activeRequests === 0) {
+        client?.dispose();
+        client = undefined;
     }
-
-    if (process.env.BAKAMUSIC_NATIVE_DIR) {
-        candidates.push(path.join(process.env.BAKAMUSIC_NATIVE_DIR, fileName));
-    }
-
-    // Electron utility / main: .webpack/main → repo root or packaged resources sibling.
-    candidates.push(
-        path.join(__dirname, "..", "..", "res", ".service", "native", fileName),
-        path.join(__dirname, "..", "..", "..", "res", ".service", "native", fileName),
-        path.join(process.cwd(), "res", ".service", "native", fileName),
-    );
-
-    return candidates;
-}
-
-function resolveTaglibNativePath(): string {
-    for (const candidate of candidateNativePaths()) {
-        try {
-            if (fs.existsSync(candidate)) {
-                return candidate;
-            }
-        } catch {
-            // continue
+    client ??= new AudioRuntimeClient(executable, { requestBytes: 12 * 1024 * 1024, responseBytes: 12 * 1024 * 1024 });
+    clientPath = executable;
+    activeRequests++;
+    try {
+        return await client.call<T>(method, params, timeout);
+    } finally {
+        activeRequests--;
+        if (activeRequests === 0) {
+            idleTimer = setTimeout(() => {
+                client?.dispose();
+                client = undefined;
+                idleTimer = undefined;
+            }, 10_000);
+            idleTimer.unref();
         }
     }
-    throw new Error(
-        "taglib.node not found. Run `npm run native:install` "
-        + "(or `npm run build:native` with a local native/ checkout).",
-    );
 }
 
-function loadBinding(): ITaglibNativeBinding {
-    if (cachedBinding) {
-        return cachedBinding;
-    }
-    const nativePath = resolveTaglibNativePath();
-    const binding = requireNative(nativePath);
-    if (
-        !binding
-        || typeof binding.readTags !== "function"
-        || typeof binding.writeTags !== "function"
-    ) {
-        throw new Error(`Invalid taglib native module at ${nativePath}`);
-    }
-    cachedBinding = binding;
-    return binding;
+export async function readTags(filePath: string, options?: ITaglibReadOptions): Promise<ITaglibReadResult> {
+    const result = await request<Omit<ITaglibReadResult, "pictures"> & {
+        pictures?: (Omit<ITaglibPicture, "data"> & { dataBase64: string })[];
+    }>("metadata.read", { path: filePath, options });
+    return { ...result, pictures: result.pictures?.map((picture) => ({
+        ...picture, data: Buffer.from(picture.dataBase64, "base64"),
+    })) };
 }
 
-export function getTaglibVersion(): string {
-    return loadBinding().taglibVersion;
-}
-
-export function readTags(
-    filePath: string,
-    options?: ITaglibReadOptions,
-): ITaglibReadResult {
-    return loadBinding().readTags(filePath, options);
-}
-
-export function writeTags(
-    filePath: string,
-    tags: ITaglibWriteInput,
-): void {
-    loadBinding().writeTags(filePath, tags);
+export async function writeTags(filePath: string, tags: ITaglibWriteInput): Promise<void> {
+    let coverBytes = 0;
+    for (const picture of tags.pictures ?? []) coverBytes += picture.data?.length ?? 0;
+    if (coverBytes > 8 * 1024 * 1024) throw new Error("Cover images exceed 8 MiB limit");
+    await request("metadata.write", { path: filePath, tags: {
+        ...tags,
+        pictures: tags.pictures?.map(({ data, ...picture }) => ({
+            ...picture, ...(data ? { dataBase64: data.toString("base64") } : {}),
+        })),
+    } }, 600_000);
 }

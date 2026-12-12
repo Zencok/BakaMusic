@@ -43,7 +43,7 @@ import {
 
 /** Default RPC timeout for short operations (postprocess, watcher, abort). */
 const RUNTIME_TIMEOUT_MS = 60_000;
-/** Release native tag/transcode RSS after the last task becomes idle. */
+/** Release utility-process resources after the last task becomes idle. */
 const RUNTIME_IDLE_TIMEOUT_MS = 60_000;
 /**
  * Full media downloads stream through a single RPC. 60s kills multi-minute
@@ -67,7 +67,7 @@ const NATIVE_TRANSCODE_CONCURRENCY = resolveNativeTranscodeConcurrency(
     availableParallelism(),
     totalmem(),
 );
-const NATIVE_THREAD_POOL_SIZE = Math.max(8, NATIVE_TRANSCODE_CONCURRENCY + 4);
+const IO_THREAD_POOL_SIZE = 8;
 const MAX_RUNTIME_WORKING_SET_KB = Math.floor(
     resolveNodeRuntimeWorkingSetLimitBytes(
         NATIVE_TRANSCODE_CONCURRENCY,
@@ -500,10 +500,9 @@ class NodeRuntimeManager {
                 env: {
                     ...process.env,
                     BAKA_AUDIO_RUNTIME_PATH: audioRuntimePath(getResourcePath("")),
-                    // N-API AsyncWorker uses libuv. Reserve four lanes for
-                    // downloads, fs metadata and watcher work while every
-                    // native encoder has a dedicated lane.
-                    UV_THREADPOOL_SIZE: `${NATIVE_THREAD_POOL_SIZE}`,
+                    // File watching and cover processing share libuv;
+                    // codec and metadata work execute in separate Rust workers.
+                    UV_THREADPOOL_SIZE: `${IO_THREAD_POOL_SIZE}`,
                 },
                 stdio: "pipe",
             },

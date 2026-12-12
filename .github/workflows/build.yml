@@ -27,18 +27,20 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - name: Install native plugin Rust toolchain
+      - name: Install Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal
-      - name: Verify Rust audio decoding
+      - name: Verify Rust media, metadata and crypto
         run: npm run test:audio-runtime
-      - name: Verify native plugin runtime
-        run: npm run test:plugin-runtime
+      - name: Run core application tests
+        run: npm test
+      - name: Verify resource and timing behavior
+        run: npm run test:performance
+      - name: Verify packaging behavior
+        run: npm run test:packaging
       - name: Type check
         run: npm exec tsc -- --noEmit
       - name: Lint
         run: npm exec eslint -- ./src
-      - name: Linux MPRIS integration
-        run: npm run test:system-media-controls
 
   build:
     needs: validate-source
@@ -94,27 +96,22 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           node -e "const fs=require('fs');const version=process.env.VERSION;for(const file of ['package.json','package-lock.json']){const data=JSON.parse(fs.readFileSync(file,'utf8'));data.version=version;if(data.packages?.[''])data.packages[''].version=version;fs.writeFileSync(file,JSON.stringify(data,null,2)+'\n')}"
       - run: npm ci
-      - name: Install native plugin Rust toolchain
+      - name: Install Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal
-      - name: Verify Rust audio decoding on target platform
+      - name: Verify Rust media, metadata and crypto on target platform
         run: npm run test:audio-runtime
       - name: Verify native plugin runtime on target platform
         run: npm run test:plugin-runtime
+      - name: Verify Chromium media controls and Linux MPRIS
+        run: npm run test:system-media-controls
+      - name: Verify development preload startup
+        if: matrix.platform == 'windows'
+        run: npm run test:startup
       - name: Print build environment
         run: |
           node -v
           npm -v
           node -e "const pkg=require('./package.json'); const lock=require('./package-lock.json'); console.log('electron='+pkg.devDependencies.electron); console.log('@electron/rebuild='+(lock.packages['node_modules/@electron/rebuild']?.version || 'missing')); console.log('node-gyp='+(lock.packages['node_modules/node-gyp']?.version || 'missing'));"
-      - name: Install prebuilt native modules
-        env:
-          # Private baka-native release assets. Prefer a fine-grained PAT with
-          # Contents: Read on Zencok/baka-native; fall back to deploy-key-less token.
-          NATIVE_REPO_TOKEN: ${{ secrets.NATIVE_REPO_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run native:install
-      - name: Verify native modules in Electron ABI
-        run: npm run smoke:native
-
       - name: Prepare Windows signing certificate
         if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows'
         shell: pwsh
@@ -180,9 +177,9 @@ jobs:
       - name: Package Windows application
         if: matrix.platform == 'windows'
         run: npm run package -- --arch="${{ matrix.arch }}"
-      - name: Verify Windows ASAR and fuses
+      - name: Verify Windows packaged playback and security
         if: matrix.platform == 'windows'
-        run: node scripts/package-security-smoke.cjs
+        run: npm run smoke:package
       - name: Build Windows installers, payload, and portable archive
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -250,9 +247,11 @@ jobs:
       - name: Build macOS DMG
         if: matrix.platform == 'macos'
         run: npm run make -- --arch="${{ matrix.arch }}"
-      - name: Verify macOS ASAR, fuses, and media controls addon
+      - name: Verify macOS ASAR, fuses and Rust runtime
         if: matrix.platform == 'macos'
-        run: node scripts/package-security-smoke.cjs
+        run: |
+          node scripts/package-security-smoke.cjs
+          node scripts/plugin-runtime-packaging.test.cjs --packaged
       - name: Verify macOS app code signature
         if: matrix.platform == 'macos'
         shell: bash
@@ -294,9 +293,11 @@ jobs:
       - name: Build Linux package
         if: matrix.platform == 'linux'
         run: npm run make -- --arch="${{ matrix.arch }}"
-      - name: Verify Linux ASAR, fuses, and MPRIS runtime
+      - name: Verify Linux ASAR, fuses and Rust runtime
         if: matrix.platform == 'linux'
-        run: node scripts/package-security-smoke.cjs
+        run: |
+          node scripts/package-security-smoke.cjs
+          node scripts/plugin-runtime-packaging.test.cjs --packaged
       - name: Stage Linux artifacts
         if: matrix.platform == 'linux'
         shell: bash

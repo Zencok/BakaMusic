@@ -1,7 +1,4 @@
-import fs from "fs";
-import path from "path";
 import type { BrowserWindow } from "electron";
-import getResourcePath from "@/common/get-resource-path";
 import { RepeatMode } from "@/common/constant";
 import logger from "@shared/logger/main";
 import type { INativePlaybackSnapshot } from "./common";
@@ -54,23 +51,6 @@ export interface ISystemMediaControlsBinding {
     dispose: () => void;
 }
 
-function loadNativeBinding(nativePath: string): ISystemMediaControlsBinding {
-    const nonWebpackRequire = (
-        globalThis as typeof globalThis & {
-            __non_webpack_require__?: NodeRequire;
-        }
-    ).__non_webpack_require__;
-    if (typeof nonWebpackRequire === "function") {
-        return nonWebpackRequire(nativePath) as ISystemMediaControlsBinding;
-    }
-
-    const nativeModule: { exports: ISystemMediaControlsBinding } = {
-        exports: {} as ISystemMediaControlsBinding,
-    };
-    process.dlopen(nativeModule as unknown as NodeModule, nativePath);
-    return nativeModule.exports;
-}
-
 function boundedText(value: unknown, maxLength: number) {
     return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
@@ -93,6 +73,9 @@ function mediaIdentity(musicItem: IMusic.IMusicItem | null) {
 }
 
 class SystemMediaControls {
+    private window: BrowserWindow | null = null;
+    private videoWindow: BrowserWindow | null = null;
+    private published: ISystemMediaControlsUpdate | null = null;
     private binding: ISystemMediaControlsBinding | null = null;
     private initialized = false;
     private musicItem: IMusic.IMusicItem | null = null;
@@ -121,11 +104,15 @@ class SystemMediaControls {
             return;
         }
         this.disposeBinding();
+        this.window = window;
         this.onAction = onAction;
+        if (process.platform !== "linux") {
+            this.initialized = true;
+            this.sync();
+            return;
+        }
         try {
-            const binding = process.platform === "linux"
-                ? createMprisBinding()
-                : this.loadNativeBinding();
+            const binding = createMprisBinding();
             if (
                 typeof binding.isSupported !== "function"
                 || typeof binding.initialize !== "function"
@@ -282,6 +269,7 @@ class SystemMediaControls {
 
     clear() {
         this.sessionActive = false;
+        this.publish(null);
         if (!this.initialized || !this.binding) {
             return;
         }
@@ -312,7 +300,7 @@ class SystemMediaControls {
 
     private sync() {
         const binding = this.binding;
-        if (!this.initialized || !binding) {
+        if (!this.initialized) {
             return;
         }
         const descriptor = this.video ?? this.getAudioDescriptor();
@@ -321,7 +309,7 @@ class SystemMediaControls {
         }
         const snapshot = this.video ? this.videoSnapshot : this.audioSnapshot;
         try {
-            binding.update({
+            const value: ISystemMediaControlsUpdate = {
                 mediaType: descriptor.mediaType,
                 title: boundedText(descriptor.title, 512),
                 artist: boundedText(descriptor.artist, 512),
@@ -337,7 +325,9 @@ class SystemMediaControls {
                 nextEnabled: descriptor.nextEnabled,
                 previousEnabled: descriptor.previousEnabled,
                 updateMetadata: this.metadataDirty,
-            });
+            };
+            binding?.update(value);
+            this.publish(value);
             this.metadataDirty = false;
             this.sessionActive = true;
         } catch (error) {
@@ -367,12 +357,37 @@ class SystemMediaControls {
         };
     }
 
-    private loadNativeBinding() {
-        const nativePath = getResourcePath(path.join(".service", "native", "smtc.node"));
-        if (!fs.existsSync(nativePath)) {
-            throw new Error(`System media controls module not found at ${nativePath}`);
+    attachVideoWindow(window: BrowserWindow) {
+        this.videoWindow = window;
+    }
+
+    refreshRenderer(ownerId: number) {
+        const target = this.video ? this.videoWindow : this.window;
+        if (target?.webContents.id === ownerId && this.published) {
+            this.publish(this.published);
         }
-        return loadNativeBinding(nativePath);
+    }
+
+    handleRendererAction(ownerId: number, sourceId: string, event: SystemMediaAction) {
+        const target = this.video ? this.videoWindow : this.window;
+        if (process.platform === "linux" || !this.published || target?.webContents.id !== ownerId
+            || sourceId !== this.published.appMediaId) return;
+        if (event.action === "seek" && (!Number.isFinite(event.position) || event.position < 0)) return;
+        if (!["play", "pause", "stop", "seek", "next", "previous"].includes(event.action)) return;
+        if ((event.action === "next" && !this.published.nextEnabled)
+            || (event.action === "previous" && !this.published.previousEnabled)) return;
+        this.onAction?.(event);
+    }
+
+    private publish(value: ISystemMediaControlsUpdate | null) {
+        this.published = value;
+        const target = this.video ? this.videoWindow : this.window;
+        // Retire the previous renderer before publishing the replacement.
+        for (const window of [this.window, this.videoWindow].sort((a, b) => Number(a === target) - Number(b === target))) {
+            if (!window || window.isDestroyed() || window.webContents.isDestroyed()) continue;
+            const active = value && window === (this.video ? this.videoWindow : this.window);
+            window.webContents.send("@shared/native-playback/media-session", process.platform === "linux" ? null : active ? value : null);
+        }
     }
 
     private disposeBinding() {

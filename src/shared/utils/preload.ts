@@ -1,5 +1,4 @@
 import { ipcRenderer, webUtils } from "electron";
-import { fileURLToPath } from "url";
 import exposeInMainWorld from "@/preload/expose-in-main-world";
 import {
     createLocalMediaUrl,
@@ -48,9 +47,16 @@ function addFileScheme(filePath: string) {
     if (filePath.startsWith(`${LOCAL_MEDIA_PROTOCOL}:`)) {
         return filePath;
     }
-    const localPath = filePath.startsWith("file:")
-        ? fileURLToPath(filePath)
-        : filePath;
+    let localPath = filePath;
+    if (filePath.startsWith("file:")) {
+        const result = ipcRenderer.sendSync("@shared/utils/fs-file-url-to-path", filePath) as
+            | { ok: true; path: string }
+            | { ok: false; error: string };
+        if (!result || result.ok !== true || typeof result.path !== "string") {
+            throw new Error(result?.ok === false ? result.error : "File URL conversion failed");
+        }
+        localPath = result.path;
+    }
     return createLocalMediaUrl(localPath);
 }
 
