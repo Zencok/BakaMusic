@@ -1,4 +1,4 @@
-// Run with node_modules/.bin/electron scripts/seek-playback-smoke.cjs FILE ...
+// Run with node_modules/.bin/electron scripts/seek-playback-smoke.cjs [--verify-714] FILE ...
 // Use continuous non-silent local audio. Measures Chromium before a muted gain,
 // not physical device latency. Requires the release Rust runtime.
 const { app, BrowserWindow } = require("electron");
@@ -7,7 +7,7 @@ const fs = require("node:fs");
 require("ts-node/register/transpile-only");
 const { AudioRuntimeClient } = require("../src/common/audio-runtime-client.ts");
 
-async function measure(url) {
+async function measure(url, verify714) {
     const audio = new Audio();
     const context = new AudioContext();
     const input = context.createMediaElementSource(audio);
@@ -30,6 +30,25 @@ async function measure(url) {
         await context.resume();
         await audio.play();
         await until(() => audio.currentTime > 0);
+        // Test fixtures for this mode must carry signal on every speaker.
+        // Tap the media element before the output device can downmix it.
+        if (verify714) {
+            const splitter = context.createChannelSplitter(12);
+            input.connect(splitter);
+            const taps = Array.from({ length: 12 }, (_, index) => {
+                const tap = context.createAnalyser();
+                tap.fftSize = 256;
+                splitter.connect(tap, index);
+                return tap;
+            });
+            const samples = new Float32Array(256);
+            await until(() => taps.every(tap => {
+                tap.getFloatTimeDomainData(samples);
+                return samples.some(sample => Math.abs(sample) > 0.0001);
+            }));
+            input.disconnect(splitter);
+            splitter.disconnect();
+        }
         const results = [];
         for (const ratio of [0.8, 0.8, 0.2, 0.9]) {
             const target = audio.duration * ratio;
@@ -60,7 +79,8 @@ async function measure(url) {
 }
 
 async function run() {
-    const files = process.argv.slice(2);
+    const verify714 = process.argv.includes("--verify-714");
+    const files = process.argv.slice(2).filter(arg => arg !== "--verify-714");
     if (!files.length) throw Error("Supply one or more non-silent local files");
     const root = path.resolve(__dirname, "..", "artifacts");
     const profile = path.join(root, "seek-smoke");
@@ -79,9 +99,12 @@ async function run() {
             const source = await runtime.call("audio.open", { url: fs.realpathSync(file) }, 60000);
             const openMs = Math.round(performance.now() - start);
             try {
+                if (verify714 && (source.channels !== 12 || source.channelMask !== 0x2d63f)) {
+                    throw Error("Expected 7.1.4 PCM from the Rust decoder");
+                }
                 const readings = await window.webContents.executeJavaScript(
-                    "(" + measure.toString() + ")(" + JSON.stringify(source.url) + ")", true);
-                console.log(JSON.stringify({ codec: source.codec, seconds: source.duration, openMs, readings }));
+                    "(" + measure.toString() + ")(" + JSON.stringify(source.url) + "," + verify714 + ")", true);
+                console.log(JSON.stringify({ codec: source.codec, channels: source.channels, seconds: source.duration, openMs, readings }));
             } finally {
                 await runtime.call("audio.close", { token: source.token });
             }

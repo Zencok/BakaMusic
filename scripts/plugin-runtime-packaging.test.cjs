@@ -70,7 +70,7 @@ async function main() {
     assert.equal(runtime.protocolVersion, 2);
     assert.equal(runtime.platform, process.platform);
     assert.equal(runtime.arch, process.arch);
-    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "LX-Walnut-Mobile-Apache-2.0.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "Apple-HLS-MIT.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom", "audio/baka-ac4-core-0.2.3", "audio/baka-av3a-core-0.1.5", "audio/baka-av3a-container-0.1.5", "audio/baka-eac3", "audio/OpenJOC", "audio/ape-decoder-0.3.2/LICENSE-MIT", "audio/oxideav-wavpack-0.0.5/LICENSE", "audio/oxideav-core-0.1.43/LICENSE", "audio/shine-rs-0.1.6", "audio/flacenc-0.5.1", "video/baka-dovi-LICENSE.txt", "video/baka-dovi-NOTICE.txt"]) {
+    for (const license of ["BakaMusicFlutter-SOURCE-AVAILABLE.txt", "LX-Walnut-Mobile-Apache-2.0.txt", "QuickJS-MIT.txt", "OpenCC-LICENSE.txt", "Apple-HLS-MIT.txt", "lyrics/LICENSE-AMLL", "lyrics/LICENSE-BakaMusic", "lyrics/LICENSE-xmldom", "audio/baka-ac4-core-0.2.3", "audio/baka-av3a-core-0.1.5", "audio/baka-av3a-container-0.1.5", "audio/lewton-0.10.2/LICENSE", "audio/ogg-0.8.0/LICENSE", "audio/baka-eac3", "audio/OpenJOC", "audio/ape-decoder-0.3.2/LICENSE-MIT", "audio/oxideav-wavpack-0.0.5/LICENSE", "audio/oxideav-core-0.1.43/LICENSE", "audio/shine-rs-0.1.6", "audio/flacenc-0.5.1", "video/baka-dovi-LICENSE.txt", "video/baka-dovi-NOTICE.txt"]) {
         assert.ok(fs.existsSync(path.join(runtimeRoot, "licenses", license)), `Missing distributed notice ${license}`);
     }
     await smoke(binary);

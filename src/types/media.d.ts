@@ -38,6 +38,7 @@ declare namespace IMusic {
   interface IMusicSource {
     audioInfo?: {
       codec?: string;
+      channels?: number;
       decoder?: string;
       outputVerified?: boolean;
     };

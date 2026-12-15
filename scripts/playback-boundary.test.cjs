@@ -126,6 +126,10 @@ function testDownloadFormatPreservation() {
     for (const codec of ["APE", "Monkey's Audio", "WavPack", "wv"]) {
         assert.equal(requiresRustAudio({ url: "https://example.test/noext", audioInfo: { codec } }), true);
     }
+    assert.equal(requiresRustAudio({ audioInfo: { codec: "Vorbis", channels: 16 } }), true);
+    assert.equal(requiresRustAudio({ audioInfo: { codec: "ogg-vorbis", channels: 16 } }), true);
+    assert.equal(requiresRustAudio({ audioInfo: { codec: "vorbis", channels: 2 } }), false);
+    assert.equal(requiresRustAudio({ url: "https://example.test/music.ogg" }), false);
     assert.equal(requiresRustAudio({ url: "https://example.test/track.wma" }), false);
     for (const extension of ["ape", "wma", "wv", "dts", "av3a"]) {
         for (const quality of ["320k", "flac"]) {
