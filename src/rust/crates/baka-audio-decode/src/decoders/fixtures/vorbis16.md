@@ -9,7 +9,11 @@ the 16-to-12 fold and exercise linked gain, seek recovery and final lookahead.
 Its encoded indices are deliberately consumed under the application's count
 policy; the encoder's layout label is not independent speaker evidence.
 
-Regenerate in PowerShell:
+`vorbis16-sparse.ogg` uses the same sine waves without the shared bursts.
+Encode with `-q:a 1 -page_duration 8000000` to exercise page seeks that
+cannot provide an early enough anchor for the limiter.
+
+Regenerate the peak fixture in PowerShell:
 
 ```powershell
 $expressions = 0..15 | ForEach-Object { "0.04*sin(2*PI*$(211 + 70 * $_)*t)+0.94*sin(2*PI*211*t)*between(t,3.0,3.04)+0.94*cos(2*PI*211*t)*gte(t,6.99)" }

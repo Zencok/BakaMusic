@@ -58,3 +58,20 @@ fn only_sixteen_channels_and_valid_eos() {
     *corrupt.last_mut().unwrap() ^= 1;
     assert!(Vorbis16::open(AudioSource::Memory(Cursor::new(corrupt))).is_err());
 }
+
+#[test]
+fn sparse_pages_seek_with_full_limiter_history() {
+    let bytes = include_bytes!("fixtures/vorbis16-sparse.ogg");
+    let mut decoder = Vorbis16::open(AudioSource::Memory(Cursor::new(bytes.to_vec()))).unwrap();
+    let mut pcm = Vec::new();
+    let mut out = Vec::new();
+    while decoder.next_frame(&mut out).unwrap() {
+        pcm.extend_from_slice(&out);
+    }
+    for frame in [48868, 43750, 55999] {
+        decoder.seek_secs(frame as f64 / 8000.0).unwrap();
+        assert!(decoder.next_frame(&mut out).unwrap());
+        let start = frame * 12;
+        assert!(out == pcm[start..start + out.len()]);
+    }
+}

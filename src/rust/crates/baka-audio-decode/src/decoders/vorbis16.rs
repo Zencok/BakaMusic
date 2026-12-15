@@ -112,6 +112,16 @@ impl Vorbis16 {
             .map_err(error)
     }
 
+    // A sparse page seek can land on setup headers or beyond the history
+    // needed for linked gain. Rewind once and keep the requested output cursor.
+    fn rewind_for_preroll(&mut self) -> Result<()> {
+        self.check()?;
+        self.stream = Self::start(&self.source, &self.remaining)?;
+        self.decoded = Some(0);
+        self.renderer = surround::Renderer::new(self.rate, 0);
+        Ok(())
+    }
+
     fn emit(&mut self, index: u64, frame: surround::Frame, out: &mut Vec<f32>) -> Result<()> {
         if index > self.position {
             return Err(error("Vorbis seek left a PCM gap"));
@@ -161,17 +171,19 @@ impl AudioDecoder for Vorbis16 {
         } else {
             0
         };
+        self.position = target;
         if target < self.total {
             if preroll == 0 {
-                self.stream = Self::start(&self.source, &self.remaining)?;
+                self.rewind_for_preroll()?;
             } else {
                 self.remaining.store(BUDGET, Relaxed);
-                self.stream.seek_absgp_pg(preroll).map_err(error)?;
+                if self.stream.seek_absgp_pg(preroll).is_err() {
+                    self.rewind_for_preroll()?;
+                } else {
+                    self.decoded = None;
+                }
             }
         }
-        self.decoded = (preroll == 0).then_some(0);
-        self.renderer = surround::Renderer::new(self.rate, 0);
-        self.position = target;
         Ok(self.position_secs())
     }
 
@@ -194,11 +206,15 @@ impl AudioDecoder for Vorbis16 {
                 break;
             }
             self.remaining.store(BUDGET, Relaxed);
-            let packet: Vec<Vec<f32>> = self
-                .stream
-                .read_dec_packet_generic()
-                .map_err(error)?
-                .ok_or_else(|| error("Truncated Vorbis stream"))?;
+            let packet: Vec<Vec<f32>> = match self.stream.read_dec_packet_generic() {
+                Ok(Some(packet)) => packet,
+                _ if self.decoded.is_none() => {
+                    self.rewind_for_preroll()?;
+                    continue;
+                }
+                Err(e) => return Err(error(e)),
+                Ok(None) => return Err(error("Truncated Vorbis stream")),
+            };
             if self.stream.stream_serial() != self.serial
                 || packet.len() != 16
                 || packet.iter().any(|c| c.len() != packet[0].len())
@@ -217,10 +233,14 @@ impl AudioDecoder for Vorbis16 {
                 let Some(gp) = self.stream.get_last_absgp() else {
                     continue;
                 };
-                let pos = gp
-                    .checked_sub(frames as u64)
-                    .filter(|&p| p <= self.position)
-                    .ok_or_else(|| error("Invalid Vorbis granule"))?;
+                let Some(pos) = gp.checked_sub(frames as u64).filter(|&p| {
+                    p <= self
+                        .position
+                        .saturating_sub(u64::from(self.rate).div_ceil(10))
+                }) else {
+                    self.rewind_for_preroll()?;
+                    continue;
+                };
                 self.renderer = surround::Renderer::new(self.rate, pos);
                 pos
             };
