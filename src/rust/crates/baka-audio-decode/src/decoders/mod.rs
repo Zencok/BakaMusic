@@ -8,9 +8,11 @@ mod av3a_mp4;
 pub mod dsd_dec;
 pub mod eac3_dec;
 mod raw;
+mod surround;
 pub mod symphonia_dec;
 #[cfg(test)]
 mod tests;
+mod vorbis16;
 pub mod wavpack_dec;
 
 use crate::{PlaybackError, Result};
@@ -282,6 +284,10 @@ fn open_unprimed(
                 // Fall through to Symphonia (AAC, ALAC, MP3, FLAC-in-MP4, etc.)
             }
         }
+    }
+
+    if vorbis16::matches_header(&head) {
+        return Ok(Box::new(vorbis16::Vorbis16::open(source)?));
     }
 
     // 6. Mainstream formats via pure-Rust Symphonia (FLAC, ALAC, MP3, AAC, Vorbis, WAV, AIFF...)

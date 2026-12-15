@@ -26,10 +26,10 @@ use symphonia::core::{
 // The demuxer owns its input. Keep access to the same source for request
 // cancellation and revision checks even when a seek is served entirely from PCM.
 #[derive(Clone)]
-struct SharedSource(Arc<Mutex<AudioSource>>);
+pub(super) struct SharedSource(pub(super) Arc<Mutex<AudioSource>>);
 
 impl SharedSource {
-    fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, AudioSource>> {
+    pub(super) fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, AudioSource>> {
         self.0
             .lock()
             .map_err(|_| io::Error::other("audio source poisoned"))

@@ -1,0 +1,60 @@
+use super::super::{DecoderRuntimeConfig, open_decoder};
+use super::*;
+use std::{
+    io::Cursor,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const DATA: &[u8] = include_bytes!("fixtures/vorbis16.ogg");
+
+#[test]
+fn seek_matches_linear_through_peaks_and_eos() {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let source =
+        AudioSource::Memory(Cursor::new(DATA.to_vec())).with_cancellation(cancelled.clone());
+    let mut decoder =
+        open_decoder(source, "no-extension", &DecoderRuntimeConfig::default()).unwrap();
+    assert_eq!(decoder.channels(), 12);
+    assert_eq!(decoder.channel_mask(), Some(0x2d63f));
+    assert_eq!(decoder.sample_rate(), 8000);
+    assert_eq!(decoder.duration_secs(), 7.0);
+    let mut pcm = Vec::new();
+    let mut out = Vec::new();
+    while decoder.next_frame(&mut out).unwrap() {
+        pcm.extend_from_slice(&out);
+    }
+    assert_eq!(pcm.len(), 56000 * 12);
+    assert!(pcm.iter().all(|s| s.abs() <= 0.999));
+    assert!(pcm.iter().any(|s| s.abs() > 0.99));
+    for frame in [55200, 24200, 35000, 1, 16001, 55999, 56000, 0] {
+        let t = frame as f64 / 8000.0;
+        assert_eq!(decoder.seek_secs(t).unwrap(), t);
+        let mut pos = frame * 12;
+        while pos < pcm.len() && pos < (frame + 1300) * 12 {
+            assert!(decoder.next_frame(&mut out).unwrap());
+            assert!(!out.is_empty());
+            assert!(out == pcm[pos..pos + out.len()], "seek to {frame} at {pos}");
+            pos += out.len();
+        }
+        if pos == pcm.len() {
+            assert!(!decoder.next_frame(&mut out).unwrap());
+        }
+    }
+    cancelled.store(true, Ordering::Release);
+    assert!(decoder.next_frame(&mut out).is_err());
+    assert!(decoder.seek_secs(0.0).is_err());
+}
+
+#[test]
+fn only_sixteen_channels_and_valid_eos() {
+    let mut head = DATA[..64].to_vec();
+    assert!(matches_header(&head));
+    head[39] = 2;
+    assert!(!matches_header(&head));
+    let mut corrupt = DATA.to_vec();
+    *corrupt.last_mut().unwrap() ^= 1;
+    assert!(Vorbis16::open(AudioSource::Memory(Cursor::new(corrupt))).is_err());
+}

@@ -1,0 +1,286 @@
+//! Only nonstandard 16-channel Vorbis takes this path. Ordinary Vorbis stays
+//! with Symphonia. The output layout and limiter match the mobile PCM renderer.
+use super::{AudioDecoder, surround, symphonia_dec::SharedSource};
+use crate::{PlaybackError, Result, source::AudioSource};
+use lewton::inside_ogg::OggStreamReader;
+use std::{
+    io::{self, Read, Seek, SeekFrom},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+};
+
+#[cfg(test)]
+#[path = "vorbis_tests.rs"]
+mod tests;
+
+pub(super) fn matches_header(head: &[u8]) -> bool {
+    // Vorbis I requires the 30-byte identification packet alone on its BOS page.
+    head.starts_with(b"OggS\0\x02")
+        && head.get(26..28) == Some(&[1, 30])
+        && head.get(28..40) == Some(b"\x01vorbis\0\0\0\0\x10")
+}
+
+fn error(e: impl std::fmt::Display) -> PlaybackError {
+    PlaybackError::new("VORBIS_DECODE_FAILED", e.to_string())
+}
+
+// Bound continued Ogg packets, header reads and page search independently
+// of track length. A demuxer call may issue many reads before returning.
+const BUDGET: usize = 8 * 1024 * 1024;
+struct Input {
+    source: SharedSource,
+    remaining: Arc<AtomicUsize>,
+}
+impl Read for Input {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let limit = self.remaining.load(Relaxed).min(buf.len());
+        if limit == 0 && !buf.is_empty() {
+            return Err(io::Error::other("Vorbis read budget exceeded"));
+        }
+        let n = self.source.read(&mut buf[..limit])?;
+        self.remaining.fetch_sub(n, Relaxed);
+        Ok(n)
+    }
+}
+impl Seek for Input {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.source.seek(pos)
+    }
+}
+
+pub(super) struct Vorbis16 {
+    source: SharedSource,
+    remaining: Arc<AtomicUsize>,
+    stream: OggStreamReader<Input>,
+    serial: u32,
+    rate: u32,
+    total: u64,
+    position: u64,
+    decoded: Option<u64>,
+    renderer: surround::Renderer,
+}
+
+impl Vorbis16 {
+    fn start(
+        source: &SharedSource,
+        remaining: &Arc<AtomicUsize>,
+    ) -> Result<OggStreamReader<Input>> {
+        source.lock().map_err(error)?.rewind().map_err(error)?;
+        remaining.store(BUDGET, Relaxed);
+        OggStreamReader::new(Input {
+            source: source.clone(),
+            remaining: remaining.clone(),
+        })
+        .map_err(error)
+    }
+
+    pub(super) fn open(mut source: AudioSource) -> Result<Self> {
+        let size = source.byte_len().min(128 * 1024);
+        let mut tail = vec![0; size as usize];
+        source
+            .seek(SeekFrom::Start(source.byte_len() - size))
+            .map_err(error)?;
+        source.read_exact(&mut tail).map_err(error)?;
+        let source = SharedSource(Arc::new(Mutex::new(source)));
+        let remaining = Arc::new(AtomicUsize::new(BUDGET));
+        let stream = Self::start(&source, &remaining)?;
+        let rate = stream.ident_hdr.audio_sample_rate;
+        let serial = stream.stream_serial();
+        if stream.ident_hdr.audio_channels != 16 || !(1..=384000).contains(&rate) {
+            return Err(error("Invalid 16-channel Vorbis format"));
+        }
+        let total = final_granule(&tail, serial)?;
+        Ok(Self {
+            source,
+            remaining,
+            stream,
+            serial,
+            rate,
+            total,
+            position: 0,
+            decoded: Some(0),
+            renderer: surround::Renderer::new(rate, 0),
+        })
+    }
+
+    fn check(&self) -> Result<()> {
+        self.source
+            .lock()
+            .and_then(|s| s.check_cancelled())
+            .map_err(error)
+    }
+
+    fn emit(&mut self, index: u64, frame: surround::Frame, out: &mut Vec<f32>) -> Result<()> {
+        if index > self.position {
+            return Err(error("Vorbis seek left a PCM gap"));
+        }
+        if index == self.position {
+            out.extend(frame.map(|v| v as f32));
+            self.position += 1;
+        }
+        Ok(())
+    }
+}
+
+impl AudioDecoder for Vorbis16 {
+    fn codec_name(&self) -> &'static str {
+        "Vorbis"
+    }
+    fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    fn channels(&self) -> usize {
+        surround::SPEAKERS.len()
+    }
+    fn channel_mask(&self) -> Option<u32> {
+        Some(surround::MASK)
+    }
+    fn duration_secs(&self) -> f64 {
+        self.total as f64 / self.rate as f64
+    }
+    fn position_secs(&self) -> f64 {
+        self.position as f64 / self.rate as f64
+    }
+
+    fn seek_secs(&mut self, seconds: f64) -> Result<f64> {
+        self.check()?;
+        if !seconds.is_finite() {
+            return Err(PlaybackError::new(
+                "SEEK_FAILED",
+                "non-finite seek position",
+            ));
+        }
+        let target = ((seconds * self.rate as f64).round() as u64).min(self.total);
+        // A page seek before the first audio granule can land on the
+        // setup headers. Reopen for short seeks to preserve the first window.
+        let window = 2 * u64::from(self.rate);
+        let preroll = if target > 2 * window {
+            target - window
+        } else {
+            0
+        };
+        if target < self.total {
+            if preroll == 0 {
+                self.stream = Self::start(&self.source, &self.remaining)?;
+            } else {
+                self.remaining.store(BUDGET, Relaxed);
+                self.stream.seek_absgp_pg(preroll).map_err(error)?;
+            }
+        }
+        self.decoded = (preroll == 0).then_some(0);
+        self.renderer = surround::Renderer::new(self.rate, 0);
+        self.position = target;
+        Ok(self.position_secs())
+    }
+
+    fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        out.clear();
+        self.check()?;
+        if self.position == self.total {
+            return Ok(false);
+        }
+        // Cap malformed zero-length packets and streams without a usable anchor.
+        for _ in 0..32768 {
+            self.check()?;
+            if self.decoded == Some(self.total) {
+                while let Some((index, frame)) = self.renderer.drain() {
+                    self.emit(index, frame, out)?;
+                }
+                if self.position != self.total {
+                    return Err(error("Truncated Vorbis PCM"));
+                }
+                break;
+            }
+            self.remaining.store(BUDGET, Relaxed);
+            let packet: Vec<Vec<f32>> = self
+                .stream
+                .read_dec_packet_generic()
+                .map_err(error)?
+                .ok_or_else(|| error("Truncated Vorbis stream"))?;
+            if self.stream.stream_serial() != self.serial
+                || packet.len() != 16
+                || packet.iter().any(|c| c.len() != packet[0].len())
+            {
+                return Err(error("Changed Vorbis stream"));
+            }
+            let frames = packet[0].len();
+            if frames == 0 {
+                continue;
+            }
+            // Anchor once, then count decoded samples. Run all preroll through
+            // the linked limiter to restore its 100 ms history before emitting.
+            let start = if let Some(pos) = self.decoded {
+                pos
+            } else {
+                let Some(gp) = self.stream.get_last_absgp() else {
+                    continue;
+                };
+                let pos = gp
+                    .checked_sub(frames as u64)
+                    .filter(|&p| p <= self.position)
+                    .ok_or_else(|| error("Invalid Vorbis granule"))?;
+                self.renderer = surround::Renderer::new(self.rate, pos);
+                pos
+            };
+            let n = (self.total - start).min(frames as u64);
+            for i in 0..n as usize {
+                if let Some((index, frame)) =
+                    self.renderer.push(std::array::from_fn(|ch| packet[ch][i]))
+                {
+                    self.emit(index, frame, out)?;
+                }
+            }
+            self.decoded = Some(start + n);
+            if !out.is_empty() {
+                break;
+            }
+        }
+        self.check()?;
+        if out.is_empty() {
+            return Err(error("Vorbis preroll exceeded packet limit"));
+        }
+        Ok(true)
+    }
+}
+fn final_granule(tail: &[u8], serial: u32) -> Result<u64> {
+    for start in 0..tail.len().saturating_sub(26) {
+        let p = &tail[start..];
+        if !p.starts_with(b"OggS\0")
+            || p[5] & 4 == 0
+            || u32::from_le_bytes(p[14..18].try_into().unwrap()) != serial
+        {
+            continue;
+        }
+        let n = p[26] as usize;
+        if p.len() < 27 + n {
+            continue;
+        }
+        let size = 27 + n + p[27..27 + n].iter().map(|b| *b as usize).sum::<usize>();
+        if size != p.len() {
+            continue;
+        }
+        let crc = p.iter().enumerate().fold(0u32, |mut crc, (i, b)| {
+            crc ^= u32::from(if (22..26).contains(&i) { 0 } else { *b }) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x80000000 != 0 {
+                    (crc << 1) ^ 0x04c11db7
+                } else {
+                    crc << 1
+                };
+            }
+            crc
+        });
+        if crc != u32::from_le_bytes(p[22..26].try_into().unwrap()) {
+            continue;
+        }
+        let samples = u64::from_le_bytes(p[6..14].try_into().unwrap());
+        if samples > 0 && samples <= i64::MAX as u64 {
+            return Ok(samples);
+        }
+    }
+    Err(error(
+        "Ogg requires a complete single-stream EOS page with a valid sample count",
+    ))
+}

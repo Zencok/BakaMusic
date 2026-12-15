@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 [dependencies]
+lewton = "0.10.2"
 ape-decoder = "=0.3.2"
 oxideav-wavpack = "=0.0.5"
 baka-ac4-core = "=0.2.3"
