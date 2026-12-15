@@ -1,29 +1,48 @@
 use super::*;
 use baka_core::workspace::NetworkCapability;
 use baka_plugin_host::workspace_transport::WorkspaceTransport;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-fn template_json() -> Value {
-    json!({"ctx":STANDARD.encode((0..0x8000).map(|i|((i*37+11)%256) as u8).collect::<Vec<_>>()),
-        "state":STANDARD.encode((0..0x2000).map(|i|((i*13+7)%256) as u8).collect::<Vec<_>>()),
-        "rdx":"0","rcx":"0","rax":"0","r9":"0","rbp":"0"})
+// NIST SP 800-38A F.2.2, first two CBC blocks.
+const CIPHER: &str = "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2";
+const PLAIN: &str = "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51";
+fn key_json() -> Value {
+    json!({"arch":"aes128cbc", "key":STANDARD.encode(hex::decode("2b7e151628aed2a6abf7158809cf4f3c").unwrap()), "iv":STANDARD.encode((0..16).collect::<Vec<u8>>())})
 }
 #[test]
-fn temari_matches_pinned_upstream_dll_reference_and_rejects_invalid_templates() {
-    // Generated with the unmodified ../Temari 85c6762 Windows release DLL,
-    // tmpl_from_json + decrypt_sample_ffi. Synthetic context, no account material.
-    let expected = "096f6d676977358f00777d5f2187cddf71aa1ff0cd8e7bdc008a5708fd16bba4611a6f20fd7e8b6c00fa8718ed262b14518aff10edae1bfc006af7e8ddf69b0441facf401d9e2b8c00daa7f8cd060bf4505152";
-    let key = template(&template_json()).unwrap();
-    assert_eq!(
-        hex::encode(temari::rounds::decrypt(&key, &(0..83).collect::<Vec<u8>>())),
-        expected
-    );
-    for field in ["ctx", "state", "rdx"] {
-        let mut value = template_json();
-        value[field] = json!("not-hex");
-        assert!(template(&value).is_err());
+fn aes_resets_iv_and_keeps_partial_blocks_clear() {
+    let mut value = key_json();
+    value["arch"] = json!(" AES128CBC ");
+    value["iv"] = json!("AAECAwQF\nBgcICQoLDA0ODw");
+    let key = parse_key(&value).unwrap();
+    for n in 0..=47 {
+        let mut input = hex::decode(CIPHER).unwrap();
+        input.resize(n, 42);
+        let mut expected = input.clone();
+        let head = n / 16 * 16;
+        expected[..head].copy_from_slice(&hex::decode(PLAIN).unwrap()[..head]);
+        decrypt(&key, &mut input).unwrap();
+        assert_eq!(input, expected);
+    }
+}
+#[test]
+fn rejects_invalid_aes_keys() {
+    for field in ["arch", "key", "iv"] {
+        for bad in [
+            Value::Null,
+            json!(1),
+            json!(""),
+            json!("!"),
+            json!(STANDARD.encode([0; 15])),
+            json!(STANDARD.encode([0; 17])),
+        ] {
+            let mut value = key_json();
+            value[field] = bad;
+            assert!(parse_key(&value).is_err());
+        }
     }
 }
 fn b<'a>(data: &'a [u8], kind: &[u8]) -> mp4::BoxRef<'a> {
@@ -248,7 +267,7 @@ fn fixture_with_edit_offset(name: &str, group: usize, edit_offset: i32) -> Fixtu
             for i in chunk {
                 assert!(sizes[*i] <= u16::MAX as u32);
                 // Real ALAC/AAC packets in an all-clear subsample fixture. Crypto
-                // itself is independently checked above against upstream output.
+                // itself is independently checked above against NIST vectors.
                 senc.extend(1u16.to_be_bytes());
                 senc.extend((sizes[*i] as u16).to_be_bytes());
                 senc.extend(0u32.to_be_bytes());
@@ -404,7 +423,7 @@ fn guard() -> WorkspaceRequestGuard {
 }
 fn provider(server: &Server) -> Arc<Provider> {
     Arc::new(Provider {
-        value: template_json(),
+        value: key_json(),
         descriptor: descriptor(&format!("{}/fresh.m3u8", server.url)),
         calls: Mutex::new(vec![]),
         refreshes: AtomicUsize::new(0),
@@ -478,7 +497,7 @@ async fn apple_expired_media_refreshes_once_without_replacing_layout_or_exposing
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn apple_encrypted_sample_reaches_http_as_upstream_reference_plaintext() {
+async fn apple_encrypted_sample_reaches_http_as_nist_reference_plaintext() {
     let original = fixture("tone-aac.m4a", 8);
     let init = original.media[..original.init as usize].to_vec();
     let parsed = mp4::Init::parse(&init).unwrap();
@@ -492,7 +511,7 @@ async fn apple_encrypted_sample_reaches_http_as_upstream_reference_plaintext() {
                     full(
                         b"trun",
                         0x301,
-                        [1u32, delta, 1024, 83]
+                        [1u32, delta, 1024, 35]
                             .into_iter()
                             .flat_map(u32::to_be_bytes)
                             .collect(),
@@ -505,7 +524,7 @@ async fn apple_encrypted_sample_reaches_http_as_upstream_reference_plaintext() {
     };
     let probe = build(0);
     let moof = build(probe.len() as u32 + 8);
-    let segment = [moof, mp4::atom(b"mdat", (0..83).collect::<Vec<u8>>())].concat();
+    let segment = [moof, mp4::atom(b"mdat", hex::decode(format!("{CIPHER}505152")).unwrap())].concat();
     let len = segment.len() as u64;
     let server = server(Fixture {
         media: Arc::new([init, segment].concat()),
@@ -536,7 +555,7 @@ async fn apple_encrypted_sample_reaches_http_as_upstream_reference_plaintext() {
     let mdat = b(&plain, b"mdat");
     assert_eq!(
         hex::encode(mdat.body),
-        "096f6d676977358f00777d5f2187cddf71aa1ff0cd8e7bdc008a5708fd16bba4611a6f20fd7e8b6c00fa8718ed262b14518aff10edae1bfc006af7e8ddf69b0441facf401d9e2b8c00daa7f8cd060bf4505152"
+        format!("{PLAIN}505152")
     );
 }
 

@@ -109,12 +109,12 @@ function main() {
     if (!fs.existsSync(path.join(workspace, "licenses", "audio"))) {
         throw new Error("Rust audio decoder license snapshots are missing");
     }
+    fs.rmSync(licenseDirectory, { recursive: true, force: true });
     fs.mkdirSync(licenseDirectory, { recursive: true });
     fs.cpSync(path.join(workspace, "licenses"), licenseDirectory, { recursive: true });
     for (const [source, filename] of [
         ["vendor/rquickjs-sys/quickjs/LICENSE", "QuickJS-MIT.txt"],
         ["crates/baka-core/data/OpenCC-LICENSE", "OpenCC-LICENSE.txt"],
-        ["vendor/temari/LICENSE", "Temari-MIT.txt"],
         ["crates/baka-proxy/src/apple/KUNYIN_LICENSE", "Apple-HLS-MIT.txt"],
     ]) fs.copyFileSync(path.join(workspace, source), path.join(licenseDirectory, filename));
     fs.cpSync(path.join(workspace, "crates/baka-plugin-host/licenses/lyrics"),

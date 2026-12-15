@@ -100,16 +100,16 @@ pub(super) async fn build_data(
         .await?;
     let playlist = playlist::parse(&final_url, &text)?;
     let init = mp4::Init::parse(&range(client, &playlist.init, guard, provider.as_ref()).await?)?;
-    let mut templates = HashMap::new();
+    let mut keys = HashMap::new();
     for segment in &playlist.segments {
-        if templates.contains_key(&segment.key) {
+        if keys.contains_key(&segment.key) {
             continue;
         }
-        if templates.len() >= 64 {
+        if keys.len() >= 64 {
             return Err("apple_key_count_limit".into());
         }
         let value=guard.admit_followup()?.run(provider.key(serde_json::json!({"adamId":spec.adam_id,"uri":segment.key,"keyEndpoint":spec.key_endpoint}))).await?;
-        templates.insert(segment.key.clone(), Arc::new(template(&value)?));
+        keys.insert(segment.key.clone(), Arc::new(parse_key(&value)?));
     }
     let sample_count = std::sync::atomic::AtomicUsize::new(0);
     let indexes: Vec<mp4::Fragment> = stream::iter(playlist.segments.iter().cloned())
@@ -188,6 +188,6 @@ pub(super) async fn build_data(
         header,
         total,
         fragments,
-        templates,
+        keys,
     })
 }

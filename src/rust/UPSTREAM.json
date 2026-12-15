@@ -416,7 +416,7 @@
     {
       "path": "crates/baka-proxy/Cargo.toml",
       "sourcePath": "rust/crates/baka-proxy/Cargo.toml",
-      "sha256": "62bb8425c9be5a4715b0072ff22a28b38e8fd75335c4f7f539607d60aa042fd3"
+      "sha256": "c4728dcef65e331eb0cd2e66e03b5126a4ffbf1cf6780aed66d3094468719d1d"
     },
     {
       "path": "crates/baka-proxy/DESIGN.md",
@@ -426,12 +426,12 @@
     {
       "path": "crates/baka-proxy/README.md",
       "sourcePath": "rust/crates/baka-proxy/README.md",
-      "sha256": "6f1f4c97c965e279a9333ad715f5e7e9ba645845884572bbdb3c913ff01083b9"
+      "sha256": "0ff8ce1a57d50a854670b86ae2f729695e86ec332eb852e457386dd6f67ef5d5"
     },
     {
       "path": "crates/baka-proxy/src/apple/DESIGN.md",
       "sourcePath": "rust/crates/baka-proxy/src/apple/DESIGN.md",
-      "sha256": "8389bd3a5a5cd307653d30ef73d5cbdf128ae4aaa48c5477815a2c8a3843a907"
+      "sha256": "21563ab5d00c1b8773b6d42bfd65875d4b7bfa94871e795d24e5a59a85bdf565"
     },
     {
       "path": "crates/baka-proxy/src/apple/KUNYIN_LICENSE",
@@ -441,7 +441,7 @@
     {
       "path": "crates/baka-proxy/src/apple/mod.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/mod.rs",
-      "sha256": "15928cea3b1dc1d7b726e11fe1dacd0f336676cc32f2e751f48d3ca61fd3d057"
+      "sha256": "a6b3918e1e77a352f931e7c349c67df12a082d77bdd1e9c2810a53c847df3fdc"
     },
     {
       "path": "crates/baka-proxy/src/apple/mp4.rs",
@@ -466,17 +466,17 @@
     {
       "path": "crates/baka-proxy/src/apple/prepare.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/prepare.rs",
-      "sha256": "b9075ddd9b00c4d1f4cf445bebf7bb088265b1e821aac621402c42f82ecd06e5"
+      "sha256": "3f3e0764f1800de649e015925c9cfa3ec34bce059dfb4330eba364b4c1febf9a"
     },
     {
       "path": "crates/baka-proxy/src/apple/README.md",
       "sourcePath": "rust/crates/baka-proxy/src/apple/README.md",
-      "sha256": "fadf6e953dc16712dc34f7e7320285f04518a11a4bee3051a56fe5446a94a4a2"
+      "sha256": "9b28e94e528e6ea3f29312eb787d17af3b879baa6c6654323b5c2fce2fde6379"
     },
     {
       "path": "crates/baka-proxy/src/apple/tests.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/tests.rs",
-      "sha256": "6cb811bcbe736ad0672ccbe56d1414ee3b38f6bab925194fa746cb6910501bb1"
+      "sha256": "cfdaa078cdef79a286028b307c307e0756feaeec7806a7de7dbcb22ba97cec42"
     },
     {
       "path": "crates/baka-proxy/src/lib.rs",
@@ -829,56 +829,6 @@
       "sha256": "2230370e7bde19e441a2addfefda894083d9c96a301830275ae16fa47c26286e"
     },
     {
-      "path": "vendor/temari/BAKA_PATCHES.md",
-      "sourcePath": "rust/vendor/temari/BAKA_PATCHES.md",
-      "sha256": "299986c9add3b45ff31b7a6419f0ed13cdd512933370f83ac395a83abde65676"
-    },
-    {
-      "path": "vendor/temari/Cargo.toml",
-      "sourcePath": "rust/vendor/temari/Cargo.toml",
-      "sha256": "2a0786ac77771de7a98d9450668cdab853e50b0dfe24112961d86cf42b4015b4"
-    },
-    {
-      "path": "vendor/temari/LICENSE",
-      "sourcePath": "rust/vendor/temari/LICENSE",
-      "sha256": "27be39ecc908aaa10421da55fbe5112b95181438151043d87d393b622ae962c5"
-    },
-    {
-      "path": "vendor/temari/src/ffi.rs",
-      "sourcePath": "rust/vendor/temari/src/ffi.rs",
-      "sha256": "467eb0664815bdae2d23ee22d397a6f816fdbf9eff0a9a6fa1d5cdfe7d90513d"
-    },
-    {
-      "path": "vendor/temari/src/lib.rs",
-      "sourcePath": "rust/vendor/temari/src/lib.rs",
-      "sha256": "97c84c29ffac0e946797d8f2024eaef2ba34c93ef91269baed8e2d642cd17df0"
-    },
-    {
-      "path": "vendor/temari/src/pool.rs",
-      "sourcePath": "rust/vendor/temari/src/pool.rs",
-      "sha256": "4b9f5333f3045b589e8bbe8d03bd40ca7e7436ebfd1266f86312ebdd8d2edf8a"
-    },
-    {
-      "path": "vendor/temari/src/rounds_gen.rs",
-      "sourcePath": "rust/vendor/temari/src/rounds_gen.rs",
-      "sha256": "9a153cbe229c527b0a294c20b3dce262d236a179bfeafcb383cf1c33d34474e6"
-    },
-    {
-      "path": "vendor/temari/src/rounds.rs",
-      "sourcePath": "rust/vendor/temari/src/rounds.rs",
-      "sha256": "51e9b1eb03aa8f900a02a5bdfea1fdf22b26a3ee5647993a9c3148f4c8493ddb"
-    },
-    {
-      "path": "vendor/temari/src/stream.rs",
-      "sourcePath": "rust/vendor/temari/src/stream.rs",
-      "sha256": "78a863c0700938be781834fc01a8ff68bdc6e8d751433f52dfc25b933c2eb44d"
-    },
-    {
-      "path": "vendor/temari/src/template.rs",
-      "sourcePath": "rust/vendor/temari/src/template.rs",
-      "sha256": "e00f5ec5a744427e4b09c60e40d43626f237854e62a354149430a1beed38ce04"
-    },
-    {
       "path": "test/fixtures/track_duration.json",
       "sha256": "b7ac6c4308a0bce94809fce14360d77861eebe22772124d5fe4c7a44760c577e"
     },
@@ -1102,8 +1052,8 @@
     {
       "path": "crates/baka-proxy/Cargo.toml",
       "sourcePath": "rust/crates/baka-proxy/Cargo.toml",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "8a3baa11b617cec6081173ca5ffaa149ecc55c5f4e4ba9732184101b73c1d3dc",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "7f963d29ae3b61f5e8c635c51968649b4422d792bbc9f66aafd0eb201fa7181a",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     },
     {
@@ -1116,15 +1066,15 @@
     {
       "path": "crates/baka-proxy/src/apple/README.md",
       "sourcePath": "rust/crates/baka-proxy/src/apple/README.md",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "5a0bd1c28ddff8f2e3ad3ddaa0aed3529d9a2246b50a2b7b31fdd8bf5f4b0809",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "4bd1bc3183a47eedc1cef3af390f088bf619998b16efe336611985130ddabfba",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     },
     {
       "path": "crates/baka-proxy/src/apple/mod.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/mod.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "e8f0beacb66ff4a1557a312594363181d45aa989c7dc458ede6fcc2aea1c5c33",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "c33a1f84c41a3fa8110fd72ddce1098ea309ccc6b96c358b9586009b0298b2fd",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     },
     {
@@ -1158,8 +1108,8 @@
     {
       "path": "crates/baka-proxy/src/apple/prepare.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/prepare.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "b9075ddd9b00c4d1f4cf445bebf7bb088265b1e821aac621402c42f82ecd06e5",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "3f3e0764f1800de649e015925c9cfa3ec34bce059dfb4330eba364b4c1febf9a",
       "adaptation": "Imported unchanged for native media/session parity."
     },
     {
@@ -1172,8 +1122,8 @@
     {
       "path": "crates/baka-proxy/src/apple/tests.rs",
       "sourcePath": "rust/crates/baka-proxy/src/apple/tests.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "3903a1943852bf285aa222dc58fd1bef5e6b1ac10970af149f8ed32fc5fb2d31",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "c41734dfbc3c595b3f168f012094ce961f1432e905ff85d59f35c65e9eed057d",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     },
     {
@@ -1212,69 +1162,6 @@
       "adaptation": "Imported unchanged for native media/session parity."
     },
     {
-      "path": "vendor/temari/Cargo.toml",
-      "sourcePath": "rust/vendor/temari/Cargo.toml",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "2a0786ac77771de7a98d9450668cdab853e50b0dfe24112961d86cf42b4015b4",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/LICENSE",
-      "sourcePath": "rust/vendor/temari/LICENSE",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "27be39ecc908aaa10421da55fbe5112b95181438151043d87d393b622ae962c5",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/ffi.rs",
-      "sourcePath": "rust/vendor/temari/src/ffi.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "467eb0664815bdae2d23ee22d397a6f816fdbf9eff0a9a6fa1d5cdfe7d90513d",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/lib.rs",
-      "sourcePath": "rust/vendor/temari/src/lib.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "97c84c29ffac0e946797d8f2024eaef2ba34c93ef91269baed8e2d642cd17df0",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/pool.rs",
-      "sourcePath": "rust/vendor/temari/src/pool.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "4b9f5333f3045b589e8bbe8d03bd40ca7e7436ebfd1266f86312ebdd8d2edf8a",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/rounds.rs",
-      "sourcePath": "rust/vendor/temari/src/rounds.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "51e9b1eb03aa8f900a02a5bdfea1fdf22b26a3ee5647993a9c3148f4c8493ddb",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/rounds_gen.rs",
-      "sourcePath": "rust/vendor/temari/src/rounds_gen.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "9a153cbe229c527b0a294c20b3dce262d236a179bfeafcb383cf1c33d34474e6",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/stream.rs",
-      "sourcePath": "rust/vendor/temari/src/stream.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "78a863c0700938be781834fc01a8ff68bdc6e8d751433f52dfc25b933c2eb44d",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
-      "path": "vendor/temari/src/template.rs",
-      "sourcePath": "rust/vendor/temari/src/template.rs",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "e00f5ec5a744427e4b09c60e40d43626f237854e62a354149430a1beed38ce04",
-      "adaptation": "Imported unchanged for native media/session parity."
-    },
-    {
       "path": "crates/baka-plugin-host/Cargo.toml",
       "sourcePath": "rust/crates/baka-plugin-host/Cargo.toml",
       "commit": "efee3b6a92231037369945550c84755cbe184b96",
@@ -1291,8 +1178,8 @@
     {
       "path": "crates/baka-proxy/README.md",
       "sourcePath": "rust/crates/baka-proxy/README.md",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "5987e86891520461638afefd476ee3743fd892131d3c669e388e1e4ebbff15d9",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "f3266402e40df7225dcb8d1f02d907e16d5d65525679ecffd5240c15e7d12d92",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
     },
     {
@@ -1305,16 +1192,9 @@
     {
       "path": "crates/baka-proxy/src/apple/DESIGN.md",
       "sourcePath": "rust/crates/baka-proxy/src/apple/DESIGN.md",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "f22333eb75bae959541d054a582fb4f4bdd92cf12d7f537a03ec8aa08910cbb3",
+      "commit": "165a7202b7c8606c71d034116999b0facf7ec570",
+      "sourceSha256": "a8919e1e169dc71f693ee26aa062fa29547035ccb4dd42c156884e1d09cf9f65",
       "adaptation": "Desktop encoded MP4 adapter with bounded Range transport, cancellation and session eviction; no decoder dependencies."
-    },
-    {
-      "path": "vendor/temari/BAKA_PATCHES.md",
-      "sourcePath": "rust/vendor/temari/BAKA_PATCHES.md",
-      "commit": "efee3b6a92231037369945550c84755cbe184b96",
-      "sourceSha256": "57fcc0064ddac8e5fa90ea7f46b558a83cf273328a30a5edea2b23be3257628b",
-      "adaptation": "Desktop identity and native session integration, preserving established desktop host limits."
     },
     {
       "path": "crates/baka-audio-decode/src/decoders/av3a_timeline.rs",
@@ -1358,9 +1238,9 @@
   "audioParity": {
     "container": {
       "package": "baka-av3a-container",
-      "version": "0.1.2",
+      "version": "0.1.5",
       "source": "crates.io",
-      "adaptation": "Sparse range indexing for classic, fragmented and hybrid AV3A MP4, with one-packet PCM history replay and selected-track presentation edits."
+      "adaptation": "Sparse range indexing for classic, fragmented and hybrid AV3A MP4 with bounded seek preroll and selected-track presentation edits."
     },
     "ac4": "Pinned core A-JOC speaker renderer uses Surround714; native bed layouts retain decoded masks. PCM transport rejects format changes that cannot fit one fixed WAV header.",
     "eac3": "Selected ec-3 dec3 configuration validates the decoder and its in-band programmes. Apple E-AC-3 uses the native fallback; Apple AC-4 is outside the source contract."

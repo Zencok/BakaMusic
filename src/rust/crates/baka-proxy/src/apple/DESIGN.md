@@ -3,7 +3,7 @@
 The host supplies the owning registered plugin; descriptor data cannot select
 another plugin. Key callbacks and media requests retain its generation and the
 original workspace request guard. API credentials do not enter audio HTTP
-requests. Template JSON is size, base64 and register validated before Temari.
+requests. Key callbacks must provide aes128cbc with a Base64-encoded 16-byte key and IV. Each protected region starts with the supplied IV. Partial trailing blocks remain clear.
 
 Supported input is one audio track using AAC, ALAC or E-AC-3, a finite playlist
 with byte-range segments and optional explicit MAP, SAMPLE-AES
@@ -46,12 +46,11 @@ streaming on a 25 ms polling interval, including stalled upstream reads. Checks
 also surround network admission, callbacks, sample decryption and publication.
 Configuration changes retire existing sessions.
 
-Synthetic tests verify the pinned Temari reference output, encoded packet byte
+Synthetic tests verify the NIST AES-CBC reference output, encoded packet byte
 preservation, HTTP ranges, refresh and revocation. They do not establish actual
 provider compatibility or device audio output. Providers may expose unsupported
-playlist or MP4 variants; initial template failures are returned directly.
+playlist or MP4 variants; initial key failures are returned directly.
 
 Source behavior reference: kunyin a76f2f353be1508bc92ac68654a27885709c0dbe,
 FairplayMp4.kt, AppleHlsPlaylist.kt, AppleInitSegment.kt, AppleMoovBuilder.kt and
 AppleTrackIndexer.kt. Copyright (c) 2026 ikunshare, MIT: KUNYIN_LICENSE.
-Temari is vendored separately with its own license and pinned provenance.

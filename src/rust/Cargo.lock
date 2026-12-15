@@ -405,17 +405,18 @@ dependencies = [
 name = "baka-proxy"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "axum",
  "baka-core",
  "baka-plugin-host",
  "base64 0.23.1",
+ "cbc",
  "futures-util",
  "getrandom 0.4.3",
  "hex",
  "reqwest",
  "serde",
  "serde_json",
- "temari",
  "tokio",
 ]
 
@@ -3268,10 +3269,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "temari"
-version = "0.3.1"
 
 [[package]]
 name = "tempfile"

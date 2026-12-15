@@ -121,7 +121,6 @@ UPSTREAM.md
 !docs/amll-background.md
 !src/rust/crates/baka-proxy/DESIGN.md
 !src/rust/crates/baka-proxy/src/apple/DESIGN.md
-!src/rust/vendor/temari/BAKA_PATCHES.md
 !src/rust/crates/baka-core/src/download/DESIGN.md
 !src/rust/crates/baka-logging/DESIGN.md
 !src/rust/crates/baka-plugin-host/DESIGN.md

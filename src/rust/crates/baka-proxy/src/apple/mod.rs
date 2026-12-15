@@ -7,7 +7,8 @@ mod mp4;
 mod playlist;
 
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
+use aes::cipher::{BlockModeDecrypt, InnerIvInit, KeyInit, block_padding::NoPadding};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use futures_util::TryStreamExt;
 use futures_util::{future::BoxFuture, stream};
 use serde::Deserialize;
@@ -76,36 +77,45 @@ fn media_url(url: Url) -> Result<Url> {
     Ok(url)
 }
 
-fn template(value: &Value) -> Result<temari::rounds::Template> {
+struct AesCbc {
+    cipher: aes::Aes128,
+    iv: [u8; 16],
+}
+
+fn parse_key(value: &Value) -> Result<AesCbc> {
     if !value.is_object() || value.to_string().len() > 256 * 1024 {
-        return Err("apple_invalid_template".into());
+        return Err("apple_invalid_key".into());
     }
-    for (name, min, max) in [("ctx", 0x8000, 0x10000), ("state", 0x2000, 0x8000)] {
-        let text = value[name].as_str().ok_or("apple_invalid_template")?;
-        if text.len() > max * 2 {
-            return Err("apple_invalid_template".into());
-        }
-        let data = STANDARD
-            .decode(text)
-            .map_err(|_| "apple_invalid_template_base64")?;
-        if !(min..=max).contains(&data.len()) {
-            return Err("apple_invalid_template_length".into());
-        }
+    if !value["arch"]
+        .as_str()
+        .is_some_and(|arch| arch.trim().eq_ignore_ascii_case("aes128cbc"))
+    {
+        return Err("apple_invalid_key_algorithm".into());
     }
-    // Validate and canonicalize register fields before the vendor's flat JSON parser.
-    let mut canonical = serde_json::json!({"ctx":value["ctx"],"state":value["state"]});
-    for name in ["rdx", "rcx", "rax", "r9", "rbp"] {
-        let text = value[name]
-            .as_str()
-            .ok_or("apple_missing_template_register")?;
-        let raw = text.strip_prefix("0x").unwrap_or(text);
-        if raw.is_empty() || raw.len() > 16 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("apple_invalid_template_register".into());
-        }
-        canonical[name] = Value::String(format!("0x{raw}"));
+    let field = |name: &str| -> Result<[u8; 16]> {
+        let text = value[name].as_str().ok_or("apple_invalid_key")?;
+        let compact: String = text.split_whitespace().collect();
+        STANDARD_NO_PAD
+            .decode(compact.trim_end_matches('='))
+            .map_err(|_| "apple_invalid_key_base64")?
+            .try_into()
+            .map_err(|_| "apple_invalid_key_length".into())
+    };
+    Ok(AesCbc {
+        cipher: aes::Aes128::new(&field("key")?.into()),
+        iv: field("iv")?,
+    })
+}
+
+// Each protected region starts from the original IV. Its incomplete tail is clear.
+fn decrypt(key: &AesCbc, region: &mut [u8]) -> Result<()> {
+    let head = region.len() / 16 * 16;
+    if head != 0 {
+        cbc::Decryptor::inner_iv_init(&key.cipher, &key.iv.into())
+            .decrypt_padded::<NoPadding>(&mut region[..head])
+            .map_err(|_| "apple_decrypt_failed")?;
     }
-    temari::template::template_from_json(&canonical.to_string())
-        .map_err(|_| "apple_invalid_template".into())
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -120,7 +130,7 @@ struct Data {
     header: Vec<u8>,
     total: u64,
     fragments: Vec<Indexed>,
-    templates: HashMap<String, Arc<temari::rounds::Template>>,
+    keys: HashMap<String, Arc<AesCbc>>,
 }
 struct Cache {
     entries: VecDeque<(usize, Arc<Vec<u8>>)>,
@@ -273,9 +283,9 @@ impl Track {
             return Err("apple_fragment_changed".into());
         }
         let key = active
-            .templates
+            .keys
             .get(&indexed.segment.key)
-            .ok_or("apple_missing_template")?
+            .ok_or("apple_missing_key")?
             .clone();
         let guard = self.guard.clone();
         let provider = self.provider.clone();
@@ -289,21 +299,19 @@ impl Track {
                 let cipher = encrypted
                     .get(sample.offset as usize..sample.offset as usize + sample.size as usize)
                     .ok_or("apple_sample_outside_fragment")?;
+                let start = plain.len();
+                plain.extend_from_slice(cipher);
+                let region = &mut plain[start..];
                 if sample.patterns.is_empty() {
-                    plain.extend(temari::rounds::decrypt(&key, cipher));
+                    decrypt(&key, region)?;
                 } else {
                     let mut at = 0;
                     for (clear, protected) in sample.patterns {
                         check_cancelled()?;
-                        plain.extend_from_slice(&cipher[at..at + clear as usize]);
                         at += clear as usize;
-                        plain.extend(temari::rounds::decrypt(
-                            &key,
-                            &cipher[at..at + protected as usize],
-                        ));
+                        decrypt(&key, &mut region[at..at + protected as usize])?;
                         at += protected as usize;
                     }
-                    plain.extend_from_slice(&cipher[at..]);
                 }
             }
             check_cancelled()?;

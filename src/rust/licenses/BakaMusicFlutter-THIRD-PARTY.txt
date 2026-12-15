@@ -11,15 +11,14 @@ notices. This index is not a complete dependency license inventory.
 | BakaMusic-derived native lyric behavior | GNU AGPL v3; retain upstream notices | [BakaMusic license](third_party/licenses/BakaMusic-AGPL-3.0.txt), [embedded copy](crates/baka-plugin-host/licenses/lyrics/LICENSE-BakaMusic) |
 | Apple Music-like Lyrics parser | Upstream license | [LICENSE-AMLL](crates/baka-plugin-host/licenses/lyrics/LICENSE-AMLL) |
 | xmldom attribution retained from the retired lyric reference bundle | Upstream license | [LICENSE-xmldom](crates/baka-plugin-host/licenses/lyrics/LICENSE-xmldom) |
-| baka-ac4 decoder 0.2.0 | GPL-3.0-or-later | [LICENSE](crates/baka-ac4-core/LICENSE), [NOTICE](crates/baka-ac4-core/NOTICE), [pinned import](crates/baka-ac4-core/UPSTREAM.json) |
-| baka-av3a core/container 0.1.0 | GPL-3.0-or-later | [LICENSE](third_party/licenses/baka-av3a-GPL-3.0.txt), [source](https://github.com/Zencok/baka-av3a/tree/v0.1.0), registry checksums in Cargo.lock |
+| baka-ac4 decoder 0.2.3 | GPL-3.0-or-later | [LICENSE](audio/baka-ac4-core-0.2.3/LICENSE), [NOTICE](audio/baka-ac4-core-0.2.3/NOTICE) |
+| baka-av3a core/container 0.1.5 | GPL-3.0-or-later | [LICENSE](audio/baka-av3a-core-0.1.5/LICENSE), [source](https://github.com/Zencok/baka-av3a/tree/v0.1.5), registry checksums in Cargo.lock |
 | compose-miuix-ui adaptations | Apache-2.0 | [LICENSE](third_party/miuix_about/LICENSE), [adaptation notice](third_party/miuix_about/NOTICE.md), [retained license](third_party/licenses/compose-miuix-LICENSE.txt) |
 | flutter_miuix top app bar adaptation | Apache-2.0 | [LICENSE](third_party/miuix_top_app_bar/LICENSE), [adaptation notice](third_party/miuix_top_app_bar/NOTICE.md) |
 | audio_service local fork | Upstream license | [LICENSE](third_party/audio_service/LICENSE), [patch notes](third_party/audio_service/BAKA_PATCHES.md) |
 | just_audio local fork | Upstream license | [LICENSE](third_party/just_audio/LICENSE), [patch notes](third_party/just_audio/BAKA_PATCHES.md) |
 | QuickJS / rquickjs-sys vendored runtime | Upstream license and source notices | [QuickJS LICENSE](vendor/rquickjs-sys/quickjs/LICENSE), [patch notes](vendor/rquickjs-sys/BAKA_PATCHES.md) |
 | Symphonia FLAC local fork | Upstream license | [LICENSE](vendor/symphonia-bundle-flac/LICENSE), [patch notes](vendor/symphonia-bundle-flac/BAKA_PATCHES.md) |
-| Temari Apple audio decryption | MIT | [LICENSE](vendor/temari/LICENSE), [pinned source and integration changes](vendor/temari/BAKA_PATCHES.md) |
 | kunyin Apple HLS/MP4 reference-derived behavior | MIT | [Retained license](crates/baka-proxy/src/apple/KUNYIN_LICENSE), [scope and source version](crates/baka-proxy/src/apple/DESIGN.md) |
 | OpenCC data | Upstream license | [OpenCC-LICENSE](crates/baka-core/data/OpenCC-LICENSE) |
 | Kuwo reference-derived player wave alpha mask and test frames | Source ownership retained; no separate asset license included in the supplied sample | [Provenance and conversion](assets/player/README.md) |
