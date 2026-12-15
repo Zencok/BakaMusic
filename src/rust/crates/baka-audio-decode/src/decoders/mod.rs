@@ -23,6 +23,85 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+// The cursor is valid only while all packet reads go through this helper.
+// Taking it before I/O forces an absolute seek after any partial read.
+#[derive(Default)]
+struct PacketCursor(Option<u64>);
+
+impl PacketCursor {
+    fn read_at(
+        &mut self,
+        source: &mut (impl std::io::Read + std::io::Seek),
+        offset: u64,
+        dest: &mut [u8],
+    ) -> std::io::Result<()> {
+        match self.0.take() {
+            Some(pos) if pos == offset => {}
+            Some(pos) if offset > pos && offset - pos <= i64::MAX as u64 => {
+                source.seek_relative((offset - pos) as i64)?;
+            }
+            _ => {
+                source.seek(std::io::SeekFrom::Start(offset))?;
+            }
+        }
+        source.read_exact(dest)?;
+        self.0 = offset.checked_add(dest.len() as u64);
+        Ok(())
+    }
+}
+
+#[test]
+fn packet_cursor_recovers_after_partial_read() {
+    let mut reader = std::io::Cursor::new(b"abcdef");
+    let mut cursor = PacketCursor::default();
+    let mut out = [0; 2];
+    cursor.read_at(&mut reader, 0, &mut out).unwrap();
+    cursor.read_at(&mut reader, 2, &mut out).unwrap();
+    assert_eq!(&out, b"cd");
+    assert!(cursor.read_at(&mut reader, 5, &mut out).is_err());
+    assert!(cursor.0.is_none());
+    cursor.read_at(&mut reader, 4, &mut out).unwrap();
+    assert_eq!(&out, b"ef");
+}
+
+fn append_wave_pcm(out: &mut Vec<f32>, input: &[f32], order: &[usize]) {
+    if order.iter().copied().eq(0..order.len()) {
+        out.extend_from_slice(input);
+    } else if order.get(..8) == Some(&[0, 1, 2, 3, 6, 7, 4, 5])
+        && order[8..].iter().copied().eq(8..order.len())
+    {
+        let start = out.len();
+        out.extend_from_slice(input);
+        for frame in out[start..].chunks_exact_mut(order.len()) {
+            frame.swap(4, 6);
+            frame.swap(5, 7);
+        }
+    } else {
+        out.reserve(input.len());
+        for frame in input.chunks_exact(order.len()) {
+            out.extend(order.iter().map(|&i| frame[i]));
+        }
+    }
+}
+
+#[test]
+fn wave_pcm_matches_scalar_mapping() {
+    for order in [
+        &[0, 1][..],
+        &[2, 0, 1],
+        &[0, 1, 2, 3, 6, 7, 4, 5],
+        &[0, 1, 2, 3, 6, 7, 4, 5, 8, 9, 10, 11],
+    ] {
+        let input: Vec<_> = (0..3 * order.len()).map(|i| i as f32).collect();
+        let mut out = vec![-1.0];
+        append_wave_pcm(&mut out, &input, order);
+        let expected = input
+            .chunks_exact(order.len())
+            .flat_map(|frame| order.iter().map(move |&i| frame[i]));
+        assert!(out.into_iter().eq(std::iter::once(-1.0).chain(expected)));
+    }
+}
+
 /// Runtime configuration passed to decoders (e.g. external AV3A model directories).
 #[derive(Debug, Clone, Default)]
 pub struct DecoderRuntimeConfig {

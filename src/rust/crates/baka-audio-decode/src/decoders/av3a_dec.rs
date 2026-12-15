@@ -12,7 +12,7 @@ use crate::source::AudioSource;
 use crate::{PlaybackError, Result};
 use baka_av3a_core::{FrameHeader, Profile, model::HyperModel, shaping::LsfCodebooks};
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -157,6 +157,7 @@ pub(super) fn index_raw(source: AudioSource) -> Result<(AudioSource, FrameHeader
     let mut offsets = vec![0];
     let total = raw.source.byte_len();
     let mut head = [0u8; 32];
+    let mut cursor = super::PacketCursor::default();
     while offset < total {
         if offsets.len() > 1_000_000 {
             return Err(PlaybackError::new(
@@ -164,12 +165,9 @@ pub(super) fn index_raw(source: AudioSource) -> Result<(AudioSource, FrameHeader
                 "AV3A packet index exceeds limit",
             ));
         }
-        raw.source
-            .seek(SeekFrom::Start(offset))
-            .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
         let length = (total - offset).min(32) as usize;
-        raw.source
-            .read_exact(&mut head[..length])
+        cursor
+            .read_at(&mut raw.source, offset, &mut head[..length])
             .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
         let current = FrameHeader::parse(&head[..length])
             .map_err(|e| PlaybackError::new("AV3A_INVALID_STREAM", e.to_string()))?;

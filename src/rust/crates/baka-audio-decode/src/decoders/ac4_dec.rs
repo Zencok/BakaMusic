@@ -124,6 +124,7 @@ fn indexed_seek_skips_prefix_and_preserves_trimmed_pcm() {
 
 pub struct Ac4AudioDecoder {
     decoder: Ac4Decoder,
+    cursor: super::PacketCursor,
     input: Ac4Input,
     raw_index: Option<Vec<Mp4SampleEntry>>,
     planar_pcm: Vec<Vec<f32>>,
@@ -219,14 +220,14 @@ fn scan_raw(raw: &mut super::raw::RawPackets, index: &mut Vec<Mp4SampleEntry>) -
 
 impl Ac4AudioDecoder {
     fn read_packet(
+        cursor: &mut super::PacketCursor,
         source: &mut AudioSource,
         entry: Mp4SampleEntry,
         buf: &mut Vec<u8>,
     ) -> Result<()> {
         buf.resize(entry.size as usize, 0);
-        source
-            .seek(SeekFrom::Start(entry.offset))
-            .and_then(|_| source.read_exact(buf))
+        cursor
+            .read_at(source, entry.offset, buf)
             .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))
     }
 
@@ -281,9 +282,11 @@ impl Ac4AudioDecoder {
             return Ok(false);
         }
         self.decoder.flush();
+        // Raw sequential reads bypass the MP4 packet cursor.
+        self.cursor = Default::default();
         let mut warmed = 0;
         for entry in &samples[start..index] {
-            Self::read_packet(source, *entry, pkt_buf)?;
+            Self::read_packet(&mut self.cursor, source, *entry, pkt_buf)?;
             match self
                 .decoder
                 .decode_frame_into(pkt_buf, &mut self.planar_pcm)
@@ -334,6 +337,7 @@ impl Ac4AudioDecoder {
             / u64::from(track.timescale.max(1));
         Ok(Self {
             decoder,
+            cursor: Default::default(),
             input: Ac4Input::Mp4 {
                 source,
                 track,
@@ -357,6 +361,7 @@ impl Ac4AudioDecoder {
         let duration_secs = 0.0;
         Ok(Self {
             decoder,
+            cursor: Default::default(),
             raw_index: source.supports_range_reuse().then(Vec::new),
             input: Ac4Input::Raw(super::raw::RawPackets::new(source)),
             planar_pcm: Vec::new(),
@@ -447,7 +452,7 @@ impl AudioDecoder for Ac4AudioDecoder {
             self.emitted_frames = 0;
         }
         let mut pcm = Vec::new();
-        while self.emitted_frames < target && self.next_frame(&mut pcm)? {
+        while self.emitted_frames < target && self.read_until(&mut pcm, target)? {
             if self.emitted_frames > target {
                 let tail = (self.emitted_frames - target) as usize * self.channels;
                 self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
@@ -458,6 +463,12 @@ impl AudioDecoder for Ac4AudioDecoder {
     }
 
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        self.read_until(out, 0)
+    }
+}
+
+impl Ac4AudioDecoder {
+    fn read_until(&mut self, out: &mut Vec<f32>, target: u64) -> Result<bool> {
         out.clear();
         if !self.pending_pcm.is_empty() {
             std::mem::swap(out, &mut self.pending_pcm);
@@ -476,8 +487,8 @@ impl AudioDecoder for Ac4AudioDecoder {
                         return Ok(false);
                     }
                     let entry = track.samples[*next_sample];
+                    Self::read_packet(&mut self.cursor, source, entry, pkt_buf)?;
                     *next_sample += 1;
-                    Self::read_packet(source, entry, pkt_buf)?;
                     pkt_buf.as_slice()
                 }
                 Ac4Input::Raw(raw) => {
@@ -572,17 +583,40 @@ impl AudioDecoder for Ac4AudioDecoder {
                 if keep == 0 {
                     continue;
                 }
-                out.reserve(ch * keep);
-                for i in skip..skip + keep {
-                    for plane in &self.planar_pcm {
-                        out.push(*plane.get(i).unwrap_or(&0.0));
-                    }
-                }
                 self.emitted_frames += keep as u64;
+                if self.emitted_frames > target {
+                    interleave(&self.planar_pcm, skip..skip + keep, out);
+                }
                 return Ok(true);
             } else if self.duration_secs == 0.0 {
                 self.raw_index = None;
             }
         }
     }
+}
+
+fn interleave(planes: &[Vec<f32>], range: std::ops::Range<usize>, out: &mut Vec<f32>) {
+    out.reserve(planes.len() * range.len());
+    if let [left, right] = planes {
+        for (&l, &r) in left[range.clone()].iter().zip(&right[range]) {
+            out.extend_from_slice(&[l, r]);
+        }
+    } else {
+        for i in range {
+            for plane in planes {
+                out.push(plane[i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn trimmed_ac4_interleave_keeps_speaker_order() {
+    let planes = [vec![0., 1., 2.], vec![3., 4., 5.], vec![6., 7., 8.]];
+    let mut out = Vec::new();
+    interleave(&planes[..2], 1..3, &mut out);
+    assert_eq!(out, [1., 4., 2., 5.]);
+    out.clear();
+    interleave(&planes, 1..3, &mut out);
+    assert_eq!(out, [1., 4., 7., 2., 5., 8.]);
 }

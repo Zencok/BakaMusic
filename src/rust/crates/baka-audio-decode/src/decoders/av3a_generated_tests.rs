@@ -386,13 +386,13 @@ fn distant_av3a_seek_bounds_preroll_and_trims_the_target_packet() {
         Av3aAudioDecoder::open(memory(&mp4(&raw, false)), &Default::default()).unwrap(),
     ] {
         let mut pcm = Vec::new();
-        for packet in [8000, 1200, 8000] {
+        for (packet, work) in [(8000, 9), (1200, 9), (8000, 1)] {
             let target = packet * 1024 + 37;
             let seconds = target as f64 / 44100.0;
             assert_eq!(decoder.seek_secs(seconds).unwrap(), seconds);
             let before = decoder.packet_decodes;
             assert!(decoder.next_frame(&mut pcm).unwrap());
-            assert!(decoder.packet_decodes - before <= 9);
+            assert_eq!(decoder.packet_decodes - before, work);
             assert_eq!(pcm, expected[37 * 12..]);
             assert!(decoder.next_frame(&mut pcm).unwrap());
             assert_eq!(pcm, following);

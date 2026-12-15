@@ -55,6 +55,7 @@ use timeline::{Segment, Timeline};
 pub(super) type Av3aMp4Decoder = Av3aAudioDecoder;
 pub struct Av3aAudioDecoder {
     source: AudioSource,
+    cursor: super::PacketCursor,
     track: Packets,
     decoder: Decoder,
     segments: Vec<Segment>,
@@ -66,7 +67,7 @@ pub struct Av3aAudioDecoder {
     next_packet: usize,
     stride: usize,
     checkpoints: Vec<Decoder>,
-    recent: VecDeque<(usize, Decoder)>,
+    recent: VecDeque<(usize, Decoder, bool)>,
     seeking: bool,
     exact_history: bool,
     cancelled: Option<Arc<AtomicBool>>,
@@ -173,6 +174,7 @@ impl Av3aAudioDecoder {
         let assets = load_av3a_assets(config)?;
         let mut result = Self {
             source,
+            cursor: Default::default(),
             stride: track.packet_count().div_ceil(MAX_CHECKPOINTS).max(1),
             checkpoints: Vec::new(),
             recent: VecDeque::new(),
@@ -219,8 +221,9 @@ impl Av3aAudioDecoder {
             return Err(failure("AV3A packet exceeds limit"));
         }
         self.packet.resize(size, 0);
-        self.source.seek(SeekFrom::Start(offset)).map_err(failure)?;
-        self.source.read_exact(&mut self.packet).map_err(failure)?;
+        self.cursor
+            .read_at(&mut self.source, offset, &mut self.packet)
+            .map_err(failure)?;
         self.check_request()?;
         if let Packets::Container(track) = &self.track {
             track
@@ -250,9 +253,7 @@ impl Av3aAudioDecoder {
         self.mask = mask;
         self.pcm.clear();
         if keep_pcm {
-            for samples in frame.samples.chunks_exact(self.channels) {
-                self.pcm.extend(order.iter().map(|&i| samples[i]));
-            }
+            super::append_wave_pcm(&mut self.pcm, &frame.samples, order);
             self.pcm_start = self.next_packet as u64 * 1024;
         }
         self.next_packet += 1;
@@ -334,28 +335,38 @@ impl AudioDecoder for Av3aAudioDecoder {
             let packet = (target / 1024) as usize;
             let slots = (packet / self.stride).min(self.checkpoints.len());
             let sparse = slots * self.stride;
+            // Never replace nearby exact history, or the live continuation,
+            // with an approximate warm snapshot from a previous seek.
+            let nearby_exact = packet - sparse <= SEEK_PREROLL
+                || (self.exact_history
+                    && (self.next_packet..=self.next_packet.saturating_add(SEEK_PREROLL))
+                        .contains(&packet));
             let recent = self
                 .recent
                 .iter()
-                .filter(|(n, _)| *n > sparse && *n <= packet)
-                .max_by_key(|(n, _)| *n);
-            let resume = recent.map_or(sparse, |(n, _)| *n);
+                .filter(|(n, _, exact)| {
+                    *n > sparse
+                        && *n <= packet
+                        && (*exact || (self.seeking && !nearby_exact && packet - *n < SEEK_PREROLL))
+                })
+                .max_by_key(|(n, _, exact)| (*exact && packet - *n <= SEEK_PREROLL, *n));
+            let resume = recent.map_or(sparse, |(n, _, _)| *n);
             let cached = !self.pcm.is_empty() && packet as u64 == self.pcm_start / 1024;
             if (packet < self.next_packet && !cached) || resume > self.next_packet {
-                if let Some((_, state)) = recent {
+                if let Some((_, state, _)) = recent {
                     self.decoder.clone_from(state);
                 } else if slots == 0 {
                     self.decoder.reset();
                 } else {
                     self.decoder.clone_from(&self.checkpoints[slots - 1]);
                 }
-                self.exact_history = true;
+                self.exact_history = recent.is_none_or(|(_, _, exact)| *exact);
                 self.next_packet = resume;
                 self.pcm.clear();
             }
             // Match interactive AV3A seek_fast. The sample offset is exact, but
             // noise and persistent metadata may differ from linear playback.
-            // Keep this state out of both exact checkpoint caches.
+            // Keep approximate history out of the sparse exact checkpoints.
             if self.seeking && packet.saturating_sub(self.next_packet) > SEEK_PREROLL {
                 self.decoder.reset();
                 self.next_packet = packet - SEEK_PREROLL;
@@ -367,18 +378,22 @@ impl AudioDecoder for Av3aAudioDecoder {
             }
             if self.next_packet == packet {
                 if self.seeking
-                    && self.exact_history
-                    && !packet.is_multiple_of(self.stride)
+                    && (!self.exact_history || !packet.is_multiple_of(self.stride))
                     && self.source.supports_range_reuse()
                 {
-                    if let Some(index) = self.recent.iter().position(|(n, _)| *n == packet) {
+                    if let Some(index) = self
+                        .recent
+                        .iter()
+                        .position(|(n, _, exact)| *n == packet && *exact == self.exact_history)
+                    {
                         let hit = self.recent.remove(index).unwrap();
                         self.recent.push_back(hit);
                     } else {
                         if self.recent.len() == RECENT {
                             self.recent.pop_front();
                         }
-                        self.recent.push_back((packet, self.decoder.clone()));
+                        self.recent
+                            .push_back((packet, self.decoder.clone(), self.exact_history));
                     }
                 }
                 self.decode_packet(true)?;

@@ -97,6 +97,7 @@ pub struct Eac3AudioDecoder {
     codec_trim_applied: bool,
     pending_pcm: Vec<f32>,
     history: PcmHistory,
+    cursor: super::PacketCursor,
     channel_mask: Option<u32>,
 }
 
@@ -143,6 +144,7 @@ impl Eac3AudioDecoder {
             codec_trim_applied: false,
             pending_pcm: Vec::new(),
             history: PcmHistory::default(),
+            cursor: Default::default(),
             channel_mask: None,
         })
     }
@@ -170,6 +172,7 @@ impl Eac3AudioDecoder {
             codec_trim_applied: false,
             pending_pcm: Vec::new(),
             history: PcmHistory::default(),
+            cursor: Default::default(),
             channel_mask: None,
         })
     }
@@ -233,6 +236,7 @@ impl AudioDecoder for Eac3AudioDecoder {
         }
         self.history.samples.clear();
         self.history.end = 0;
+        self.cursor = Default::default();
         self.decoder
             .reset()
             .map_err(|e| PlaybackError::new("EAC3_RESET_FAILED", e.to_string()))?;
@@ -296,22 +300,27 @@ impl AudioDecoder for Eac3AudioDecoder {
     }
 
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
-        out.clear();
-        self.source()
-            .check_cancelled()
-            .map_err(|e| PlaybackError::new("EAC3_READ_FAILED", e.to_string()))?;
-        let result = self.read_frame(out);
-        if result.is_err() {
-            self.history = PcmHistory::default();
-        }
-        result
+        self.read_checked(out, 0)
     }
 }
 
 impl Eac3AudioDecoder {
+    fn read_checked(&mut self, out: &mut Vec<f32>, target: u64) -> Result<bool> {
+        out.clear();
+        self.source()
+            .check_cancelled()
+            .map_err(|e| PlaybackError::new("EAC3_READ_FAILED", e.to_string()))?;
+        let result = self.read_frame(out, target);
+        if result.is_err() {
+            self.history = PcmHistory::default();
+            self.cursor = Default::default();
+        }
+        result
+    }
+
     fn advance_to(&mut self, target: u64) -> Result<f64> {
         let mut pcm = Vec::new();
-        while self.emitted_frames < target && self.next_frame(&mut pcm)? {
+        while self.emitted_frames < target && self.read_checked(&mut pcm, target)? {
             if self.emitted_frames > target {
                 let tail = (self.emitted_frames - target) as usize * self.channels;
                 self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
@@ -321,7 +330,7 @@ impl Eac3AudioDecoder {
         Ok(self.position_secs())
     }
 
-    fn read_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+    fn read_frame(&mut self, out: &mut Vec<f32>, target: u64) -> Result<bool> {
         if !self.pending_pcm.is_empty() {
             std::mem::swap(out, &mut self.pending_pcm);
             self.emitted_frames += (out.len() / self.channels) as u64;
@@ -376,12 +385,14 @@ impl Eac3AudioDecoder {
                 self.emitted_frames += keep as u64;
                 let (mask, order) = wave_order(&frame.channel_labels)?;
                 self.channel_mask = Some(mask);
-                for samples in frame.interleaved_f32
-                    [skip * self.channels..(skip + keep) * self.channels]
-                    .chunks_exact(self.channels)
-                {
-                    out.extend(order.iter().map(|&channel| samples[channel]));
+                // Raw JOC seeks still need replay history. MP4 warmup never
+                // contributes to that history, so skip its channel permutation.
+                if self.emitted_frames <= target && matches!(self.input, Eac3Input::Mp4 { .. }) {
+                    return Ok(true);
                 }
+                let input =
+                    &frame.interleaved_f32[skip * self.channels..(skip + keep) * self.channels];
+                super::append_wave_pcm(out, input, &order);
                 if (matches!(self.input, Eac3Input::Mp4 { .. }) || frame.unit_offset.is_none())
                     && self.source().supports_range_reuse()
                 {
@@ -413,12 +424,11 @@ impl Eac3AudioDecoder {
                         continue;
                     }
                     let entry = track.samples[*next_sample];
-                    *next_sample += 1;
                     pkt_buf.resize(entry.size as usize, 0);
-                    source
-                        .seek(SeekFrom::Start(entry.offset))
-                        .and_then(|_| source.read_exact(pkt_buf))
+                    self.cursor
+                        .read_at(source, entry.offset, pkt_buf)
                         .map_err(|e| PlaybackError::new("EAC3_READ_FAILED", e.to_string()))?;
+                    *next_sample += 1;
                     self.decoder
                         .push_bytes(pkt_buf)
                         .map_err(|e| PlaybackError::new("EAC3_DECODE_FAILED", e.to_string()))?;
