@@ -368,3 +368,34 @@ fn generated_av3a_failed_range_preserves_prior_checkpoint() {
     assert!(decoder.next_frame(&mut pcm).unwrap());
     assert_eq!(pcm, expected);
 }
+
+#[test]
+fn distant_av3a_seek_bounds_preroll_and_trims_the_target_packet() {
+    use super::super::av3a_dec::Av3aAudioDecoder;
+    let raw = packet().repeat(8192);
+    // Identical packets allow a short reference for a fresh eight-packet preroll.
+    let mut reference = Av3aAudioDecoder::open_raw(memory(&raw), &Default::default()).unwrap();
+    let mut expected = Vec::new();
+    for _ in 0..9 {
+        assert!(reference.next_frame(&mut expected).unwrap());
+    }
+    let mut following = Vec::new();
+    assert!(reference.next_frame(&mut following).unwrap());
+    for mut decoder in [
+        Av3aAudioDecoder::open_raw(memory(&raw), &Default::default()).unwrap(),
+        Av3aAudioDecoder::open(memory(&mp4(&raw, false)), &Default::default()).unwrap(),
+    ] {
+        let mut pcm = Vec::new();
+        for packet in [8000, 1200, 8000] {
+            let target = packet * 1024 + 37;
+            let seconds = target as f64 / 44100.0;
+            assert_eq!(decoder.seek_secs(seconds).unwrap(), seconds);
+            let before = decoder.packet_decodes;
+            assert!(decoder.next_frame(&mut pcm).unwrap());
+            assert!(decoder.packet_decodes - before <= 9);
+            assert_eq!(pcm, expected[37 * 12..]);
+            assert!(decoder.next_frame(&mut pcm).unwrap());
+            assert_eq!(pcm, following);
+        }
+    }
+}

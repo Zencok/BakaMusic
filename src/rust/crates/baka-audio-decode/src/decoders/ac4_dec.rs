@@ -1,4 +1,4 @@
-//! Pure-Rust AC-4 & A-JOC speaker decoder backed by `baka-ac4-core = 0.2.2`.
+//! Pure-Rust AC-4 & A-JOC speaker decoder backed by `baka-ac4-core`.
 
 use super::AudioDecoder;
 use crate::{PlaybackError, Result};

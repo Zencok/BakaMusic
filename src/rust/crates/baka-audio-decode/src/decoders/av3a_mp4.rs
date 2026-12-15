@@ -12,6 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+const SEEK_PREROLL: usize = 8;
 const RECENT: usize = 4;
 const MAX_CHECKPOINTS: usize = 32 - RECENT;
 
@@ -67,6 +68,7 @@ pub struct Av3aAudioDecoder {
     checkpoints: Vec<Decoder>,
     recent: VecDeque<(usize, Decoder)>,
     seeking: bool,
+    exact_history: bool,
     cancelled: Option<Arc<AtomicBool>>,
     #[cfg(test)]
     pub(super) packet_decodes: usize,
@@ -175,6 +177,7 @@ impl Av3aAudioDecoder {
             checkpoints: Vec::new(),
             recent: VecDeque::new(),
             seeking: false,
+            exact_history: true,
             cancelled: None,
             #[cfg(test)]
             packet_decodes: 0,
@@ -240,6 +243,7 @@ impl Av3aAudioDecoder {
         {
             self.decoder.reset();
             self.next_packet = 0;
+            self.exact_history = true;
             self.pcm.clear();
             return Err(failure("AV3A PCM format changed or is invalid"));
         }
@@ -258,7 +262,8 @@ impl Av3aAudioDecoder {
         }
         // Slot n holds state before coded packet (n + 1) * stride.
         // Replaying an earlier range never duplicates a slot.
-        if self.next_packet < self.track.packet_count()
+        if self.exact_history
+            && self.next_packet < self.track.packet_count()
             && self.next_packet == (self.checkpoints.len() + 1) * self.stride
             && self.source.supports_range_reuse()
         {
@@ -344,16 +349,25 @@ impl AudioDecoder for Av3aAudioDecoder {
                 } else {
                     self.decoder.clone_from(&self.checkpoints[slots - 1]);
                 }
+                self.exact_history = true;
                 self.next_packet = resume;
                 self.pcm.clear();
             }
-            // Noise consumption depends on decoded spectra. Preserve all coded
-            // history, but skip channel reordering for discarded packets.
+            // Match interactive AV3A seek_fast. The sample offset is exact, but
+            // noise and persistent metadata may differ from linear playback.
+            // Keep this state out of both exact checkpoint caches.
+            if self.seeking && packet.saturating_sub(self.next_packet) > SEEK_PREROLL {
+                self.decoder.reset();
+                self.next_packet = packet - SEEK_PREROLL;
+                self.exact_history = false;
+                self.pcm.clear();
+            }
             while self.next_packet < packet {
                 self.decode_packet(false)?;
             }
             if self.next_packet == packet {
                 if self.seeking
+                    && self.exact_history
                     && !packet.is_multiple_of(self.stride)
                     && self.source.supports_range_reuse()
                 {
