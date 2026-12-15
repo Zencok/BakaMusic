@@ -178,7 +178,7 @@ declare namespace IPlugin {
     "discovery.daily": DiscoveryRequest;
     "discovery.similar": PageRequest & { entity: IMusic.IMusicItemPartial };
     "discovery.searchSuggestions": PageRequest & { query: string };
-    "media.prepare": { entity: IMusic.IMusicItemPartial; quality: IMusic.IQualityKey | null };
+    "media.prepare": { entity: IMusic.IMusicItemPartial; quality: IMusic.IQualityKey | null; qualityDetails?: boolean };
     "media.resolve": { entity: IMusic.IMusicItemPartial; quality: IMusic.IQualityKey | null };
     "media.video": { entity: IMusic.IMusicItemPartial; quality?: string | null };
     "media.license": { payload: unknown };

@@ -127,6 +127,28 @@ export async function resolveMusicQualityChoices(
         }
     }
 
+    if (detailMusic.platform === "cc.baka.am" && choices.some(choice => !choice.sizeText)
+        && PluginManager.isSupportFeatureMethod(detailMusic.platform, "media.prepare")) {
+        const prepared = await PluginManager.invoke({ platform: detailMusic.platform }, "media.prepare", {
+            entity: detailMusic, quality: null, qualityDetails: true,
+        }).catch(() => null);
+        // Older providers return only resolver context. Keep estimates local to the panel.
+        if (prepared && typeof prepared === "object" && "qualities" in prepared
+            && prepared.qualities && typeof prepared.qualities === "object") {
+            const details = prepared.qualities as Partial<Record<IMusic.IQualityKey, {
+                size?: unknown; estimated?: unknown;
+            }>>;
+            choices = choices.map(choice => {
+                const { size, estimated } = details[choice.value] ?? {};
+                if (choice.sizeText || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) {
+                    return choice;
+                }
+                return createMusicQualityChoice(choice.value, t,
+                    (estimated === true ? "≈" : "") + formatQualitySize(size));
+            });
+        }
+    }
+
     if (!choices.length && options?.fallbackToPreferred) {
         choices = getPreferredQualityChoices(t, detailMusic);
     }

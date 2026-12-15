@@ -69,6 +69,7 @@ async function main() {
     try {
         updatePlugins([
             delegate(providerId, ["entities.get", "media.prepare", "media.resolve"], { kind: "provider", sourceId: "fixture" }),
+            delegate("cc.baka.am", ["media.prepare", "media.resolve"]),
             delegate(otherProvider, ["search", "media.resolve"], { kind: "provider", sourceId: "other" }),
             delegate(resolverId, ["media.resolve"], { kind: "resolver", sources: ["fixture"] }),
         ]);
@@ -87,6 +88,28 @@ async function main() {
         assert.equal(ready.choices[0].sizeText, "5.0MB");
         assert.equal(calls.length, 0, "known quality metadata must not trigger hidden provider requests");
         assert.deepEqual(metadata.getBestMusicQualityInfo(declared), { quality: "flac", label: "SQ", sizeText: "5.0MB" });
+
+        const am = track("42", { platform: "cc.baka.am", qualities: { "320k": {}, flac: {}, hires: {} } });
+        invocation = async () => ({ qualities: {
+            "320k": { size: 2048, estimated: true }, flac: { size: 4096 },
+            hires: {}, atmos: { size: 1024 },
+        } });
+        const panel = await qualities.resolveMusicQualityChoices(am, translate);
+        assert.deepEqual(calls.pop(), [{ platform: am.platform }, "media.prepare",
+            { entity: am, quality: null, qualityDetails: true }]);
+        assert.deepEqual(panel.choices.map(({ value, sizeText }) => [value, sizeText]),
+            [["hires", ""], ["flac", "4.0KB"], ["320k", "≈2.0KB"]]);
+        assert.deepEqual(am.qualities["320k"], {}, "panel estimates must not become persistent sizes");
+        for (const fallback of [
+            async () => ({ musicInfo: am }),
+            async () => ({ qualities: { flac: { size: -1 }, hires: { size: "invalid" } } }),
+            async () => { throw new Error("offline"); },
+        ]) {
+            invocation = fallback;
+            assert.deepEqual((await qualities.resolveMusicQualityChoices(am, translate)).choices
+                .map(({ value, sizeText }) => [value, sizeText]), [["hires", ""], ["flac", ""], ["320k", ""]]);
+        }
+        calls.length = 0;
 
         invocation = async () => ({ id: "wrong-id", platform: "wrong-platform", qualities: { "320k": { size: 2048 } }, token: "retained-extra" });
         const original = track(42);
