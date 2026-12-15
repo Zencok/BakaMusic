@@ -69,7 +69,9 @@ async function main() {
     try {
         updatePlugins([
             delegate(providerId, ["entities.get", "media.prepare", "media.resolve"], { kind: "provider", sourceId: "fixture" }),
-            delegate("cc.baka.am", ["media.prepare", "media.resolve"]),
+            delegate("cc.baka.am", ["media.prepare", "media.resolve"], {
+                supportedQualities: ["320k", "flac", "hires", "dolby"],
+            }),
             delegate(otherProvider, ["search", "media.resolve"], { kind: "provider", sourceId: "other" }),
             delegate(resolverId, ["media.resolve"], { kind: "resolver", sources: ["fixture"] }),
         ]);
@@ -100,8 +102,18 @@ async function main() {
         assert.deepEqual(panel.choices.map(({ value, sizeText }) => [value, sizeText]),
             [["hires", ""], ["flac", "4.0KB"], ["320k", "≈2.0KB"]]);
         assert.deepEqual(am.qualities["320k"], {}, "panel estimates must not become persistent sizes");
+        const stale = { ...am, qualities: { ...am.qualities, dolby: {} } };
+        invocation = async () => ({ qualities: { "320k": { size: 2048, estimated: true }, flac: {} } });
+        for (const item of [stale, { ...am, qualities: {} }, { ...am, qualities: undefined }]) {
+            const refreshed = await qualities.resolveMusicQualityChoices(item, translate);
+            assert.deepEqual(refreshed.choices.map(choice => choice.value), ["flac", "320k"]);
+            assert.deepEqual(refreshed.detailMusic.qualities, { "320k": {}, flac: {} });
+        }
         for (const fallback of [
             async () => ({ musicInfo: am }),
+            async () => ({ qualities: {} }),
+            async () => ({ qualities: { flac: null, "320k": [] } }),
+            async () => ({ qualities: { atmos: {} } }),
             async () => ({ qualities: { flac: { size: -1 }, hires: { size: "invalid" } } }),
             async () => { throw new Error("offline"); },
         ]) {
@@ -158,6 +170,13 @@ async function main() {
         stubs["@/shared/i18n/renderer"] = { i18n: { language: "en", t: translate } };
         stubs["react-toastify"] = { toast: { warn() {}, success() {} } };
         const { promptDownloadWithQuality } = load("src/renderer/utils/download-quality.ts");
+        calls.length = 0;
+        invocation = async () => ({ qualities: { "320k": { size: 2048, estimated: true }, flac: {} } });
+        await promptDownloadWithQuality([stale, am]);
+        assert.equal(calls.length, 0, "batch preferences must not fetch individual details");
+        await promptDownloadWithQuality(stale);
+        popover.onSelect("flac");
+        assert.deepEqual(download[0].qualities, { "320k": {}, flac: {} });
         const batch = [track(1, { qualities: { master: {} } }), track(2, { qualities: { "128k": {}, flac: {} } })];
         await promptDownloadWithQuality(batch);
         assert.deepEqual(popover.choices.map((choice) => choice.value), ["master", "flac", "128k"], "batch quality preference uses all declared tiers rather than their intersection");

@@ -103,6 +103,44 @@ export function getPreferredQualityChoices(
     });
 }
 
+async function resolveAmQualityChoices(
+    entity: IMusic.IMusicItem,
+    t: (key: string) => string,
+): Promise<IResolvedMusicQualityChoices | null> {
+    const platform = entity.platform;
+    const supported = PluginManager.getPluginByPlatform(platform)?.supportedQualities;
+    if (!supported?.length || !PluginManager.isSupportFeatureMethod(platform, "media.prepare")) {
+        return null;
+    }
+    const prepared = await PluginManager.invoke({ platform }, "media.prepare", {
+        entity, quality: null, qualityDetails: true,
+    }).catch(() => null);
+    if (!prepared || typeof prepared !== "object" || !("qualities" in prepared)
+        || !prepared.qualities || typeof prepared.qualities !== "object" || Array.isArray(prepared.qualities)) {
+        return null;
+    }
+
+    // A fresh catalog can narrow old tracks or fill in tracks with no declarations.
+    const details = prepared.qualities as Record<string, unknown>;
+    const qualities: IMusic.IQuality = {};
+    const choices: IMusicQualityChoice[] = [];
+    for (const key of [...qualityKeys].reverse()) {
+        if (!supported.includes(key) || !(key in details)) continue;
+        const detail = details[key];
+        if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+        const { size, estimated } = detail as { size?: unknown; estimated?: unknown };
+        if (size !== undefined && (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0)) return null;
+        if (estimated !== undefined && (typeof estimated !== "boolean" || size === undefined)) return null;
+
+        // Keep estimates local to the panel, never in the download entity.
+        qualities[key] = size && !estimated ? { size } : {};
+        const text = size ? (estimated ? "≈" : "") + formatQualitySize(size)
+            : formatQualitySize(getMusicQualitySize(entity, key));
+        choices.push(createMusicQualityChoice(key, t, text));
+    }
+    return choices.length ? { detailMusic: { ...entity, qualities }, choices } : null;
+}
+
 export async function resolveMusicQualityChoices(
     musicItem: IMusic.IMusicItem,
     t: (key: string) => string,
@@ -110,6 +148,10 @@ export async function resolveMusicQualityChoices(
         fallbackToPreferred?: boolean;
     },
 ): Promise<IResolvedMusicQualityChoices> {
+    if (musicItem.platform === "cc.baka.am") {
+        const refreshed = await resolveAmQualityChoices(musicItem, t);
+        if (refreshed) return refreshed;
+    }
     let detailMusic = musicItem;
     let choices = getAvailableQualityChoices(detailMusic, t);
 
@@ -124,28 +166,6 @@ export async function resolveMusicQualityChoices(
                 id: musicItem.id,
             };
             choices = getAvailableQualityChoices(detailMusic, t);
-        }
-    }
-
-    if (detailMusic.platform === "cc.baka.am" && choices.some(choice => !choice.sizeText)
-        && PluginManager.isSupportFeatureMethod(detailMusic.platform, "media.prepare")) {
-        const prepared = await PluginManager.invoke({ platform: detailMusic.platform }, "media.prepare", {
-            entity: detailMusic, quality: null, qualityDetails: true,
-        }).catch(() => null);
-        // Older providers return only resolver context. Keep estimates local to the panel.
-        if (prepared && typeof prepared === "object" && "qualities" in prepared
-            && prepared.qualities && typeof prepared.qualities === "object") {
-            const details = prepared.qualities as Partial<Record<IMusic.IQualityKey, {
-                size?: unknown; estimated?: unknown;
-            }>>;
-            choices = choices.map(choice => {
-                const { size, estimated } = details[choice.value] ?? {};
-                if (choice.sizeText || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) {
-                    return choice;
-                }
-                return createMusicQualityChoice(choice.value, t,
-                    (estimated === true ? "≈" : "") + formatQualitySize(size));
-            });
         }
     }
 
