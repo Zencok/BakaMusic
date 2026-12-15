@@ -45,6 +45,7 @@ struct PcmReader {
     rate: u32,
     channels: usize,
     bits: u32,
+    pcm: Vec<i32>,
 }
 impl PcmReader {
     fn open(
@@ -114,9 +115,10 @@ impl PcmReader {
             rate,
             channels,
             bits,
+            pcm: Vec::new(),
         })
     }
-    fn next(&mut self, integer_only: bool) -> Result<Option<Vec<i32>>, TranscodeError> {
+    fn next(&mut self, integer_only: bool) -> Result<Option<&[i32]>, TranscodeError> {
         loop {
             if self.cancelled.load(Ordering::Acquire) {
                 return Err("Transcoding cancelled; original preserved".into());
@@ -148,12 +150,12 @@ impl PcmReader {
                     "Floating-point lossless conversion is unsupported; original preserved".into(),
                 );
             }
-            let mut pcm = vec![0i32; decoded.samples_interleaved()];
-            decoded.copy_to_slice_interleaved(&mut pcm);
-            if pcm.is_empty() {
+            self.pcm.resize(decoded.samples_interleaved(), 0);
+            decoded.copy_to_slice_interleaved(&mut self.pcm);
+            if self.pcm.is_empty() {
                 continue;
             }
-            return Ok(Some(pcm));
+            return Ok(Some(&self.pcm));
         }
     }
 }
@@ -238,7 +240,7 @@ fn decode_digest(
     let mut reader = PcmReader::open(path, cancelled)?;
     let mut digest = Accumulator::new(&reader);
     while let Some(samples) = reader.next(false)? {
-        digest.add(&samples);
+        digest.add(samples);
     }
     Ok(digest.finish())
 }
@@ -272,6 +274,8 @@ fn encode_flac(reader: &mut PcmReader, file: &mut File) -> Result<AudioDigest, T
     let mut context = flacenc::source::Context::new(reader.bits as usize, reader.channels);
     let mut framebuf =
         flacenc::source::FrameBuf::with_size(reader.channels, 4096).map_err(failure)?;
+    let shift = 32 - reader.bits;
+    let mask = (1u32 << shift) - 1;
     let mut pending = VecDeque::new();
     let mut frame_index = 0usize;
     let mut digest = Accumulator::new(reader);
@@ -279,21 +283,20 @@ fn encode_flac(reader: &mut PcmReader, file: &mut File) -> Result<AudioDigest, T
         let decoded = reader.next(true)?;
         let ended = decoded.is_none();
         if let Some(samples) = decoded {
-            digest.add(&samples);
-            let shift = 32 - reader.bits;
-            let mask = (1u32 << shift) - 1;
+            digest.add(samples);
             if samples.iter().any(|sample| (*sample as u32) & mask != 0) {
                 return Err(
                     "Decoded integer PCM exceeds its declared precision; original preserved".into(),
                 );
             }
-            pending.extend(samples.into_iter().map(|sample| sample >> shift));
+            pending.extend(samples.iter().map(|sample| sample >> shift));
         }
         while pending.len() >= 4096 * reader.channels || ended && !pending.is_empty() {
             let count = pending.len().min(4096 * reader.channels);
-            let samples: Vec<_> = pending.drain(..count).collect();
-            framebuf.fill_interleaved(&samples).map_err(failure)?;
-            context.fill_interleaved(&samples).map_err(failure)?;
+            let samples = &pending.make_contiguous()[..count];
+            framebuf.fill_interleaved(samples).map_err(failure)?;
+            context.fill_interleaved(samples).map_err(failure)?;
+            pending.drain(..count);
             let frame = flacenc::encode_fixed_size_frame(
                 &config,
                 &framebuf,
@@ -363,7 +366,7 @@ fn encode_mp3(
     .map_err(failure)?;
     let mut digest = Accumulator::new(reader);
     while let Some(samples) = reader.next(false)? {
-        digest.add(&samples);
+        digest.add(samples);
         let pcm: Vec<i16> = samples.iter().map(|sample| (sample >> 16) as i16).collect();
         for packet in encoder.encode_interleaved(&pcm).map_err(failure)? {
             file.write_all(&packet).map_err(failure)?;
