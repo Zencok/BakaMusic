@@ -492,7 +492,7 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
                 const anchor = event.currentTarget;
                 setIsResolving(true);
                 try {
-                    const { choices } = await resolveMusicQualityChoices(musicAtClick, t);
+                    const { choices, refreshedMusic } = await resolveMusicQualityChoices(musicAtClick, t);
 
                     // 解析音质期间可能已经切歌
                     if (!trackPlayer.isCurrentMusic(musicAtClick)) {
@@ -521,7 +521,7 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
                                 );
                                 return;
                             }
-                            const success = await trackPlayer.setQuality(value);
+                            const success = await trackPlayer.setQuality(value, refreshedMusic);
                             if (!success) {
                                 toast.warn(
                                     t("music_bar.current_quality_not_available_for_current_music"),

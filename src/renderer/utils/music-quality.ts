@@ -19,6 +19,7 @@ export interface IMusicQualityChoice {
 
 interface IResolvedMusicQualityChoices {
     detailMusic: IMusic.IMusicItem;
+    refreshedMusic?: IMusic.IMusicItem;
     choices: IMusicQualityChoice[];
 }
 
@@ -138,7 +139,9 @@ async function resolveAmQualityChoices(
             : formatQualitySize(getMusicQualitySize(entity, key));
         choices.push(createMusicQualityChoice(key, t, text));
     }
-    return choices.length ? { detailMusic: { ...entity, qualities }, choices } : null;
+    if (!choices.length) return null;
+    const detailMusic = { ...entity, qualities };
+    return { detailMusic, refreshedMusic: detailMusic, choices };
 }
 
 export async function resolveMusicQualityChoices(

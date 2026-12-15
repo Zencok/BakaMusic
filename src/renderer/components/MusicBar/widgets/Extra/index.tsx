@@ -825,7 +825,7 @@ function QualityBtn() {
                 const anchor = event.currentTarget;
                 setIsLoading(true);
                 try {
-                    const { choices } = await resolveMusicQualityChoices(musicAtClick, t);
+                    const { choices, refreshedMusic } = await resolveMusicQualityChoices(musicAtClick, t);
 
                     // Track may have changed while resolving qualities
                     if (!trackPlayer.isCurrentMusic(musicAtClick)) {
@@ -852,7 +852,7 @@ function QualityBtn() {
                                 toast.warn(t("music_bar.current_quality_not_available_for_current_music"));
                                 return;
                             }
-                            const success = await trackPlayer.setQuality(value);
+                            const success = await trackPlayer.setQuality(value, refreshedMusic);
                             if (!success) {
                                 toast.warn(t("music_bar.current_quality_not_available_for_current_music"));
                             }

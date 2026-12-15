@@ -1,4 +1,14 @@
 import { isV2Media } from "@/common/media-util";
+
+export function musicForQualitySwitch(
+    current: IMusic.IMusicItem | null | undefined,
+    refreshed?: IMusic.IMusicItem,
+) {
+    if (!current || !refreshed) return current;
+    if (current.platform !== refreshed.platform || current.id !== refreshed.id) return null;
+    return { ...current, qualities: refreshed.qualities };
+}
+
 export interface IPluginDelegateReference {
     platform: string;
     id?: string;

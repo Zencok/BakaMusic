@@ -51,6 +51,7 @@ import {
     invalidatePrefetchedMediaSources,
     getMediaPluginDelegate,
     matchesMusicIdentifier,
+    musicForQualitySwitch,
     IPluginDelegateReference,
 } from "./plugin-media";
 import { shouldPersistPlaybackProgress } from "./progress-persistence";
@@ -1100,8 +1101,8 @@ class TrackPlayer {
     }
 
 
-    public async setQuality(quality: IMusic.IQualityKey) {
-        const currentMusic = this.currentMusic;
+    public async setQuality(quality: IMusic.IQualityKey, refreshedMusic?: IMusic.IMusicItem) {
+        const currentMusic = musicForQualitySwitch(this.currentMusic, refreshedMusic);
         if (!currentMusic) {
             return false;
         }

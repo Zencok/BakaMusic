@@ -102,6 +102,14 @@ async function main() {
         assert.deepEqual(panel.choices.map(({ value, sizeText }) => [value, sizeText]),
             [["hires", ""], ["flac", "4.0KB"], ["320k", "≈2.0KB"]]);
         assert.deepEqual(am.qualities["320k"], {}, "panel estimates must not become persistent sizes");
+        const partial = { ...am, qualities: { "320k": {} }, title: "Queue title" };
+        const selection = await qualities.resolveMusicQualityChoices(partial, translate);
+        const updated = bindings.musicForQualitySwitch(partial, selection.refreshedMusic);
+        assert.deepEqual(manager.filterMediaQualityOrder(updated, ["dolby", "flac"]), ["flac"]);
+        assert.deepEqual(partial.qualities, { "320k": {} });
+        assert.equal(bindings.musicForQualitySwitch({ ...partial, id: 42 }, selection.refreshedMusic), null);
+        assert.equal(bindings.musicForQualitySwitch(track("42"), selection.refreshedMusic), null);
+        assert.equal(bindings.musicForQualitySwitch(declared, ready.refreshedMusic), declared);
         const stale = { ...am, qualities: { ...am.qualities, dolby: {} } };
         invocation = async () => ({ qualities: { "320k": { size: 2048, estimated: true }, flac: {} } });
         for (const item of [stale, { ...am, qualities: {} }, { ...am, qualities: undefined }]) {
