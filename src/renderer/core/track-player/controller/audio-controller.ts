@@ -41,6 +41,7 @@ class AudioController extends ControllerBase implements IAudioController {
     private deviceIds = new Set<string>();
     private readonly onDeviceChange = () => {
         void this.refreshDevices();
+        this.refreshPitchOutput();
     };
     private hls: import("hls.js").default | null = null;
     private sourceGeneration = 0;
@@ -50,6 +51,7 @@ class AudioController extends ControllerBase implements IAudioController {
     private mediaElementSource: MediaElementAudioSourceNode | null = null;
     private pitchShifterNode: AudioWorkletNode | null = null;
     private audioGraphSetupPromise: Promise<void> | null = null;
+    private outputChannels = 0;
     private pitchSemitones = 0;
     private pitchShifterFailed = false;
     private sinkId = "";
@@ -132,10 +134,14 @@ class AudioController extends ControllerBase implements IAudioController {
             }
         };
 
-        this.audio.onseeking = markBuffering;
+        this.audio.onseeking = () => {
+            this.resetPitchHistory();
+            markBuffering();
+        };
         this.audio.onwaiting = markBuffering;
         this.audio.onseeked = () => {
             if (!this.sourceReady || this.audio.seeking) return;
+            this.resetPitchHistory();
             if (this.pendingSeek !== null) {
                 this.applyPendingSeek();
                 return;
@@ -232,6 +238,7 @@ class AudioController extends ControllerBase implements IAudioController {
         // The same Chromium failure can fire error and reject the old play() promise.
         // Retire that attempt before resetting the element or starting Rust playback.
         this.sourceGeneration += 1;
+        this.resetPitchHistory();
         this.sourceReady = false;
         if (this.fallbackAttempted) {
             this.fail(error);
@@ -437,6 +444,7 @@ class AudioController extends ControllerBase implements IAudioController {
         this.sourceAbortController?.abort();
         this.sourceAbortController = null;
         this.sourceGeneration += 1;
+        this.resetPitchHistory();
         this.destroyHls();
         this.audio.pause();
         this.audio.src = "";
@@ -454,6 +462,7 @@ class AudioController extends ControllerBase implements IAudioController {
         this.pitchShifterNode = null;
         this.mediaElementSource = null;
         const audioContext = this.audioContext;
+        audioContext?.removeEventListener?.("sinkchange", this.onDeviceChange);
         this.audioContext = null;
         this.audioGraphSetupPromise = null;
         if (audioContext && audioContext.state !== "closed") {
@@ -611,45 +620,79 @@ class AudioController extends ControllerBase implements IAudioController {
             await audioContext.audioWorklet.addModule(workletModuleUrl);
             if (this.destroyed) throw new Error("Audio controller was destroyed");
 
-            const pitchShifterNode = new AudioWorkletNode(
-                audioContext,
-                PITCH_SHIFTER_PROCESSOR_NAME,
-                {
-                    numberOfInputs: 1,
-                    numberOfOutputs: 1,
-                    outputChannelCount: [2],
-                    channelCount: 2,
-                    channelCountMode: "max",
-                },
-            );
-            const mediaElementSource = audioContext.createMediaElementSource(this.audio);
-            mediaElementSource.connect(pitchShifterNode).connect(audioContext.destination);
-
-            pitchShifterNode.onprocessorerror = () => {
-                logger.logError(
-                    "pitch shifter processor failed",
-                    new Error("AudioWorklet processor error"),
-                );
-                pitchShifterNode.disconnect();
-                mediaElementSource.disconnect();
-                mediaElementSource.connect(audioContext.destination);
-                this.pitchShifterFailed = true;
-                this.pitchSemitones = 0;
-                this.onPitchChange?.(0);
-            };
-
+            let selectedSink: string;
+            do {
+                selectedSink = this.sinkId;
+                await audioContext.setSinkId?.(selectedSink).catch((error) => {
+                    logger.logError("audio context output device setup failed", error);
+                });
+            } while (!this.destroyed && selectedSink !== this.sinkId);
+            if (this.destroyed) throw new Error("Audio controller was destroyed");
             this.audioContext = audioContext;
-            this.mediaElementSource = mediaElementSource;
-            this.pitchShifterNode = pitchShifterNode;
-            this.updatePitchParameter();
-            await this.setAudioContextSinkId(this.sinkId).catch((error) => {
-                logger.logError("audio context output device setup failed", error);
-            });
+            this.mediaElementSource = audioContext.createMediaElementSource(this.audio);
+            this.refreshPitchOutput();
+            audioContext.addEventListener?.("sinkchange", this.onDeviceChange);
         } catch (error) {
+            this.audioContext = null;
             await audioContext.close().catch(voidCallback);
             this.audioGraphSetupPromise = null;
             throw error;
         }
+    }
+
+    private resetPitchHistory() {
+        this.pitchShifterNode?.port.postMessage("reset");
+    }
+
+    private refreshPitchOutput() {
+        const context = this.audioContext;
+        const source = this.mediaElementSource;
+        if (!context || !source || this.destroyed || this.pitchShifterFailed) return;
+        const destination = context.destination;
+        const max = destination.maxChannelCount || destination.channelCount || 2;
+        const channels = [12, 8, 6, 2, 1].find(width => width <= max) ?? 1;
+        if (this.pitchShifterNode && channels === this.outputChannels
+            && destination.channelCount === channels) return;
+
+        // Worklet output width is immutable. Keep the element source alive
+        // across sink changes and retire callbacks from the previous node.
+        const previous = this.pitchShifterNode;
+        if (previous) {
+            previous.onprocessorerror = null;
+            previous.disconnect();
+        }
+        source.disconnect();
+        this.pitchShifterNode = null;
+        try {
+            destination.channelCount = channels;
+            const node = new AudioWorkletNode(context, PITCH_SHIFTER_PROCESSOR_NAME, {
+                numberOfInputs: 1,
+                numberOfOutputs: 1,
+                outputChannelCount: [channels],
+                channelCountMode: "max",
+                channelInterpretation: "discrete",
+            });
+            this.pitchShifterNode = node;
+            this.outputChannels = channels;
+            node.onprocessorerror = () => {
+                if (this.pitchShifterNode === node) this.bypassFailedPitch(new Error("AudioWorklet processor error"));
+            };
+            this.updatePitchParameter();
+            source.connect(node).connect(destination);
+        } catch (error) {
+            this.bypassFailedPitch(error);
+        }
+    }
+
+    private bypassFailedPitch(error: unknown) {
+        logger.logError("pitch shifter processor failed", error instanceof Error ? error : new Error(String(error)));
+        this.pitchShifterNode?.disconnect();
+        this.pitchShifterNode = null;
+        this.mediaElementSource?.disconnect();
+        if (this.audioContext) this.mediaElementSource?.connect(this.audioContext.destination);
+        this.pitchShifterFailed = true;
+        this.pitchSemitones = 0;
+        this.onPitchChange?.(0);
     }
 
     private updatePitchParameter() {
@@ -675,7 +718,7 @@ class AudioController extends ControllerBase implements IAudioController {
         if (!this.audioContext?.setSinkId) {
             return Promise.resolve();
         }
-        return this.audioContext.setSinkId(deviceId);
+        return this.audioContext.setSinkId(deviceId).then(() => this.refreshPitchOutput());
     }
 
     prepareTrack(musicItem: IMusic.IMusicItem) {

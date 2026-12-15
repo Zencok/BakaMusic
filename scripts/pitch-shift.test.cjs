@@ -16,7 +16,7 @@ assert.equal(pitch.semitonesToPitchRatio(12), 2);
 // Execute the actual worklet against a sine wave, checking dry identity and pitch.
 let Processor;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/renderer/core/track-player/controller/pitch-shifter.worklet.js"), "utf8"), {
-    AudioWorkletProcessor: class {}, sampleRate: 48000, Float32Array, Math,
+    AudioWorkletProcessor: class { port = {}; }, sampleRate: 48000, Float32Array, Math,
     registerProcessor(name, type) { assert.equal(name, pitch.PITCH_SHIFTER_PROCESSOR_NAME); Processor = type; },
 });
 function render(semitones) {
@@ -60,6 +60,38 @@ mock("../src/shared/logger/renderer.ts", { __esModule: true, default: {
     logInfo() {}, logError() {}, logPerf(message) { timings.push(message); },
 } });
 mock("../src/renderer/utils/default-album-cover.ts", { getDefaultAlbumCover: () => "cover.png" });
+// Excite one speaker at a time. Only intended destinations may receive it.
+function activeChannels(width, outputs, source, shift, processor = new Processor()) {
+    const input = Array.from({ length: width }, (_, i) => new Float32Array(128).fill(i === source ? 0.25 : 0));
+    const out = Array.from({ length: outputs }, () => new Float32Array(128));
+    for (let block = 0; block < (shift ? 24 : 1); block++) {
+        processor.process([input], [out], { semitones: [shift] });
+    }
+    return out.flatMap((ch, i) => ch.some(v => Math.abs(v) > 0.001) ? [i] : []);
+}
+for (const width of [1, 2, 6, 8, 12]) {
+    for (let i = 0; i < width; ++i) {
+        assert.deepEqual(activeChannels(width, width, i, 4), [i]);
+        assert.deepEqual(activeChannels(width, 2, i, -3),
+            width === 1 || i === 2 || i === 3 ? [0, 1] : [i % 2]);
+    }
+}
+assert.deepEqual(activeChannels(12, 8, 11, 3), [5]);
+assert.deepEqual(activeChannels(12, 6, 6, 0), [4]);
+assert.deepEqual(activeChannels(6, 12, 4, 0), [6]);
+assert.deepEqual(activeChannels(2, 12, 0, 0), [0]);
+const loud = Array.from({ length: 12 }, () => new Float32Array(128).fill(0.9));
+const folded = [new Float32Array(128), new Float32Array(128)];
+new Processor().process([loud], [folded], { semitones: [0] });
+assert.ok(folded.every(ch => ch.every(v => v > 0.9 && v <= 1)), "linked fold gain bounds correlated peaks");
+const reused = new Processor();
+activeChannels(12, 12, 2, 4, reused);
+reused.port.onmessage({ data: "reset" });
+assert.deepEqual(activeChannels(12, 12, -1, 4, reused), []);
+activeChannels(12, 12, 2, 4, reused);
+assert.deepEqual(activeChannels(12, 12, -1, 0, reused), []);
+assert.deepEqual(activeChannels(2, 12, 1, 3, reused), [1]);
+
 let audio, context, worklet;
 class FakeAudio {
     constructor() { audio = this; this.src = ""; this.volume = 1; this.playbackRate = 1; this.currentTime = 0; this.duration = NaN; this.readyState = 0; this.paused = true; }
@@ -70,7 +102,7 @@ class FakeAudio {
     async setSinkId(id) { this.sink = id; }
 }
 class FakeContext {
-    constructor() { context = this; this.state = "running"; this.currentTime = 1; this.destination = {}; this.audioWorklet = { async addModule() {} }; }
+    constructor() { context = this; this.state = "running"; this.currentTime = 1; this.destination = { maxChannelCount: 12, channelCount: 2 }; this.audioWorklet = { async addModule() {} }; }
     createMediaElementSource() { return { connect(node) { return node; }, disconnect() {} }; }
     async resume() { this.state = "running"; }
     async close() { this.state = "closed"; }
@@ -79,7 +111,7 @@ class FakeContext {
 global.Audio = FakeAudio;
 global.AudioContext = FakeContext;
 global.AudioWorkletNode = class {
-    constructor() { worklet = this; this.parameters = new Map([["semitones", { setValueAtTime: (value) => { this.pitch = value; } }]]); }
+    constructor(_ctx, _name, options) { worklet = this; this.options = options; this.messages = []; this.port = { postMessage: msg => this.messages.push(msg) }; this.parameters = new Map([["semitones", { setValueAtTime: (value) => { this.pitch = value; } }]]); }
     connect() { return this; }
     disconnect() {}
 };
@@ -186,9 +218,27 @@ const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
     assert.equal(audio.playbackRate, 1.5);
     assert.equal(audio.preservesPitch, true);
     assert.equal(context.sink, "device");
+    assert.equal(context.destination.channelCount, 12);
+    assert.deepEqual(worklet.options.outputChannelCount, [12]);
+    const old = worklet;
+    const staleError = old.onprocessorerror;
+    context.destination.maxChannelCount = 2;
+    await player.setSinkId("headphones");
+    assert.notEqual(worklet, old);
+    staleError();
+    assert.equal(player.pitchShifterFailed, false);
+    assert.equal(worklet.pitch, 7);
+    assert.deepEqual(worklet.options.outputChannelCount, [2]);
+    audio.onseeking();
+    assert.equal(worklet.messages.at(-1), "reset");
+    player.setPitch(0);
+    await flush();
+    assert.equal(worklet.pitch, 0);
+    worklet.messages.length = 0;
     audio.error = { message: "unsupported codec" }; audio.onerror();
     await flush();
     assert.equal(prepared.at(-1).decode, true);
+    assert.equal(worklet.messages.at(-1), "reset");
     assert.equal(audio.paused, false, "fallback retains playback intent");
     audio.readyState = 3; audio.onloadedmetadata();
     assert.equal(audio.currentTime, 23, "fallback retains playback position");
@@ -262,6 +312,10 @@ const track = { id: "one", platform: "test", title: "One", artist: "Artist" };
     resolveFragment({ url: "cancelled", mode: "chromium" });
     await flush();
     assert.ok(released.filter((id) => id === fragmentId).length >= 2, "late fragment registration is released after cancellation");
+    worklet.onprocessorerror();
+    assert.equal(player.pitchShifterFailed, true);
+    assert.equal(player.pitchShifterNode, null);
+    assert.equal(player.pitchSemitones, 0);
     Module._load = moduleLoad;
     player.destroy();
     console.log("Chromium playback and pitch behavioral tests passed.");
