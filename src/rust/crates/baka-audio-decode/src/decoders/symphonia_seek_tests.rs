@@ -76,10 +76,19 @@ fn wave_pcm_seeks() {
     check("test.wav", &bytes, true);
 }
 #[test]
-fn retained_predictive_seeks_match_linear_even_after_cancellation() {
+fn retained_seeks_match_linear_even_after_cancellation() {
     use std::sync::atomic::AtomicBool;
     for (name, bytes) in [
         ("tone-aac.m4a", &include_bytes!("fixtures/tone-aac.m4a")[..]),
+        (
+            "tone-alac.m4a",
+            &include_bytes!("fixtures/tone-alac.m4a")[..],
+        ),
+        ("tone.flac", &include_bytes!("fixtures/tone.flac")[..]),
+        (
+            "tone.ogg",
+            &include_bytes!("../../../../src/metadata/fixtures/tone.ogg")[..],
+        ),
         ("tone.opus", &include_bytes!("fixtures/tone.opus")[..]),
     ] {
         let open = || {
@@ -98,7 +107,9 @@ fn retained_predictive_seeks_match_linear_even_after_cancellation() {
         let mut decoder = open();
         assert!(decoder.next_frame(&mut pcm).unwrap());
         assert!(decoder.bind_range(Default::default()));
-        for target in [total / 2, total / 2, total / 4, total - 2, total] {
+        let first = pcm.len() / channels;
+        let middle = first + (total - first) / 2;
+        for target in [middle, middle, first, total - 2, total] {
             decoder.seek_secs(target as f64 / rate).unwrap();
             let start = target * channels;
             assert_eq!(decoder.next_frame(&mut pcm).unwrap(), target < total);
@@ -107,6 +118,7 @@ fn retained_predictive_seeks_match_linear_even_after_cancellation() {
         assert_eq!(decoder.reopens, 0);
         assert!(decoder.bind_range(Arc::new(AtomicBool::new(true))));
         assert!(decoder.seek_secs(0.0).is_err());
+        assert!(decoder.next_frame(&mut pcm).is_err());
         assert!(decoder.bind_range(Default::default()));
         decoder.seek_secs(0.0).unwrap();
         let mut back = Vec::new();
@@ -115,5 +127,15 @@ fn retained_predictive_seeks_match_linear_even_after_cancellation() {
         }
         assert_eq!(back, linear);
         assert_eq!(decoder.reopens, 1);
+        if name == "tone.flac" || name == "tone-alac.m4a" {
+            assert!(decoder.bind_range(Arc::new(AtomicBool::new(true))));
+            assert!(decoder.next_frame(&mut pcm).is_err());
+            assert!(decoder.bind_range(Default::default()));
+            let target = total - 31;
+            decoder.seek_secs(target as f64 / rate).unwrap();
+            assert!(decoder.seek_anchor > 0);
+            assert!(decoder.next_frame(&mut pcm).unwrap());
+            assert_eq!(pcm, linear[target * channels..]);
+        }
     }
 }

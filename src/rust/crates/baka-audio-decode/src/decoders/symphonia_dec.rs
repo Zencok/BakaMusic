@@ -66,7 +66,7 @@ struct History {
 
 pub struct SymphoniaAudioDecoder {
     source: SharedSource,
-    predictive: bool,
+    retain_ranges: bool,
     history: Option<History>,
     #[cfg(test)]
     reopens: usize,
@@ -150,7 +150,10 @@ impl SymphoniaAudioDecoder {
         let codec_label = decoder.codec_info().short_name;
         Ok(Self {
             source,
-            predictive: matches!(params.codec, CODEC_ID_AAC | CODEC_ID_OPUS),
+            retain_ranges: matches!(
+                params.codec,
+                CODEC_ID_AAC | CODEC_ID_OPUS | CODEC_ID_ALAC | CODEC_ID_FLAC | CODEC_ID_VORBIS
+            ),
             history: None,
             #[cfg(test)]
             reopens: 0,
@@ -248,9 +251,33 @@ impl SymphoniaAudioDecoder {
         (landing.track_id == self.track_id && landing.actual_ts <= ts).then_some(anchor)
     }
 
+    fn seek_cold(&mut self, target: u64) -> Result<f64> {
+        self.reopen()?;
+        #[cfg(test)]
+        {
+            self.seek_anchor = 0;
+        }
+        if let Some(ts) = self.seek_timestamp(target) {
+            if let Some(anchor) = self.seek_packet(ts) {
+                self.position_frames = anchor;
+                if self.advance_to(target).is_ok() && self.position_frames == target {
+                    #[cfg(test)]
+                    {
+                        self.seek_anchor = anchor;
+                    }
+                    return Ok(self.position_secs());
+                }
+            }
+            // A failed demuxer seek may already have consumed input.
+            self.reopen()?;
+        }
+        self.advance_to(target)?;
+        Ok(self.position_secs())
+    }
+
     fn advance_to(&mut self, target: u64) -> Result<()> {
         let mut pcm = Vec::new();
-        while self.position_frames < target && self.next_frame(&mut pcm)? {
+        while self.position_frames < target && self.decode_next(&mut pcm)? {
             if self.position_frames > target {
                 let tail = (self.position_frames - target) as usize * self.channels;
                 self.pending_pcm.extend_from_slice(&pcm[pcm.len() - tail..]);
@@ -263,7 +290,7 @@ impl SymphoniaAudioDecoder {
 
 impl AudioDecoder for SymphoniaAudioDecoder {
     fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
-        if !self.predictive
+        if !self.retain_ranges
             || !self
                 .source
                 .lock()
@@ -312,6 +339,7 @@ impl AudioDecoder for SymphoniaAudioDecoder {
         };
         let target = (target * f64::from(self.sample_rate)).round() as u64;
 
+        let can_jump = self.history.is_some() && self.seek_timestamp(target).is_some();
         if let Some(history) = &mut self.history {
             self.source
                 .lock()
@@ -321,8 +349,19 @@ impl AudioDecoder for SymphoniaAudioDecoder {
                 })
                 .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
             let start = history.end - (history.samples.len() / self.channels) as u64;
-            if history.dirty || target < start {
+            // Avoid scanning a long lossless stream when the demuxer can jump.
+            let distant =
+                target.saturating_sub(history.end) > (HISTORY_SAMPLES / self.channels) as u64;
+            if history.dirty || target < start || (distant && can_jump) {
                 history.dirty = true;
+                if can_jump {
+                    let position = self.seek_cold(target)?;
+                    self.history = Some(History {
+                        end: self.position_frames,
+                        ..History::default()
+                    });
+                    return Ok(position);
+                }
                 self.reopen()?;
                 self.history = Some(History::default());
             } else {
@@ -333,27 +372,7 @@ impl AudioDecoder for SymphoniaAudioDecoder {
             self.position_frames = self.position_frames.min(target);
             return Ok(self.position_secs());
         }
-        self.reopen()?;
-        #[cfg(test)]
-        {
-            self.seek_anchor = 0;
-        }
-        if let Some(ts) = self.seek_timestamp(target) {
-            if let Some(anchor) = self.seek_packet(ts) {
-                self.position_frames = anchor;
-                if self.advance_to(target).is_ok() && self.position_frames == target {
-                    #[cfg(test)]
-                    {
-                        self.seek_anchor = anchor;
-                    }
-                    return Ok(self.position_secs());
-                }
-            }
-            // A failed demuxer seek may already have consumed input.
-            self.reopen()?;
-        }
-        self.advance_to(target)?;
-        Ok(self.position_secs())
+        self.seek_cold(target)
     }
 
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
