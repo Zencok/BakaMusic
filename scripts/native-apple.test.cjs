@@ -6,8 +6,9 @@ const http = require("node:http");
 const { once } = require("node:events");
 const { client } = require("./plugin-runtime-smoke.cjs");
 
-// Synthetic SAMPLE-AES fixture, matching the independently pinned native crypto vector.
-const expected = Buffer.from("096f6d676977358f00777d5f2187cddf71aa1ff0cd8e7bdc008a5708fd16bba4611a6f20fd7e8b6c00fa8718ed262b14518aff10edae1bfc006af7e8ddf69b0441facf401d9e2b8c00daa7f8cd060bf4505152", "hex");
+// NIST SP 800-38A F.2.2 with a three-byte clear tail.
+const expected = Buffer.from("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51505152", "hex");
+const encrypted = Buffer.from("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2505152", "hex");
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 const atom = (kind, body) => Buffer.concat([u32(body.length + 8), Buffer.from(kind), body]);
 const full = (kind, flags, body) => atom(kind, Buffer.concat([u32(flags), body]));
@@ -41,10 +42,10 @@ function fixture() {
     }
     const init = Buffer.concat([find(original, "ftyp").bytes, protectedBox(find(original, "moov"))]);
     const moof = (delta) => atom("moof", atom("traf", Buffer.concat([
-        full("tfhd", 0x20000, u32(trackId)), full("trun", 0x301, Buffer.concat([1, delta, 1024, 83].map(u32))),
+        full("tfhd", 0x20000, u32(trackId)), full("trun", 0x301, Buffer.concat([1, delta, 1024, encrypted.length].map(u32))),
         full("senc", 0, u32(1)),
     ])));
-    const segment = Buffer.concat([moof(moof(0).length + 8), atom("mdat", Buffer.from(Array.from({ length: 83 }, (_, i) => i)))]);
+    const segment = Buffer.concat([moof(moof(0).length + 8), atom("mdat", encrypted)]);
     return { init, segment, media: Buffer.concat([init, segment]) };
 }
 async function main() {
@@ -69,15 +70,15 @@ async function main() {
     });
     server.listen(0, "127.0.0.1"); await once(server, "listening");
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const template = {
-        ctx: Buffer.from(Array.from({ length: 0x8000 }, (_, i) => (i * 37 + 11) % 256)).toString("base64"),
-        state: Buffer.from(Array.from({ length: 0x2000 }, (_, i) => (i * 13 + 7) % 256)).toString("base64"),
-        rdx: "0", rcx: "0", rax: "0", r9: "0", rbp: "0",
+    const license = {
+        arch: "aes128cbc",
+        key: Buffer.from("2b7e151628aed2a6abf7158809cf4f3c", "hex").toString("base64"),
+        iv: Buffer.from("000102030405060708090a0b0c0d0e0f", "hex").toString("base64"),
     };
     const source = `// @baka-provider 2
 let resolves=0,keys=0;module.exports={manifest:{apiVersion:2,kind:"provider",id:"org.fixture.apple",sourceId:"fixture.apple",name:"Apple fixture",author:"Tests",version:"1.0.0",capabilities:["media.resolve","media.license","entities.get"]},handlers:{
 media:{resolve:()=>({type:"apple-hls",quality:"flac",appleMusic:{version:1,playlistUrl:${JSON.stringify(origin)}+(++resolves>1?"/fresh.m3u8":"/p.m3u8"),adamId:"123",keyEndpoint:"/fixture/key"}}),
-license:({payload})=>{if(payload.adamId!=="123"||payload.uri!=="skd://itunes.apple.com/P0/s1/e1"||payload.keyEndpoint!=="/fixture/key")throw Error("invalid callback");keys++;return ${JSON.stringify(template)};}},
+license:({payload})=>{if(payload.adamId!=="123"||payload.uri!=="skd://itunes.apple.com/P0/s1/e1"||payload.keyEndpoint!=="/fixture/key")throw Error("invalid callback");keys++;return ${JSON.stringify(license)};}},
 entities:{get:()=>({resolves,keys})}}};`;
     const runtime = client();
     const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "baka-apple-native-"));
