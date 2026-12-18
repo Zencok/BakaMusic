@@ -183,6 +183,13 @@ impl AudioDecoder for Eac3AudioDecoder {
         self.source().bind_request(cancelled)
     }
 
+    fn validate_first_frame(&self) -> Result<()> {
+        let source = match &self.input {
+            Eac3Input::Mp4 { source, .. } | Eac3Input::Raw { source, .. } => source,
+        };
+        super::validate_primed_source(source)
+    }
+
     fn codec_name(&self) -> &'static str {
         "eac3"
     }
@@ -219,6 +226,9 @@ impl AudioDecoder for Eac3AudioDecoder {
             seconds.max(0.0)
         };
         self.source()
+            .check_cancelled()
+            .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
+        self.source()
             .validate_revision()
             .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
         let target = (clamped * f64::from(self.sample_rate)).round() as u64;
@@ -227,9 +237,6 @@ impl AudioDecoder for Eac3AudioDecoder {
             && target >= earliest
             && (target <= self.history.end || matches!(self.input, Eac3Input::Raw { .. }))
         {
-            self.source()
-                .check_cancelled()
-                .map_err(|e| PlaybackError::new("SEEK_FAILED", e.to_string()))?;
             self.pending_pcm.clear();
             self.emitted_frames = target.min(self.history.end);
             return self.advance_to(target);

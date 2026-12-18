@@ -376,6 +376,15 @@ impl Ac4AudioDecoder {
     }
 }
 
+impl Ac4AudioDecoder {
+    fn source(&self) -> &AudioSource {
+        match &self.input {
+            Ac4Input::Raw(raw) => &raw.source,
+            Ac4Input::Mp4 { source, .. } => source,
+        }
+    }
+}
+
 impl AudioDecoder for Ac4AudioDecoder {
     fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
         match &mut self.input {
@@ -383,6 +392,10 @@ impl AudioDecoder for Ac4AudioDecoder {
             Ac4Input::Mp4 { source, .. } => source.bind_request(cancelled),
         }
     }
+    fn validate_first_frame(&self) -> Result<()> {
+        super::validate_primed_source(self.source())
+    }
+
     fn codec_name(&self) -> &'static str {
         "ac4"
     }
@@ -418,12 +431,9 @@ impl AudioDecoder for Ac4AudioDecoder {
         } else {
             seconds.max(0.0)
         };
-        let source = match &self.input {
-            Ac4Input::Raw(raw) => &raw.source,
-            Ac4Input::Mp4 { source, .. } => source,
-        };
-        source
-            .validate_revision()
+        self.source()
+            .check_cancelled()
+            .and_then(|_| self.source().validate_revision())
             .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
         self.pending_pcm.clear();
         let target = (clamped * f64::from(self.sample_rate)).round() as u64;
@@ -470,6 +480,9 @@ impl AudioDecoder for Ac4AudioDecoder {
 impl Ac4AudioDecoder {
     fn read_until(&mut self, out: &mut Vec<f32>, target: u64) -> Result<bool> {
         out.clear();
+        self.source()
+            .check_cancelled()
+            .map_err(|e| PlaybackError::new("AC4_READ_FAILED", e.to_string()))?;
         if !self.pending_pcm.is_empty() {
             std::mem::swap(out, &mut self.pending_pcm);
             self.emitted_frames += (out.len() / self.channels) as u64;

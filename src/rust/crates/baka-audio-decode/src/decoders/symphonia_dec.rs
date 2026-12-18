@@ -152,7 +152,15 @@ impl SymphoniaAudioDecoder {
             source,
             retain_ranges: matches!(
                 params.codec,
-                CODEC_ID_AAC | CODEC_ID_OPUS | CODEC_ID_ALAC | CODEC_ID_FLAC | CODEC_ID_VORBIS
+                CODEC_ID_AAC
+                    | CODEC_ID_OPUS
+                    | CODEC_ID_ALAC
+                    | CODEC_ID_FLAC
+                    | CODEC_ID_VORBIS
+                    | CODEC_ID_MP3
+                    | CODEC_ID_PCM_S16LE
+                    | CODEC_ID_PCM_S24LE
+                    | CODEC_ID_PCM_S32LE
             ),
             history: None,
             #[cfg(test)]
@@ -306,6 +314,14 @@ impl AudioDecoder for SymphoniaAudioDecoder {
         true
     }
 
+    fn validate_first_frame(&self) -> Result<()> {
+        let source = self
+            .source
+            .lock()
+            .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))?;
+        super::validate_primed_source(&source)
+    }
+
     fn codec_name(&self) -> &'static str {
         self.codec_label
     }
@@ -377,6 +393,11 @@ impl AudioDecoder for SymphoniaAudioDecoder {
 
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         let Some(mut history) = self.history.take() else {
+            out.clear();
+            self.source
+                .lock()
+                .and_then(|s| s.check_cancelled())
+                .map_err(|e| PlaybackError::new("DECODE_PACKET_FAILED", e.to_string()))?;
             return self.decode_next(out);
         };
         let result = self.read_retained(&mut history, out);

@@ -160,6 +160,13 @@ impl ApeAudioDecoder {
 }
 
 impl AudioDecoder for ApeAudioDecoder {
+    fn bind_range(&mut self, cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>) -> bool {
+        self.source.bind_request(cancelled)
+    }
+    fn validate_first_frame(&self) -> Result<()> {
+        super::validate_primed_source(&self.source)
+    }
+
     fn codec_name(&self) -> &'static str {
         "ape"
     }
@@ -186,7 +193,8 @@ impl AudioDecoder for ApeAudioDecoder {
             ));
         }
         // Even an EOF/no-op seek must observe cancellation.
-        self.source.stream_position().map_err(io_error)?;
+        self.source.check_cancelled().map_err(io_error)?;
+        self.source.validate_revision().map_err(io_error)?;
         self.position = (seconds.max(0.0) * f64::from(self.rate))
             .round()
             .min(self.total_samples as f64) as u64;

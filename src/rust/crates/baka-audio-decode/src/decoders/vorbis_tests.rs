@@ -29,7 +29,7 @@ fn seek_matches_linear_through_peaks_and_eos() {
     assert_eq!(pcm.len(), 56000 * 12);
     assert!(pcm.iter().all(|s| s.abs() <= 0.999));
     assert!(pcm.iter().any(|s| s.abs() > 0.99));
-    for frame in [55200, 24200, 35000, 1, 16001, 55999, 56000, 0] {
+    for frame in [55200, 800, 2001, 24200, 35000, 1, 16001, 55999, 56000, 0] {
         let t = frame as f64 / 8000.0;
         assert_eq!(decoder.seek_secs(t).unwrap(), t);
         let mut pos = frame * 12;
@@ -74,4 +74,34 @@ fn sparse_pages_seek_with_full_limiter_history() {
         let start = frame * 12;
         assert!(out == pcm[start..start + out.len()]);
     }
+}
+
+#[test]
+fn retained_ranges_reuse_initial_headers_and_recover_after_cancel() {
+    let session = Arc::new(AtomicBool::new(false));
+    let source = AudioSource::Memory(Cursor::new(DATA.to_vec())).with_cancellation(session.clone());
+    let mut inner = Vorbis16::open(source).unwrap();
+    let mut pcm = Vec::new();
+    assert!(inner.next_frame(&mut pcm).unwrap());
+    let mut decoder = super::super::PrimedDecoder {
+        inner: Box::new(inner),
+        first: Some(pcm),
+        position: 0.0,
+    };
+    let request = Arc::new(AtomicBool::new(false));
+    assert!(decoder.bind_range(request.clone()));
+    decoder.seek_secs(0.0).unwrap();
+    assert!(decoder.first.is_some());
+    let mut first = Vec::new();
+    assert!(decoder.next_frame(&mut first).unwrap());
+    request.store(true, Ordering::Release);
+    assert!(decoder.seek_secs(5.0).is_err());
+    assert!(decoder.bind_range(Default::default()));
+    decoder.seek_secs(0.0).unwrap();
+    let mut again = Vec::new();
+    assert!(decoder.next_frame(&mut again).unwrap());
+    assert_eq!(first, again);
+    session.store(true, Ordering::Release);
+    assert!(decoder.bind_range(Default::default()));
+    assert!(decoder.seek_secs(0.0).is_err());
 }

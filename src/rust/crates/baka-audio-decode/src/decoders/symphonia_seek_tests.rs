@@ -79,6 +79,11 @@ fn wave_pcm_seeks() {
 fn retained_seeks_match_linear_even_after_cancellation() {
     use std::sync::atomic::AtomicBool;
     for (name, bytes) in [
+        ("tone.mp3", &include_bytes!("fixtures/tone.mp3")[..]),
+        (
+            "tone.wav",
+            &include_bytes!("fixtures/ape-sine_32s_reference.wav")[..],
+        ),
         ("tone-aac.m4a", &include_bytes!("fixtures/tone-aac.m4a")[..]),
         (
             "tone-alac.m4a",

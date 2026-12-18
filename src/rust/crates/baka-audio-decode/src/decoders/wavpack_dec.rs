@@ -264,6 +264,10 @@ impl AudioDecoder for WavpackAudioDecoder {
     fn bind_range(&mut self, cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>) -> bool {
         self.source.bind_request(cancelled)
     }
+    fn validate_first_frame(&self) -> Result<()> {
+        super::validate_primed_source(&self.source)
+    }
+
     fn codec_name(&self) -> &'static str {
         "WavPack"
     }

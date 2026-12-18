@@ -58,6 +58,7 @@ pub(super) struct Vorbis16 {
     rate: u32,
     total: u64,
     position: u64,
+    retry_page: bool,
     decoded: Option<u64>,
     renderer: surround::Renderer,
 }
@@ -77,7 +78,7 @@ impl Vorbis16 {
     }
 
     pub(super) fn open(mut source: AudioSource) -> Result<Self> {
-        let size = source.byte_len().min(128 * 1024);
+        let size = source.byte_len().min(27 + 255 + 255 * 255); // maximum Ogg page size
         let mut tail = vec![0; size as usize];
         source
             .seek(SeekFrom::Start(source.byte_len() - size))
@@ -100,6 +101,7 @@ impl Vorbis16 {
             rate,
             total,
             position: 0,
+            retry_page: false,
             decoded: Some(0),
             renderer: surround::Renderer::new(rate, 0),
         })
@@ -112,13 +114,28 @@ impl Vorbis16 {
             .map_err(error)
     }
 
-    // A sparse page seek can land on setup headers or beyond the history
-    // needed for linked gain. Rewind once and keep the requested output cursor.
-    fn rewind_for_preroll(&mut self) -> Result<()> {
+    fn history_start(&self) -> u64 {
+        self.position
+            .saturating_sub(u64::from(self.rate).div_ceil(10))
+    }
+
+    fn seek_page(&mut self, granule: u64) -> bool {
+        self.remaining.store(BUDGET, Relaxed);
+        self.decoded = None;
+        self.stream.seek_absgp_pg(granule).is_ok()
+    }
+
+    // Sparse pages may end past the required gain history. Try a wider
+    // window once before falling back to linear decoding.
+    fn recover_preroll(&mut self) -> Result<()> {
+        self.check()?;
+        let earlier = self.position.saturating_sub(2 * u64::from(self.rate));
+        if std::mem::take(&mut self.retry_page) && earlier > 0 && self.seek_page(earlier) {
+            return Ok(());
+        }
         self.check()?;
         self.stream = Self::start(&self.source, &self.remaining)?;
         self.decoded = Some(0);
-        self.renderer = surround::Renderer::new(self.rate, 0);
         Ok(())
     }
 
@@ -135,6 +152,17 @@ impl Vorbis16 {
 }
 
 impl AudioDecoder for Vorbis16 {
+    fn bind_range(&mut self, cancelled: Arc<std::sync::atomic::AtomicBool>) -> bool {
+        self.source
+            .lock()
+            .is_ok_and(|mut s| s.bind_request(cancelled))
+    }
+
+    fn validate_first_frame(&self) -> Result<()> {
+        let source = self.source.lock().map_err(error)?;
+        super::validate_primed_source(&source)
+    }
+
     fn codec_name(&self) -> &'static str {
         "Vorbis"
     }
@@ -163,25 +191,21 @@ impl AudioDecoder for Vorbis16 {
             ));
         }
         let target = ((seconds * self.rate as f64).round() as u64).min(self.total);
-        // A page seek before the first audio granule can land on the
-        // setup headers. Reopen for short seeks to preserve the first window.
-        let window = 2 * u64::from(self.rate);
-        let preroll = if target > 2 * window {
-            target - window
-        } else {
-            0
-        };
+        self.source
+            .lock()
+            .map_err(error)?
+            .validate_revision()
+            .map_err(error)?;
         self.position = target;
+        self.retry_page = false;
         if target < self.total {
-            if preroll == 0 {
-                self.rewind_for_preroll()?;
+            self.renderer = surround::Renderer::new(self.rate, self.history_start());
+            // Allow a half-second page, overlap and 100 ms of gain history.
+            let preroll = target.saturating_sub((650 * u64::from(self.rate)).div_ceil(1000));
+            if preroll > 0 && self.seek_page(preroll) {
+                self.retry_page = true;
             } else {
-                self.remaining.store(BUDGET, Relaxed);
-                if self.stream.seek_absgp_pg(preroll).is_err() {
-                    self.rewind_for_preroll()?;
-                } else {
-                    self.decoded = None;
-                }
+                self.recover_preroll()?;
             }
         }
         Ok(self.position_secs())
@@ -209,7 +233,7 @@ impl AudioDecoder for Vorbis16 {
             let packet: Vec<Vec<f32>> = match self.stream.read_dec_packet_generic() {
                 Ok(Some(packet)) => packet,
                 _ if self.decoded.is_none() => {
-                    self.rewind_for_preroll()?;
+                    self.recover_preroll()?;
                     continue;
                 }
                 Err(e) => return Err(error(e)),
@@ -225,27 +249,27 @@ impl AudioDecoder for Vorbis16 {
             if frames == 0 {
                 continue;
             }
-            // Anchor once, then count decoded samples. Run all preroll through
-            // the linked limiter to restore its 100 ms history before emitting.
+            // Anchor once, then count decoded samples.
             let start = if let Some(pos) = self.decoded {
                 pos
             } else {
                 let Some(gp) = self.stream.get_last_absgp() else {
                     continue;
                 };
-                let Some(pos) = gp.checked_sub(frames as u64).filter(|&p| {
-                    p <= self
-                        .position
-                        .saturating_sub(u64::from(self.rate).div_ceil(10))
-                }) else {
-                    self.rewind_for_preroll()?;
+                let Some(pos) = gp
+                    .checked_sub(frames as u64)
+                    .filter(|&p| p <= self.history_start())
+                else {
+                    self.recover_preroll()?;
                     continue;
                 };
-                self.renderer = surround::Renderer::new(self.rate, pos);
                 pos
             };
             let n = (self.total - start).min(frames as u64);
-            for i in 0..n as usize {
+            // Earlier packets only restore Vorbis overlap. The limiter has
+            // finite history, so start it at the first required sample.
+            let skip = self.history_start().saturating_sub(start).min(n);
+            for i in skip as usize..n as usize {
                 if let Some((index, frame)) =
                     self.renderer.push(std::array::from_fn(|ch| packet[ch][i]))
                 {

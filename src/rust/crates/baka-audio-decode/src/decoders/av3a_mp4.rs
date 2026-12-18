@@ -201,6 +201,7 @@ impl Av3aAudioDecoder {
         Ok(result)
     }
     fn check_request(&self) -> Result<()> {
+        self.source.check_cancelled().map_err(failure)?;
         if self
             .cancelled
             .as_ref()
@@ -281,6 +282,11 @@ impl AudioDecoder for Av3aAudioDecoder {
         self.cancelled = Some(cancelled);
         true
     }
+    fn validate_first_frame(&self) -> Result<()> {
+        self.check_request()?;
+        super::validate_primed_source(&self.source)
+    }
+
     fn codec_name(&self) -> &'static str {
         "av3a"
     }

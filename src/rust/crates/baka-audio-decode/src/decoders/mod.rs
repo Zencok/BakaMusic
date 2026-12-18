@@ -116,6 +116,8 @@ pub trait AudioDecoder: Send {
     fn bind_range(&mut self, _cancelled: Arc<AtomicBool>) -> bool {
         false
     }
+    /// Check cancellation and source revision before serving already decoded PCM.
+    fn validate_first_frame(&self) -> Result<()>;
     fn codec_name(&self) -> &'static str;
     fn sample_rate(&self) -> u32;
     fn channels(&self) -> usize;
@@ -152,12 +154,22 @@ pub fn open_decoder(
     }))
 }
 
+fn validate_primed_source(source: &AudioSource) -> Result<()> {
+    source
+        .check_cancelled()
+        .and_then(|_| source.validate_revision())
+        .map_err(|e| PlaybackError::new("SOURCE_IO", e.to_string()))
+}
+
 struct PrimedDecoder {
     inner: Box<dyn AudioDecoder>,
     first: Option<Vec<f32>>,
     position: f64,
 }
 impl AudioDecoder for PrimedDecoder {
+    fn validate_first_frame(&self) -> Result<()> {
+        self.inner.validate_first_frame()
+    }
     fn bind_range(&mut self, cancelled: Arc<AtomicBool>) -> bool {
         self.inner.bind_range(cancelled)
     }
@@ -180,11 +192,20 @@ impl AudioDecoder for PrimedDecoder {
         self.position
     }
     fn seek_secs(&mut self, seconds: f64) -> Result<f64> {
-        self.position = self.inner.seek_secs(seconds)?;
+        if seconds == 0.0 && self.first.is_some() {
+            self.validate_first_frame()?;
+            return Ok(0.0);
+        }
+        // A failed seek can still change the demuxer cursor.
         self.first = None;
+        self.position = self.inner.seek_secs(seconds)?;
         Ok(self.position)
     }
     fn next_frame(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        if self.first.is_some() {
+            out.clear();
+            self.validate_first_frame()?;
+        }
         let available = if let Some(first) = self.first.take() {
             *out = first;
             true

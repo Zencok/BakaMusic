@@ -114,11 +114,15 @@ impl AudioSource {
     pub(crate) fn check_cancelled(&self) -> io::Result<()> {
         use std::sync::atomic::Ordering::Acquire;
         if let Self::Guarded {
-            cancelled, request, ..
+            cancelled,
+            request,
+            inner,
         } = self
-            && (cancelled.load(Acquire) || request.as_ref().is_some_and(|r| r.load(Acquire)))
         {
-            return Err(io::Error::other("audio session cancelled"));
+            if cancelled.load(Acquire) || request.as_ref().is_some_and(|r| r.load(Acquire)) {
+                return Err(io::Error::other("audio session cancelled"));
+            }
+            return inner.check_cancelled();
         }
         Ok(())
     }

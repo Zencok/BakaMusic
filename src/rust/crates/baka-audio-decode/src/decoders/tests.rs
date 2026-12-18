@@ -212,3 +212,124 @@ fn eac3_mp4_binds_configuration_and_rejects_inband_mismatch() {
         .unwrap();
     assert_eq!(error.code, "EAC3_DECODE_FAILED");
 }
+
+#[test]
+fn primed_pcm_observes_nested_cancellation_and_survives_zero_seek() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let av3a = av3a_generated_tests::packet().repeat(4);
+            let mut dsf = b"DSD ".to_vec();
+            for value in [28u64, 92 + 8192, 0] {
+                dsf.extend(value.to_le_bytes());
+            }
+            dsf.extend(b"fmt ");
+            dsf.extend(52u64.to_le_bytes());
+            for value in [1u32, 0, 1, 1, 2_822_400, 1, 65536, 0, 4096, 0] {
+                dsf.extend(value.to_le_bytes());
+            }
+            dsf.extend(b"data");
+            dsf.extend(8204u64.to_le_bytes());
+            dsf.resize(92 + 8192, 0x69);
+            for (name, bytes) in [
+                ("tone.dsf", dsf.as_slice()),
+                ("tone.av3a", av3a.as_slice()),
+                (
+                    "tone.wav",
+                    include_bytes!("fixtures/ape-sine_32s_reference.wav").as_slice(),
+                ),
+                (
+                    "tone.ogg",
+                    include_bytes!("../../../../src/metadata/fixtures/tone.ogg").as_slice(),
+                ),
+                ("tone.flac", include_bytes!("fixtures/tone.flac").as_slice()),
+                ("tone.mp3", include_bytes!("fixtures/tone.mp3").as_slice()),
+                (
+                    "tone.m4a",
+                    include_bytes!("fixtures/tone-aac.m4a").as_slice(),
+                ),
+                (
+                    "alac.m4a",
+                    include_bytes!("fixtures/tone-alac.m4a").as_slice(),
+                ),
+                ("tone.opus", include_bytes!("fixtures/tone.opus").as_slice()),
+                (
+                    "tone.ape",
+                    include_bytes!("fixtures/ape-multiframe_16s_c2000.ape").as_slice(),
+                ),
+                (
+                    "tone.wv",
+                    include_bytes!("fixtures/wavpack-stereo.wv").as_slice(),
+                ),
+                (
+                    "tone.ac4",
+                    include_bytes!("fixtures/ac4-six-frames.ac4").as_slice(),
+                ),
+                (
+                    "tone.eac3",
+                    include_bytes!("../../../baka-eac3/tests/fixtures/tone.eac3").as_slice(),
+                ),
+            ] {
+                let session = Arc::new(AtomicBool::new(false));
+                let source = memory(bytes)
+                    .with_cancellation(session.clone())
+                    .with_cancellation(Default::default());
+                let mut decoder = open_decoder(source, name, &Default::default()).unwrap();
+                session.store(true, std::sync::atomic::Ordering::Release);
+                let mut out = vec![1.0];
+                assert!(decoder.next_frame(&mut out).is_err(), "{name}");
+                assert!(out.is_empty());
+
+                let mut reference = open_decoder(memory(bytes), name, &Default::default()).unwrap();
+                let expected = decode_all(reference.as_mut()).unwrap();
+                let mut inner = open_unprimed(memory(bytes), name, &Default::default()).unwrap();
+                assert!(inner.next_frame(&mut out).unwrap());
+                let mut decoder = PrimedDecoder {
+                    inner,
+                    first: Some(out),
+                    position: 0.0,
+                };
+                let token = Arc::new(AtomicBool::new(false));
+                let retained = decoder.bind_range(token.clone());
+                if matches!(name, "tone.ape" | "tone.mp3" | "tone.wav") {
+                    assert!(retained);
+                }
+                assert_eq!(decoder.seek_secs(0.0).unwrap(), 0.0);
+                assert!(decoder.first.is_some(), "{name} discarded primed PCM");
+                if retained {
+                    token.store(true, std::sync::atomic::Ordering::Release);
+                    assert!(decoder.next_frame(&mut Vec::new()).is_err(), "{name}");
+                    assert!(decoder.bind_range(Default::default()));
+                }
+                assert!(decode_all(&mut decoder).unwrap() == expected, "{name}");
+                decoder
+                    .seek_secs(701.0 / f64::from(decoder.sample_rate()))
+                    .unwrap();
+                assert!(
+                    decode_all(&mut decoder).unwrap() == expected[701 * decoder.channels()..],
+                    "{name}"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn primed_pcm_rejects_changed_file_before_delivery() {
+    let path = std::env::temp_dir().join(format!("baka-primed-{}.flac", std::process::id()));
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    std::io::Write::write_all(&mut file, include_bytes!("fixtures/tone.flac")).unwrap();
+    let source = AudioSource::open(path.to_str().unwrap(), &Default::default()).unwrap();
+    let mut decoder = open_decoder(source, "tone.flac", &Default::default()).unwrap();
+    decoder.seek_secs(0.0).unwrap();
+    file.set_len(0).unwrap();
+    let mut out = vec![1.0];
+    let result = decoder.next_frame(&mut out);
+    drop(decoder);
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+    assert!(result.is_err());
+    assert!(out.is_empty());
+}
