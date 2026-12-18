@@ -508,7 +508,12 @@
     }
 
     /* 无损图标自带左侧留白；纯文字标签需要对称内边距 */
-    &[data-lossless="false"] {
+    &[data-icon="spatial"] {
+        padding-left: 0.32em;
+        gap: 0.28em;
+    }
+
+    &[data-icon="none"] {
         padding-left: 0.52em;
     }
 
@@ -776,7 +781,7 @@
     }
 
     .classic-amll-quality-tag {
-        scale: 0.5;
+        scale: 0.85;
     }
 }
 

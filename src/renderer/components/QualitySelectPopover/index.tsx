@@ -7,6 +7,7 @@ import {
     type IMusicQualityChoice,
 } from "@/renderer/utils/music-quality";
 import { CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import SpatialQualityIcon from "./SpatialQualityIcon";
 import "./index.scss";
 import { useTranslation } from "react-i18next";
 
@@ -62,10 +63,6 @@ function normalizeAnchorRect(anchor?: HTMLElement | DOMRect | IAnchorRect | null
 function getQualityIconName(quality: IMusic.IQualityKey): SvgAssetIconNames {
     if (isMasterQuality(quality)) {
         return "sparkles";
-    }
-
-    if (isSpatialAudioQuality(quality)) {
-        return "speaker-wave";
     }
 
     switch (quality) {
@@ -277,7 +274,11 @@ export default function QualitySelectPopover() {
                                         }}
                                     >
                                         <div className="quality-select-popover-option-icon">
-                                            <SvgAsset iconName={getQualityIconName(choice.value)}></SvgAsset>
+                                            {isSpatialAudioQuality(choice.value) ? (
+                                                <SpatialQualityIcon quality={choice.value} />
+                                            ) : (
+                                                <SvgAsset iconName={getQualityIconName(choice.value)} />
+                                            )}
                                         </div>
                                         <div className="quality-select-popover-option-main">
                                             <span className="quality-select-popover-option-title">

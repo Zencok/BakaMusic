@@ -10,9 +10,11 @@ import {
     useCurrentPanelType,
 } from "@/renderer/components/Panel";
 import { showQualitySelectPopover } from "@/renderer/components/QualitySelectPopover";
+import SpatialQualityIcon from "@/renderer/components/QualitySelectPopover/SpatialQualityIcon";
 import { setFallbackAlbum } from "@/renderer/utils/img-on-error";
 import {
     getQualityDisplayText,
+    isSpatialAudioQuality,
     resolveMusicQualityChoices,
 } from "@/renderer/utils/music-quality";
 import { showModal } from "@renderer/components/Modal";
@@ -467,18 +469,25 @@ const losslessQualityKeys = new Set<IMusic.IQualityKey>([
     "master",
 ]);
 
+const atmosBadgeLabels: Partial<Record<IMusic.IQualityKey, string>> = {
+    atmos: "Atmos",
+    atmos_plus: "Atmos Plus",
+    atmos_pro: "Atmos Pro",
+};
+
 function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
     const currentMusic = useCurrentMusic();
     const quality = useQuality();
     const { t } = useTranslation();
     const [isResolving, setIsResolving] = useState(false);
+    const spatial = quality && isSpatialAudioQuality(quality);
     const lossless = quality ? losslessQualityKeys.has(quality) : false;
 
     return (
         <button
             type="button"
             className="classic-amll-quality-tag"
-            data-lossless={lossless ? "true" : "false"}
+            data-icon={lossless ? "lossless" : spatial ? "spatial" : "none"}
             title={quality
                 ? getQualityDisplayText(quality, t)
                 : t("music_bar.choose_music_quality")}
@@ -536,10 +545,14 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
                 }
             }}
         >
-            {lossless ? (
+            {spatial ? (
+                <SpatialQualityIcon quality={quality} className="classic-amll-quality-tag-icon" />
+            ) : lossless ? (
                 <ClassicLosslessIcon className="classic-amll-quality-tag-icon"></ClassicLosslessIcon>
             ) : null}
-            <span className="classic-amll-quality-tag-text">{qualityLabel}</span>
+            <span className="classic-amll-quality-tag-text">
+                {quality ? atmosBadgeLabels[quality] ?? qualityLabel : qualityLabel}
+            </span>
         </button>
     );
 }
