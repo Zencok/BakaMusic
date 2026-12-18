@@ -225,7 +225,7 @@ export function hardenWindow(window: BrowserWindow, entryUrl: string) {
         child.webContents.on("content-bounds-updated", (event, bounds) => {
             if (bounds.width <= 100 && bounds.height <= 100) {
                 event.preventDefault();
-                child.setContentSize(58, 58);
+                child.setBounds({ x: bounds.x, y: bounds.y, width: 58, height: 58 });
             }
         });
         child.webContents.on("will-navigate", event => event.preventDefault());

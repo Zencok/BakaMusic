@@ -46,12 +46,12 @@ assert.equal(decision.overrideBrowserWindowOptions.webPreferences.nodeIntegratio
 const popupEvents = {};
 const popup = {id:42,getURL:()=>"about:blank",setWindowOpenHandler(){},on(name,fn){popupEvents[name]=fn;}};
 let closed, size;
-events["did-create-window"]({webContents:popup,setContentSize(...dimensions){size=dimensions;},isDestroyed:()=>false,once(_,fn){closed=fn;}},named);
+events["did-create-window"]({webContents:popup,setBounds(dimensions){size=dimensions;},isDestroyed:()=>false,once(_,fn){closed=fn;}},named);
 assert.equal(owner.open(named).action,"deny");
 let prevented = false;
-popupEvents["content-bounds-updated"]({preventDefault(){prevented=true;}},{width:100,height:100});
+popupEvents["content-bounds-updated"]({preventDefault(){prevented=true;}},{x:-240,y:315,width:100,height:100});
 assert.equal(prevented,true);
-assert.deepEqual(size,[58,58]);
+assert.deepEqual(size,{x:-240,y:315,width:58,height:58});
 popupEvents["content-bounds-updated"]({preventDefault(){assert.fail("Full window must be resizable");}},{width:340,height:320});
 assert.equal(allowed(popup,"media",{isMainFrame:true,mediaTypes:["audio"]}),true);
 assert.equal(allowed(popup,"media",{isMainFrame:true,mediaTypes:["video"]}),false);

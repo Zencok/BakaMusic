@@ -2,6 +2,8 @@ import { createPortal } from "react-dom";
 import { appWindowUtil } from "@shared/utils/renderer";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import { useEffect, useRef, useState } from "react";
+import { getGlobalContext } from "@/shared/global-context/renderer";
+import { toast } from "react-toastify";
 import Base from "../Base";
 import "./index.scss";
 import SvgAsset from "@/renderer/components/SvgAsset";
@@ -11,7 +13,6 @@ import trackPlayer from "@renderer/core/track-player";
 import MusicSheet from "@renderer/core/music-sheet";
 import {
     cancelRecognizeSystemAudio,
-    prepareRecognizeMatchForPlayback,
     recognizeSystemAudio,
     recognitionProviders,
     recognitionSeconds,
@@ -34,15 +35,63 @@ function useRecognitionWindow() {
         for (const style of document.querySelectorAll("style, link[rel=stylesheet]")) {
             child.document.head.appendChild(style.cloneNode(true));
         }
+        const theme = document.getElementById("themepack-node");
+        const copy = child.document.getElementById("themepack-node");
+        const syncTheme = () => {
+            for (const key of ["themeSpec", "themeScheme", "themeSource", "uiStyle"]) {
+                const value = document.documentElement.dataset[key];
+                if (value) child.document.documentElement.dataset[key] = value;
+                else delete child.document.documentElement.dataset[key];
+            }
+            if (theme && copy && copy.textContent !== theme.textContent) copy.textContent = theme.textContent;
+        };
+        const observer = new MutationObserver(syncTheme);
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: [
+            "data-theme-spec", "data-theme-scheme", "data-theme-source", "data-ui-style",
+        ] });
+        if (theme) observer.observe(theme, { childList: true, characterData: true, subtree: true });
+        syncTheme();
+        child.document.documentElement.classList.add("recognition-popup");
         child.document.body.style.cssText = "margin:0;background:transparent;overflow:hidden";
         child.document.documentElement.style.cssText = "background:transparent";
         child.addEventListener("pagehide", hideModal);
         return () => {
+            observer.disconnect();
             child.removeEventListener("pagehide", hideModal);
             if (!child.closed) child.close();
         };
     }, []);
     return popup;
+}
+
+function RecognitionBall({ popup, expand }: { popup: Window; expand: () => void }) {
+    const { t } = useTranslation();
+    const drag = useRef({ x: 0, y: 0, left: 0, top: 0, moved: false });
+    return (
+        <button type="button" className="recognition-ball" title={t("song_recognition.title")}
+            onPointerDown={event => {
+                if (!event.isPrimary || event.button !== 0) return;
+                drag.current = { x: event.screenX, y: event.screenY, left: popup.screenX, top: popup.screenY, moved: false };
+                event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={event => {
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                const start = drag.current;
+                const dx = event.screenX - start.x;
+                const dy = event.screenY - start.y;
+                if (!start.moved && Math.hypot(dx, dy) < 4) return;
+                start.moved = true;
+                popup.moveTo(start.left + dx, start.top + dy);
+            }}
+            onPointerUp={event => {
+                if (event.isPrimary && event.button === 0 && !drag.current.moved) expand();
+            }}
+            onClick={event => {
+                if (!event.detail) expand();
+            }}>
+            <SvgAsset iconName="song-recognition" size={28} />
+        </button>
+    );
 }
 
 export default function SongRecognition() {
@@ -51,12 +100,11 @@ export default function SongRecognition() {
     const [seconds, setSeconds] = useState(0);
     const [matches, setMatches] = useState<RecognizeMatch[]>([]);
     const [error, setError] = useState("");
-    const [preparingMatchKey, setPreparingMatchKey] = useState<string | null>(null);
     const [, setFavoriteTick] = useState(0);
     const operation = useRef(0);
     const available = recognitionProviders();
     const [preferred, setSelected] = useState(localStorage.getItem("recognition.source"));
-    const [source, setSource] = useState<"mic" | "system">("mic");
+    const [source, setSource] = useState<"mic" | "system">(getGlobalContext().platform === "win32" ? "system" : "mic");
     const [folded, setFolded] = useState(false);
     const [level, setLevel] = useState(0);
     const active = available.find(item => item.id === preferred) ?? available[0];
@@ -71,17 +119,19 @@ export default function SongRecognition() {
     const popup = useRecognitionWindow();
     useEffect(() => {
         if (!popup) return;
-        const element = popup.document.body.firstElementChild;
+        const element = popup.document.querySelector(folded ? ".recognition-ball" : ".modal--song-recognition-container");
         if (!element) return;
-        const resize = () => popup.resizeTo(folded ? 58 : 340, folded ? 58 : Math.ceil(element.getBoundingClientRect().height));
+        const resize = () => {
+            const width = folded ? 58 : 340;
+            const height = folded ? 58 : Math.ceil(element.getBoundingClientRect().height);
+            if (height && (popup.innerWidth !== width || popup.innerHeight !== height)) popup.resizeTo(width, height);
+        };
         // Observe in the portal's own document even when the main window is hidden.
         const observer = new (popup as Window & typeof globalThis).ResizeObserver(resize);
         observer.observe(element);
         resize();
-        element.addEventListener("animationend", resize);
         return () => {
             observer.disconnect();
-            element.removeEventListener("animationend", resize);
         };
     }, [popup, folded]);
     function reset() {
@@ -97,7 +147,6 @@ export default function SongRecognition() {
             return;
         }
         const currentOperation = ++operation.current;
-        setPreparingMatchKey(null);
         setMatches([]);
         setError("");
         setSeconds(0);
@@ -108,6 +157,11 @@ export default function SongRecognition() {
             const result = await recognizeSystemAudio({
                 id: active.id, source: mode, keepAlive: true,
                 devices: popup?.navigator?.mediaDevices,
+                onMatches(candidates) {
+                    if (currentOperation !== operation.current) return;
+                    setMatches(candidates);
+                    setStatus("success");
+                },
                 progress(elapsed, peak) {
                     if (currentOperation !== operation.current) return;
                     setLevel(peak);
@@ -138,30 +192,17 @@ export default function SongRecognition() {
     }
 
     async function playMatch(match: RecognizeMatch, open = false) {
-        const matchKey = JSON.stringify([match.platform, match.musicItem.id]);
-        if (preparingMatchKey) return;
-        const currentOperation = operation.current;
-        setPreparingMatchKey(matchKey);
+        // playMusic sets the active track before its first network wait.
+        const playback = trackPlayer.playMusic(match.musicItem);
+        if (open) {
+            appWindowUtil.showMainWindow();
+            musicDetailShownStore.setValue(true);
+            hideModal();
+        }
         try {
-            const preparedMatch = await prepareRecognizeMatchForPlayback(match);
-            if (currentOperation !== operation.current) return;
-            setMatches((currentMatches) => currentMatches.map((item) =>
-                JSON.stringify([item.platform, item.musicItem.id]) === matchKey
-                    ? preparedMatch
-                    : item,
-            ));
-            await trackPlayer.playMusic(preparedMatch.musicItem);
-            if (currentOperation === operation.current && open) {
-                appWindowUtil.showMainWindow();
-                musicDetailShownStore.setValue(true);
-                hideModal();
-            }
+            await playback;
         } catch (reason) {
-            if (currentOperation !== operation.current) return;
-            setError(reason instanceof Error ? reason.message : t("song_recognition.failed"));
-            setStatus("failed");
-        } finally {
-            if (currentOperation === operation.current) setPreparingMatchKey(null);
+            toast.error(reason instanceof Error ? reason.message : t("song_recognition.failed"));
         }
     }
 
@@ -175,28 +216,16 @@ export default function SongRecognition() {
     }
 
     if (popup === undefined) return null;
-    const content = folded ? (
-        <button type="button" className="recognition-ball" title={t("song_recognition.title")} onClick={() => setFolded(false)}>
-            <SvgAsset iconName="song-recognition" size={28} />
-        </button>
+    const content = folded && popup ? (
+        <RecognitionBall popup={popup} expand={() => setFolded(false)} />
     ) : (
         <div className="modal--song-recognition-container">
             <header>
+                <SvgAsset iconName="song-recognition" size={19} />
                 <strong>{t("song_recognition.title")}</strong>
                 {popup && <button type="button" title={t("song_recognition.fold")} onClick={() => setFolded(true)}>−</button>}
-                <button type="button" title={t("song_recognition.close")} onClick={() => hideModal()}>×</button>
+                <button type="button" title={t("song_recognition.close")} onClick={() => hideModal()}><SvgAsset iconName="x-mark" size={17} /></button>
             </header>
-            <div className="audio-modes">
-                <button type="button" disabled={busy} aria-pressed={source === "mic"} onClick={() => {
-                    releaseRecognitionStream();
-                    reset();
-                    setSource("mic");
-                }}>{t("song_recognition.mic")}</button>
-                <button type="button" disabled={busy} aria-pressed={source === "system"} onClick={() => {
-                    setSource("system");
-                    void startRecognition("system");
-                }}>{t("song_recognition.system")}</button>
-            </div>
             <div className="platforms">
                 {available.map(plugin => <button type="button" key={plugin.id} disabled={busy}
                     aria-pressed={plugin.id === selected} title={plugin.name}
@@ -207,19 +236,32 @@ export default function SongRecognition() {
                     {t("song_recognition." + plugin.id.split(".").pop())}
                 </button>)}
             </div>
-            <button type="button" className="recognize" disabled={!active}
-                title={t(busy ? "song_recognition.stop" : "song_recognition.start")}
-                style={{ transform: busy ? `scale(${1 + Math.min(level, .8) * .12})` : undefined }}
-                onClick={() => busy ? stopRecognition() : void startRecognition()}>
-                <SvgAsset iconName={status === "recognizing" ? "rolling-1s" : "song-recognition"} size={30} />
-            </button>
-            <div className="status" role="status">
-                {!active ? t("song_recognition.no_plugin")
-                    : status === "recording" ? t("song_recognition.listening", { seconds, max: duration })
-                        : status === "recognizing" ? t("song_recognition.recognizing")
-                            : status === "failed" ? error
-                                : status === "success" ? t("song_recognition.result_count", { count: matches.length })
-                                    : t(source === "mic" ? "song_recognition.hint" : "song_recognition.help")}
+            <div className="recognition-control">
+                <button type="button" className="recognize" disabled={!active}
+                    title={t(busy ? "song_recognition.stop" : "song_recognition.start")}
+                    style={{ transform: busy ? `scale(${1 + Math.min(level, .8) * .12})` : undefined }}
+                    onClick={() => busy ? stopRecognition() : void startRecognition()}>
+                    <SvgAsset iconName={status === "recognizing" ? "rolling-1s" : "song-recognition"} size={42} />
+                </button>
+                <div className="status" role="status">
+                    {!active ? t("song_recognition.no_plugin")
+                        : status === "recording" ? t("song_recognition.listening", { seconds, max: duration })
+                            : status === "recognizing" ? t("song_recognition.recognizing")
+                                : status === "failed" ? error
+                                    : status === "success" ? t("song_recognition.result_count", { count: matches.length })
+                                        : t(source === "mic" ? "song_recognition.hint" : "song_recognition.help")}
+                </div>
+            </div>
+            <div className="audio-modes">
+                <button type="button" disabled={busy} aria-pressed={source === "mic"} onClick={() => {
+                    releaseRecognitionStream();
+                    reset();
+                    setSource("mic");
+                }}>{t("song_recognition.mic")}</button>
+                <button type="button" disabled={busy} aria-pressed={source === "system"} onClick={() => {
+                    setSource("system");
+                    reset();
+                }}>{t("song_recognition.system")}</button>
             </div>
             {status === "success" && (
                 <div className="song-recognition-results">
@@ -227,10 +269,9 @@ export default function SongRecognition() {
                         {matches.map((match, index) => {
                             const favorite = MusicSheet.frontend.isFavoriteMusic(match.musicItem);
                             const matchKey = JSON.stringify([match.platform, match.musicItem.id]);
-                            const preparing = preparingMatchKey === matchKey;
                             return (
-                                <li key={`${JSON.stringify([match.platform, match.musicItem.id])}-${index}`}>
-                                    <button type="button" className="result-play" title={t("song_recognition.play")} disabled={preparingMatchKey !== null} onClick={() => void playMatch(match)}>
+                                <li key={`${matchKey}-${index}`}>
+                                    <button type="button" className="result-play" title={t("song_recognition.play")} onClick={() => void playMatch(match)}>
                                         <div className="song-recognition-cover">
                                             {match.musicItem.artwork
                                                 ? <img src={match.musicItem.artwork} alt="" referrerPolicy="no-referrer"></img>
@@ -243,8 +284,8 @@ export default function SongRecognition() {
                                         </div>
                                     </button>
                                     <div className="song-recognition-actions">
-                                        <button type="button" disabled={preparingMatchKey !== null} title={t("song_recognition.open")} onClick={() => void playMatch(match, true)}>
-                                            {preparing ? "…" : "↗"}
+                                        <button type="button" title={t("song_recognition.open")} onClick={() => void playMatch(match, true)}>
+                                            ↗
                                         </button>
                                         <button type="button" className={favorite ? "is-favorite" : ""} title={favorite ? t("song_recognition.unfavorite") : t("song_recognition.favorite")} aria-label={favorite ? t("song_recognition.unfavorite") : t("song_recognition.favorite")} onClick={() => void toggleFavorite(match)}>
                                             <SvgAsset iconName="heart" size={16}></SvgAsset>

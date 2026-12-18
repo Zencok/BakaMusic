@@ -44,13 +44,25 @@ media:{resolve:()=>({url:"${origin}/native-audio.wav",headers:{"x-bakamusic-smok
             try {
                 await child.send("Page.bringToFront");
                 await child.waitForState('document.querySelectorAll(".platforms button").length',2,"two sources");
-                assert.equal(await child.evaluate('document.querySelector(".audio-modes button").getAttribute("aria-pressed")'),"true");
+                assert.equal(await child.evaluate('document.querySelector(".audio-modes button:last-child").getAttribute("aria-pressed")'),"true");
                 assert.equal(await child.evaluate('document.querySelector(".recognize").disabled'),false);
                 await child.evaluate('document.querySelector("header button").click()');
                 await child.waitForState('!!document.querySelector(".recognition-ball")',true,"collapse");
                 await child.waitForState('innerWidth <= 60 && innerHeight <= 60', true, "compact window");
-                await child.evaluate('document.querySelector(".recognition-ball").click()');
+                const before = await child.evaluate("screenX");
+                await child.send("Input.dispatchMouseEvent", { type:"mousePressed", x:25, y:25, button:"left", buttons:1, clickCount:1 });
+                await child.send("Input.dispatchMouseEvent", { type:"mouseMoved", x:48, y:25, button:"left", buttons:1 });
+                await child.waitForState("screenX !== " + before, true, "ball drag");
+                await child.send("Input.dispatchMouseEvent", { type:"mouseReleased", x:25, y:25, button:"left", clickCount:1 });
+                await child.send("Input.dispatchMouseEvent", { type:"mousePressed", x:29, y:29, button:"left", buttons:1, clickCount:1 });
+                await child.send("Input.dispatchMouseEvent", { type:"mouseReleased", x:29, y:29, button:"left", clickCount:1 });
                 await child.waitForState('!!document.querySelector(".recognize")',true,"restore");
+                await child.waitForState("innerWidth === 340", true, "restored card width");
+                assert.equal(await child.evaluate(`(() => {
+                    const rect = document.querySelector(".recognize").getBoundingClientRect();
+                    const bg = getComputedStyle(document.querySelector(".modal--song-recognition-container")).backgroundColor;
+                    return Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1 && bg.startsWith("rgb(");
+                })()`), true, "opaque centered recognition card");
                 // Verify real permission and loopback track, then substitute a
                 // deterministic local oscillator so silent CI machines can match.
                 await child.evaluate(`(() => {
@@ -75,7 +87,7 @@ media:{resolve:()=>({url:"${origin}/native-audio.wav",headers:{"x-bakamusic-smok
                 for (const id of ["kg","wy"]) {
                     await child.evaluate(`document.querySelector('.platforms button[title="Smoke ${id}"]').click()`);
                     const click = await child.send("Runtime.evaluate", {
-                        expression: 'document.querySelector(".audio-modes button:last-child").click()', userGesture:true,
+                        expression: 'document.querySelector(".recognize").click()', userGesture:true,
                     });
                     assert.ok(!click.exceptionDetails);
                     await child.waitForState(`(() => {

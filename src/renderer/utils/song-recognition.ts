@@ -1,14 +1,7 @@
 import PluginManager from "@shared/plugin-manager/renderer";
 import logger from "@shared/logger/renderer";
-import AppConfig from "@shared/app-config/renderer";
 import { i18n } from "@shared/i18n/renderer";
-import { getQualityOrder } from "@/common/media-util";
-import {
-    bindMediaToPlugin,
-    cachePrefetchedMediaSource,
-    getMediaPluginDelegate,
-    getPrefetchedMediaSourceRevision,
-} from "@renderer/core/track-player/plugin-media";
+import { bindMediaToPlugin } from "@renderer/core/track-player/plugin-media";
 
 const durations = new Map([["cc.baka.qq", 6], ["cc.baka.kg", 3], ["cc.baka.kw", 3], ["cc.baka.wy", 3]]);
 export function recognitionProviders() {
@@ -25,7 +18,6 @@ export interface RecognizeMatch {
     musicItem: IMusic.IMusicItem;
     confidence: number;
     platform: string;
-    hydrated?: boolean;
 }
 
 interface CaptureOptions {
@@ -33,6 +25,7 @@ interface CaptureOptions {
     source: "system" | "mic";
     devices?: MediaDevices;
     keepAlive?: boolean;
+    onMatches?: (matches: RecognizeMatch[]) => void;
     progress?: (seconds: number, level: number) => void;
 }
 
@@ -209,7 +202,6 @@ async function hydrateRecognizeMatch(
     plugin: IPlugin.IPluginDelegate,
     assertCurrent: () => void,
 ): Promise<RecognizeMatch> {
-    const revision = getPrefetchedMediaSourceRevision();
     let musicItem = match.musicItem;
     try {
         const musicInfo = await PluginManager.invoke(plugin, "entities.get", { entity: musicItem });
@@ -239,57 +231,7 @@ async function hydrateRecognizeMatch(
         );
     }
 
-    // Resolve the same quality order used by TrackPlayer. The first valid
-    // source is cached for the play button, avoiding a second vkey request.
-    const defaultQuality = AppConfig.getConfig("playMusic.defaultQuality") ?? "128k";
-    const fallbackMode = AppConfig.getConfig("playMusic.whenQualityMissing") ?? "lower";
-    const qualityOrder = PluginManager.filterMediaQualityOrder(
-        musicItem,
-        getQualityOrder(defaultQuality, fallbackMode),
-    );
-    let hydrated = false;
-    for (const quality of qualityOrder.length ? qualityOrder : [defaultQuality]) {
-        assertCurrent();
-        if (revision !== getPrefetchedMediaSourceRevision()) return { ...match, hydrated: false };
-        try {
-            const mediaSource = await PluginManager.invoke(plugin, "media.resolve", { entity: musicItem, quality: quality });
-            assertCurrent();
-            if (mediaSource?.url) {
-                hydrated = true;
-                cachePrefetchedMediaSource(musicItem, quality, mediaSource, revision);
-                break;
-            }
-        } catch (error) {
-            assertCurrent();
-            logger.logError(
-                `[Recognize] ${plugin.platform} ${quality} source failed`,
-                error instanceof Error ? error : new Error(String(error)),
-            );
-        }
-    }
-
-    return {
-        ...match,
-        musicItem,
-        platform: plugin.platform,
-        hydrated: hydrated && revision === getPrefetchedMediaSourceRevision(),
-    };
-}
-
-/** Fetch full quality metadata and pre-resolve a source for the selected row. */
-export async function prepareRecognizeMatchForPlayback(
-    match: RecognizeMatch,
-    assertCurrent: () => void = createRecognitionGuard(),
-): Promise<RecognizeMatch> {
-    assertCurrent();
-    if (match.hydrated) {
-        return match;
-    }
-    const delegate = getMediaPluginDelegate(match.musicItem);
-    const resolvedPlugin = PluginManager.getPluginByHash(delegate.id ?? delegate.hash ?? match.platform);
-    return resolvedPlugin
-        ? hydrateRecognizeMatch(match, resolvedPlugin, assertCurrent)
-        : match;
+    return { ...match, musicItem };
 }
 
 export async function recognizeSystemAudio(options?: CaptureOptions): Promise<RecognizeMatch[]> {
@@ -330,13 +272,11 @@ export async function recognizeSystemAudio(options?: CaptureOptions): Promise<Re
         return [];
     }
 
-    // Resolve metadata and a playable source only for the highest-confidence
-    // match.  Recognition can return many near-duplicates; resolving every
-    // row at once causes a burst of short-lived URL requests and noisy plugin
-    // errors.  Remaining rows are hydrated lazily when the user selects one.
+    // Only TrackPlayer should resolve URLs and decide when to retry.
     assertCurrent();
-    const bestMatch = orderedMatches[0];
-    const hydratedBest = await prepareRecognizeMatchForPlayback(bestMatch, assertCurrent);
+    options?.onMatches?.(orderedMatches);
+    assertCurrent();
+    const hydratedBest = await hydrateRecognizeMatch(orderedMatches[0], plugin, assertCurrent);
     assertCurrent();
     return [hydratedBest, ...orderedMatches.slice(1)];
 }

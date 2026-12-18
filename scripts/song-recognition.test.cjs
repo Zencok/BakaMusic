@@ -21,7 +21,7 @@ async function flush() {
 }
 
 // The browser devices and preload transport are mocked; selection, V2 facade,
-// result binding, quality fallback and the playback source cache are production code.
+// result binding and metadata enrichment are production code.
 function harness(options = {}) {
     const timers = new Map();
     const contexts = [];
@@ -208,14 +208,8 @@ test("sends 8kHz mono signed PCM through V2 and preserves typed canonical identi
     assert.equal(matches[0].musicItem.platform, provider.id);
     assert.equal(matches[0].musicItem.title, "Full title");
     assert.equal(h.bindings.getMediaPluginDelegate(matches[0].musicItem).id, provider.id);
-    assert.equal(matches[0].hydrated, true);
-    assert.equal(matches[1].hydrated, undefined);
-    assert.equal(h.requests.filter(request => request.capability === "entities.get").length, 1);
-    assert.equal(h.bindings.getPrefetchedMediaSource(matches[0].musicItem, ["320k"]).mediaSource.url, "https://example.test/audio");
-    await h.recognition.prepareRecognizeMatchForPlayback(matches[0]);
-    assert.equal(h.requests.length, 3, "prepared matches reuse the prefetched source");
-    await h.recognition.prepareRecognizeMatchForPlayback(matches[1]);
-    assert.equal(h.requests.length, 5, "other candidates hydrate lazily");
+    assert.equal(matches[1].musicItem.title, "String");
+    assert.deepEqual(h.requests.map(r => r.capability), ["recognition.identify", "entities.get"]);
 });
 
 test("cancellation during recognition propagates without invoking another provider", async () => {
@@ -274,7 +268,7 @@ test("only the selected source is hydrated", async () => {
     const matches = await pending;
     assert.equal(matches.length, 1);
     assert.equal(matches[0].musicItem.id, "track");
-    assert.equal(matches[0].hydrated, true);
+    assert.equal(h.requests.length, 2);
     assert.equal(h.errors.length, 0);
 });
 
@@ -305,57 +299,29 @@ test("cancelled metadata hydration cannot resolve or cache a playback source", a
     const metadata = deferred();
     const h = harness({ operation: async (_delegate, capability) => capability === "recognition.identify"
         ? { candidates: [{ id: "track", title: "Track" }] } : metadata.promise });
-    const pending = h.recognition.recognizeSystemAudio();
+    let early;
+    const pending = h.recognition.recognizeSystemAudio({
+        id: provider.id, source: "system", onMatches: matches => { early = matches; },
+    });
     const rejected = assert.rejects(pending, error => error.message === h.recognition.RECOGNIZE_CANCELLED);
     await h.finishCapture();
+    assert.equal(early[0].musicItem.title, "Track");
     h.recognition.cancelRecognizeSystemAudio();
     metadata.resolve({ title: "Metadata" });
     await rejected;
     assert.deepEqual(h.requests.map(request => request.capability), ["recognition.identify", "entities.get"]);
 });
 
-test("cancelled or invalidated source hydration cannot populate playback cache", async () => {
-    for (const cancel of [true, false]) {
-        const source = deferred();
-        const item = { id: "track", title: "Track", platform: provider.id };
-        const h = harness({ operation: async (_delegate, capability) => capability === "recognition.identify"
-            ? { candidates: [item] } : capability === "entities.get" ? item : source.promise });
-        const pending = h.recognition.recognizeSystemAudio();
-        const result = cancel ? assert.rejects(pending, error => error.message === h.recognition.RECOGNIZE_CANCELLED) : pending;
-        await h.finishCapture();
-        if (cancel) h.recognition.cancelRecognizeSystemAudio();
-        else h.bindings.invalidatePrefetchedMediaSources();
-        source.resolve({ url: "https://example.test/stale" });
-        const matches = await result;
-        if (!cancel) assert.equal(matches[0].hydrated, false);
-        assert.equal(h.bindings.getPrefetchedMediaSource(h.bindings.bindMediaToPlugin(item, provider), ["320k"]), null);
-    }
-});
-
-test("unsuccessful hydration remains retryable and quality fallback shares playback order", async () => {
-    const h = harness();
-    const item = { musicItem: h.bindings.bindMediaToPlugin({ id: "track", title: "Track", platform: provider.id }, provider), platform: provider.id, confidence: 1 };
-    h.setOperation(async (_delegate, capability) => capability === "entities.get" ? null : null);
-    const first = await h.recognition.prepareRecognizeMatchForPlayback(item);
-    assert.equal(first.hydrated, false);
-    h.requests.length = 0;
-    h.setOperation(async (_delegate, capability, request) => capability === "media.resolve" && request.quality === "128k" ? { url: "https://example.test/fallback" } : null);
-    const next = await h.recognition.prepareRecognizeMatchForPlayback(first);
-    assert.equal(next.hydrated, true);
-    assert.deepEqual(h.requests.filter(request => request.capability === "media.resolve").map(request => request.request.quality), ["320k", "192k", "128k"]);
-    assert.equal(h.bindings.getPrefetchedMediaSource(next.musicItem, ["320k", "192k", "128k"]).quality, "128k");
-});
-
-test("lazy playback hydration is also invalidated when recognition is cancelled", async () => {
-    const metadata = deferred();
-    const h = harness({ operation: () => metadata.promise });
-    const match = { musicItem: h.bindings.bindMediaToPlugin({ id: "track", platform: provider.id, title: "Track" }, provider), platform: provider.id, confidence: 1 };
-    const pending = h.recognition.prepareRecognizeMatchForPlayback(match);
-    const rejected = assert.rejects(pending, error => error.message === h.recognition.RECOGNIZE_CANCELLED);
-    h.recognition.cancelRecognizeSystemAudio();
-    metadata.resolve(match.musicItem);
-    await rejected;
-    assert.equal(h.requests.length, 1);
+test("metadata failure preserves the candidate without probing playback qualities", async () => {
+    const h = harness({ operation: async (_delegate, capability) => {
+        if (capability === "recognition.identify") return { candidates: [{ id: "track", title: "Track" }] };
+        throw new Error("Unavailable");
+    } });
+    const pending = h.recognition.recognizeSystemAudio();
+    await h.finishCapture();
+    assert.equal((await pending)[0].musicItem.title, "Track");
+    assert.deepEqual(h.requests.map(r => r.capability), ["recognition.identify", "entities.get"]);
+    assert.equal(h.errors.length, 1);
 });
 
 // Execute the modal's production hook setup and handlers with controlled hooks.
@@ -371,7 +337,8 @@ function modalHarness() {
     const states = [];
     const operation = { current: 0 };
     const recognitions = [];
-    const preparations = [];
+    const playback = deferred();
+    const events = [];
     const played = [];
     let hidden = 0;
     let stateIndex;
@@ -393,17 +360,19 @@ function modalHarness() {
         useRecognitionWindow: () => ({}),
         window: {},
         localStorage: { getItem: () => null, setItem() {} },
-        recognizeSystemAudio() { const pending = deferred(); recognitions.push(pending); return pending.promise; },
-        prepareRecognizeMatchForPlayback() { const pending = deferred(); preparations.push(pending); return pending.promise; },
+        getGlobalContext: () => ({ platform: "win32" }),
+        appWindowUtil: { showMainWindow() { events.push("show"); } },
+        musicDetailShownStore: { setValue(value) { events.push(value); } },
+        recognizeSystemAudio(options) { const pending = { ...deferred(), options }; recognitions.push(pending); return pending.promise; },
         cancelRecognizeSystemAudio() {},
         RECOGNIZE_CANCELLED: "cancelled",
         RECOGNIZE_MAX_SECONDS: 10,
-        trackPlayer: { async playMusic(item) { played.push(item); } },
+        trackPlayer: { playMusic(item) { played.push(item); return playback.promise; } },
         hideModal() { hidden++; },
     };
     const render = new Function(...Object.keys(scope), code + "\nreturn render;")(...Object.values(scope));
     return {
-        states, recognitions, preparations, played,
+        states, recognitions, playback, events, played,
         render() { stateIndex = 0; return render(); },
         unmount() { unmount(); },
         get hidden() { return hidden; },
@@ -434,21 +403,23 @@ test("modal ignores stale recognition completion after cancel, restart and unmou
     assert.equal(h.states[3], "");
 });
 
-test("modal ignores stale lazy playback hydration after a new recognition starts", async () => {
+test("Windows shows candidates and opens the player without waiting for prefetch or playback", async () => {
     const h = modalHarness();
-    const modal = h.render();
+    const recognition = h.render().startRecognition();
     const match = { platform: provider.id, musicItem: { id: "track", title: "Track" } };
-    const playback = modal.playMatch(match);
-    const recognition = modal.startRecognition();
-    h.preparations[0].resolve(match);
-    await playback;
-    assert.deepEqual(h.played, []);
-    assert.equal(h.hidden, 0);
-    assert.equal(h.states[4], null, "an old preparation must not reset the current operation");
-    h.recognitions[0].resolve([]);
-    await recognition;
-    assert.equal(h.states[0], "failed");
-    assert.equal(h.states[3], "song_recognition.no_result");
+    const request = h.recognitions[0];
+    assert.equal(request.options.source, "system");
+    request.options.onMatches([match]);
+    assert.equal(h.states[0], "success");
+    const playing = h.render().playMatch(match, true);
+    assert.deepEqual(h.played, [match.musicItem]);
+    assert.deepEqual(h.events, ["show", true]);
+    assert.equal(h.hidden, 1);
+    h.unmount();
+    request.reject(new Error("cancelled"));
+    h.playback.resolve();
+    await Promise.all([recognition, playing]);
+    assert.equal(h.states[0], "success");
 });
 
 test("QQ microphone uses exactly six seconds, trimming the last block", async () => {
