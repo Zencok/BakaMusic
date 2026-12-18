@@ -122,7 +122,7 @@
 
   // Surface / glass tokens: document/styles/ui-styles.scss (+ flat overrides)
 
-  font-size: 13px;
+  font-size: var(--fontSize, 13px);
   color: var(--textColor);
 }
 

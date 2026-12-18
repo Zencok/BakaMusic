@@ -1,3 +1,5 @@
+import { useNavigate } from "react-router-dom";
+import SvgAsset from "@/renderer/components/SvgAsset";
 import CheckBoxSettingItem from "../../components/CheckBoxSettingItem";
 import SettingGroup from "../../components/SettingGroup";
 import useAppConfig from "@/hooks/useAppConfig";
@@ -5,11 +7,27 @@ import { useTranslation } from "react-i18next";
 import SourcePrioritySetting from "../../components/SourcePrioritySetting";
 
 export default function Plugin() {
+    const navigate = useNavigate();
     const { t } = useTranslation();
     const enableFallback = useAppConfig("plugin.enableSourceFallback") ?? true;
 
     return (
         <div className="setting-view--plugin-container">
+            <SettingGroup title={t("side_bar.plugin_management")}>
+                <div className="setting-row setting-action-row">
+                    <div className="setting-action-hint">
+                        {t("settings.group.plugin_management_hint")}
+                    </div>
+                    <button
+                        type="button"
+                        className="setting-plugin-manager"
+                        onClick={() => navigate("/main/plugin-manager-view")}
+                    >
+                        <SvgAsset iconName="code-bracket-square" />
+                        {t("settings.group.open_plugin_manager")}
+                    </button>
+                </div>
+            </SettingGroup>
             <SettingGroup
                 title={t("settings.group.plugin_updates")}
                 description={t("settings.group.plugin_updates_desc")}

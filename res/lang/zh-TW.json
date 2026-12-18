@@ -756,6 +756,8 @@
             "ui_style_glass_desc": "半透明毛玻璃，柔和光影層次",
             "ui_style_flat_desc": "乾淨扁平分區，清晰俐落",
             "detail_auto_hide_music_bar": "進入播放詳情頁時自動隱藏底欄（懸停顯示）",
+            "ui_font_size": "介面字級",
+            "default_font_size": "{{size}}（預設）",
             "classic_amll_playback_detail": "使用 AMLL 風格播放詳情頁"
         },
         "play_music": {
@@ -948,7 +950,7 @@
         },
         "group": {
             "interface": "介面",
-            "interface_desc": "風格與語言等日常可見選項",
+            "interface_desc": "調整介面字級，立即查看歌單、側邊欄和選單的文字大小。",
             "window": "視窗與系統",
             "window_desc": "關閉行為、工作列與啟動更新檢測",
             "lists": "列表與搜尋",
@@ -981,6 +983,8 @@
             "proxy_desc": "HTTP 代理主機與認證",
             "cache": "本機快取",
             "cache_desc": "清理應用快取以釋放空間",
+            "plugin_management_hint": "安裝、更新或停用插件。也可以點選側邊欄「探索」右側的程式碼圖示，直接開啟插件管理。",
+            "open_plugin_manager": "開啟插件管理",
             "plugin_updates": "插件更新",
             "plugin_updates_desc": "啟動時更新與安裝校驗",
             "plugin_source_priority": "音源換源",

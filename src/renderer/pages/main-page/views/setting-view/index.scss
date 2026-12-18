@@ -464,6 +464,31 @@
     align-items: center;
   }
 
+  & .setting-plugin-manager {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--settingControlBorder);
+    border-radius: var(--settingControlRadius);
+    background: var(--settingControlSurface);
+    color: var(--settingTextPrimary);
+    font: inherit;
+    font-weight: 620;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:hover, &:focus-visible {
+      border-color: var(--settingControlBorderActive);
+      background: color-mix(in srgb, var(--primaryColor) 12%, var(--backgroundColor));
+    }
+
+    svg {
+      width: 1.2rem;
+      height: 1.2rem;
+    }
+  }
+
   & .setting-action-hint {
     color: var(--settingTextMuted);
     font-size: 0.84rem;

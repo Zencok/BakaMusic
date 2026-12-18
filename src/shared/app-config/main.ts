@@ -11,6 +11,7 @@ import { toError } from "@/common/error-util";
 import {
     createChangedConfigPatch,
     createResetConfigUpdate,
+    normalizeUiFontSize,
     IAppConfigUpdate,
 } from "@shared/app-config/config-utils";
 import {
@@ -31,6 +32,7 @@ const rendererWritableConfigKeys = new Set<keyof IAppConfig>([
     "normal.taskbarThumb",
     "normal.musicListColumnsShown",
     "normal.language",
+    "normal.uiFontSize",
     "normal.uiStyle",
     "normal.detailAutoHideMusicBar",
     "normal.classicAmllPlaybackDetail",
@@ -243,6 +245,12 @@ function validateRendererConfigValue(key: keyof IAppConfig, value: unknown) {
     if (enumValues) {
         if (typeof value !== "string" || !enumValues.has(value)) {
             throw new Error(`${key} is outside its enum`);
+        }
+        return;
+    }
+    if (key === "normal.uiFontSize") {
+        if (normalizeUiFontSize(value) !== value) {
+            throw new Error("Unsupported interface font size");
         }
         return;
     }

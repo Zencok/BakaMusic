@@ -1,5 +1,6 @@
 import { defaultFont } from "@/common/constant";
 import { IAppConfig } from "@/types/app-config";
+import { DEFAULT_UI_FONT_SIZE } from "./config-utils";
 
 const _defaultAppConfig: IAppConfig =  {
     "$schema-version": 1,
@@ -53,6 +54,7 @@ const _defaultAppConfig: IAppConfig =  {
     "backup.resumeBehavior": "overwrite",
     "localMusic.watchDir": [],
     "normal.language": "system",
+    "normal.uiFontSize": DEFAULT_UI_FONT_SIZE,
     "normal.uiStyle": "glass",
     "normal.detailAutoHideMusicBar": false,
     "normal.classicAmllPlaybackDetail": false,

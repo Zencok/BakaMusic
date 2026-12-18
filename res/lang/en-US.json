@@ -756,6 +756,8 @@
             "ui_style_glass_desc": "Frosted glass with soft layered depth",
             "ui_style_flat_desc": "Clean flat layout with clear structure",
             "detail_auto_hide_music_bar": "Auto-hide the music bar on the detail page (show on hover)",
+            "ui_font_size": "Interface text size",
+            "default_font_size": "{{size}} (default)",
             "classic_amll_playback_detail": "Use the AMLL-style playback detail page"
         },
         "play_music": {
@@ -948,7 +950,7 @@
         },
         "group": {
             "interface": "Interface",
-            "interface_desc": "Style and language you see every day",
+            "interface_desc": "Change the text size to see how it looks in playlists, menus and the sidebar.",
             "window": "Window & system",
             "window_desc": "Close behavior, taskbar and update checks",
             "lists": "Lists & search",
@@ -981,6 +983,8 @@
             "proxy_desc": "HTTP proxy host and credentials",
             "cache": "Local cache",
             "cache_desc": "Clear app cache to free space",
+            "plugin_management_hint": "Install, update or disable plugins. You can also click the code icon next to Discover in the sidebar.",
+            "open_plugin_manager": "Manage plugins",
             "plugin_updates": "Plugin updates",
             "plugin_updates_desc": "Startup updates and install checks",
             "plugin_source_priority": "Source fallback",

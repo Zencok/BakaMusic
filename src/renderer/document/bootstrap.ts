@@ -3,6 +3,7 @@ import MusicSheet from "../core/music-sheet";
 import trackPlayer from "../core/track-player";
 import { setAutoFreeze } from "immer";
 import Downloader from "../core/downloader";
+import { normalizeUiFontSize } from "@shared/app-config/config-utils";
 import AppConfig from "@shared/app-config/renderer";
 import { i18n, setupI18n } from "@/shared/i18n/renderer";
 import ThemePack from "@/shared/themepack/renderer";
@@ -26,15 +27,23 @@ import { replayCompletedPluginMigrations } from "@renderer/core/plugin-migration
 
 setAutoFreeze(false);
 
+function applyUiFontSize(value: unknown) {
+    document.documentElement.style.setProperty("--fontSize", `${normalizeUiFontSize(value)}px`);
+}
+
 export default async function () {
     setupKeyboardAccessibility();
     await Promise.all([
         AppConfig.setup(),
         PluginManager.setup(),
     ]);
+    applyUiFontSize(AppConfig.getConfig("normal.uiFontSize"));
     // Apply UI style as early as possible after config is ready
     applyUiStyle(AppConfig.getConfig("normal.uiStyle"));
     AppConfig.onConfigUpdate((patch, config) => {
+        if ("normal.uiFontSize" in patch) {
+            applyUiFontSize(config["normal.uiFontSize"]);
+        }
         if ("normal.uiStyle" in patch) {
             applyUiStyle(config["normal.uiStyle"]);
         }

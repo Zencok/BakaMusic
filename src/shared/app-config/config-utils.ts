@@ -1,5 +1,12 @@
 import type { IAppConfig } from "../../types/app-config";
 
+export const UI_FONT_SIZES = [12, 13, 14, 15, 16] as const;
+export const DEFAULT_UI_FONT_SIZE = 13;
+
+export function normalizeUiFontSize(value: unknown) {
+    return UI_FONT_SIZES.find((size) => size === value) ?? DEFAULT_UI_FONT_SIZE;
+}
+
 export interface IAppConfigUpdate {
     config?: IAppConfig;
     patch: IAppConfig;

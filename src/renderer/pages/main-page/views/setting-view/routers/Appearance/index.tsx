@@ -5,6 +5,7 @@ import ListBoxSettingItem from "../../components/ListBoxSettingItem";
 import UiStyleSettingItem from "../../components/UiStyleSettingItem";
 import SettingGroup from "../../components/SettingGroup";
 
+import { DEFAULT_UI_FONT_SIZE, UI_FONT_SIZES } from "@shared/app-config/config-utils";
 import { changeLang, getLangList } from "@/shared/i18n/renderer";
 import { toast } from "react-toastify";
 import { useTranslation } from "react-i18next";
@@ -22,6 +23,14 @@ export default function Appearance() {
                 description={t("settings.group.interface_desc")}
             >
                 <UiStyleSettingItem></UiStyleSettingItem>
+                <RadioGroupSettingItem
+                    label={t("settings.normal.ui_font_size")}
+                    keyPath="normal.uiFontSize"
+                    options={[...UI_FONT_SIZES]}
+                    renderItem={(size) => size === DEFAULT_UI_FONT_SIZE
+                        ? t("settings.normal.default_font_size", { size })
+                        : String(size)}
+                />
                 <CheckBoxSettingItem
                     label={t("settings.normal.classic_amll_playback_detail")}
                     keyPath="normal.classicAmllPlaybackDetail"
