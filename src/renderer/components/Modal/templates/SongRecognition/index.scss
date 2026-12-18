@@ -1,217 +1,81 @@
-.modal--song-recognition-container {
-  width: min(620px, calc(100vw - 32px));
-  max-height: min(720px, calc(100vh - 32px));
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  color: var(--textColor);
-
-  .song-recognition-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .song-recognition-main {
-    min-height: 360px;
-    padding: 38px 28px 30px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-  }
-
-  .song-recognition-mic {
-    position: relative;
-    width: 92px;
-    height: 92px;
-    border: 0;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    color: var(--primaryColor);
-    background: color-mix(in srgb, var(--primaryColor) 13%, transparent);
-    transition: transform 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
-
-    &:hover:not(:disabled) {
-      transform: translateY(-2px);
-      background: color-mix(in srgb, var(--primaryColor) 20%, transparent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid color-mix(in srgb, var(--primaryColor) 72%, #42e8c6);
-      outline-offset: 4px;
-    }
-
-    &:disabled {
-      cursor: wait;
-      opacity: .72;
-    }
-
-    &--recording {
-      color: #fff;
-      background: var(--primaryColor);
-      box-shadow: 0 0 0 12px color-mix(in srgb, var(--primaryColor) 16%, transparent), 0 12px 30px color-mix(in srgb, var(--primaryColor) 32%, transparent);
-      animation: song-recognition-pulse 1.5s ease-in-out infinite;
-    }
-
-    &--recognizing svg {
-      animation: song-recognition-spin 900ms linear infinite;
-    }
-  }
-
-  .song-recognition-status {
-    margin: 24px 0 0;
-    min-height: 24px;
-    font-size: 15px;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  .song-recognition-wave {
-    height: 34px;
-    margin-top: 20px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-
-    span {
-      width: 4px;
-      height: 7px;
-      border-radius: 99px;
-      background: var(--primaryColor);
-      opacity: .28;
-
-      &[data-active="true"] {
-        opacity: 1;
-        animation: song-recognition-wave 850ms ease-in-out infinite;
-
-        @for $i from 1 through 7 {
-          &:nth-child(#{$i}) { animation-delay: #{($i - 1) * 90}ms; }
-        }
-      }
-    }
-  }
-
-  .song-recognition-help {
-    margin: 20px 0 0;
-    max-width: 360px;
-    color: color-mix(in srgb, var(--textColor) 54%, transparent);
-    font-size: 12px;
-    line-height: 1.65;
-    text-align: center;
-  }
-
-  .song-recognition-retry {
-    margin-top: 24px;
-    min-height: 36px;
-    padding: 0 16px;
-    border: 1px solid color-mix(in srgb, var(--primaryColor) 32%, transparent);
-    border-radius: var(--controlRadiusMd, 10px);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    color: var(--primaryColor);
-    background: color-mix(in srgb, var(--primaryColor) 9%, transparent);
-    cursor: pointer;
-    font: inherit;
-
-    &:hover { background: color-mix(in srgb, var(--primaryColor) 15%, transparent); }
-    &:focus-visible { outline: 2px solid color-mix(in srgb, var(--primaryColor) 72%, #42e8c6); outline-offset: 2px; }
-  }
-
-  .song-recognition-results {
-    min-height: 0;
-    overflow: auto;
-    padding: 0 14px 16px;
-
-    .song-recognition-result-summary {
-      padding: 10px 4px;
-      color: color-mix(in srgb, var(--textColor) 56%, transparent);
-      font-size: 12px;
-      border-bottom: 1px solid color-mix(in srgb, var(--textColor) 10%, transparent);
-    }
-
-    ul { list-style: none; margin: 0; padding: 0; }
-
-    li {
-      min-height: 76px;
-      padding: 11px 4px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      border-bottom: 1px solid color-mix(in srgb, var(--textColor) 8%, transparent);
-    }
-  }
-
-  .song-recognition-confidence {
-    width: 45px;
-    flex: 0 0 45px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    color: var(--primaryColor);
-    font-size: 14px;
-    font-weight: 800;
-
-    small { color: color-mix(in srgb, var(--textColor) 50%, transparent); font-size: 9px; font-weight: 500; }
-  }
-
-  .song-recognition-cover {
-    width: 54px;
-    height: 54px;
-    flex: 0 0 54px;
-    border-radius: 9px;
-    display: grid;
-    place-items: center;
+.recognition-ball, .modal--song-recognition-container {
+    box-sizing: border-box;
+    font: 14px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    color: #f6f7ff;
+    background: linear-gradient(145deg, #292f41fa, #1b1e2afa);
+    border: 1px solid #ffffff26;
+    border-radius: 24px;
     overflow: hidden;
-    color: color-mix(in srgb, var(--textColor) 35%, transparent);
-    background: color-mix(in srgb, var(--textColor) 9%, transparent);
-
-    img { width: 100%; height: 100%; object-fit: cover; }
-  }
-
-  .song-recognition-info {
-    min-width: 0;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-
-    strong, span, small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    strong { font-size: 14px; }
-    span { color: color-mix(in srgb, var(--textColor) 62%, transparent); font-size: 12px; }
-    small { color: color-mix(in srgb, var(--textColor) 42%, transparent); font-size: 10px; }
-  }
-
-  .song-recognition-actions {
-    display: flex;
-    gap: 2px;
-
+    user-select: none;
     button {
-      width: 30px;
-      height: 30px;
-      padding: 0;
-      border: 0;
-      border-radius: 50%;
-      display: grid;
-      place-items: center;
-      color: color-mix(in srgb, var(--textColor) 54%, transparent);
-      background: transparent;
-      cursor: pointer;
-
-      &:hover, &:focus-visible { color: var(--primaryColor); background: color-mix(in srgb, var(--primaryColor) 10%, transparent); }
-      &:focus-visible { outline: 2px solid color-mix(in srgb, var(--primaryColor) 72%, #42e8c6); outline-offset: 1px; }
-      &.is-favorite { color: var(--primaryColor); }
+        color: inherit;
+        font: inherit;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        cursor: pointer;
+        -webkit-app-region: no-drag;
+        &:disabled { cursor: default; opacity: .68; }
+        &:focus-visible { outline: 2px solid #94bcff; outline-offset: -2px; }
     }
-  }
 }
-
-@keyframes song-recognition-pulse { 50% { box-shadow: 0 0 0 18px color-mix(in srgb, var(--primaryColor) 5%, transparent), 0 12px 30px color-mix(in srgb, var(--primaryColor) 32%, transparent); } }
-@keyframes song-recognition-wave { 50% { height: 27px; } }
-@keyframes song-recognition-spin { to { transform: rotate(360deg); } }
-
+.recognition-ball, .modal--song-recognition-container .recognize {
+    border-radius: 50%;
+    width: 58px;
+    height: 58px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    background: linear-gradient(140deg, #3684ff, #766df0);
+    color: white;
+}
+.modal--song-recognition-container {
+    width: 340px;
+    padding: 6px 14px 12px;
+    header, .platforms, .audio-modes, li, .result-play, .song-recognition-actions {
+        display: flex;
+        align-items: center;
+    }
+    header {
+        -webkit-app-region: drag;
+        height: 44px;
+        strong { flex: 1; font-size: 16px; padding-left: 6px; }
+        button { width: 36px; height: 36px; border-radius: 50%; font-size: 21px; }
+        button:hover { background: #ffffff15; }
+    }
+    .audio-modes, .platforms {
+        button { height: 38px; flex: 1; color: #c4cada; position: relative; }
+        button:hover, button[aria-pressed=true] { color: white; font-weight: 600; }
+    }
+    .audio-modes {
+        padding: 3px;
+        border-radius: 24px;
+        background: #ffffff0e;
+        button { border-radius: 22px; }
+        [aria-pressed=true] { background: #4b83e047; }
+    }
+    .platforms button[aria-pressed=true] {
+        color: #a6ccff;
+        &::after { content: ""; position: absolute; bottom: 0; left: calc(50% - 9px); width: 18px; height: 3px; border-radius: 3px; background: #91bfff; }
+    }
+    .recognize { margin: 18px auto 10px; transition: transform 90ms; box-shadow: 0 6px 24px #478aff47; }
+    .status { font-size: 13px; color: #ccd3e4; text-align: center; padding: 4px 0; overflow-wrap: anywhere; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    .song-recognition-results { max-height: 216px; overflow: auto; animation: recognition-expand 320ms ease-out; }
+    li { padding: 8px; border-radius: 15px; background: #ffffff0e; margin-top: 6px; gap: 4px; }
+    .result-play { text-align: left; gap: 10px; min-width: 0; flex: 1; }
+    .song-recognition-cover { flex: 0 0 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: #ffffff14; }
+    img { width: 46px; height: 46px; object-fit: cover; }
+    .song-recognition-info { display: grid; min-width: 0; gap: 3px; }
+    strong, span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    span { font-size: 12px; color: #c4cada; }
+    .song-recognition-actions button {
+        width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%;
+        &:first-child, &:hover { background: #589bff26; color: #b9d4ff; }
+        &.is-favorite { color: #ff899e; }
+    }
+}
+@keyframes recognition-expand { from { max-height: 0; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .modal--song-recognition-container * { animation: none !important; transition: none !important; }
+    .modal--song-recognition-container * { animation: none !important; transition: none !important; }
 }

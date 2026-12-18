@@ -6,8 +6,8 @@ const ts = require("typescript");
 
 const root = path.resolve(__dirname, "..");
 const provider = {
-    id: "test.recognition.provider", platform: "test.recognition.provider",
-    hash: "test.recognition.provider", name: "Recognition fixture", kind: "provider",
+    id: "cc.baka.kg", platform: "cc.baka.kg",
+    hash: "cc.baka.kg", name: "Recognition fixture", kind: "provider",
     capabilities: ["recognition.identify", "entities.get", "media.resolve"],
 };
 function deferred() {
@@ -55,6 +55,7 @@ function harness(options = {}) {
     }
     const navigator = {
         mediaDevices: {
+            getUserMedia() { return Promise.resolve(stream()); },
             getDisplayMedia() {
                 captureCalls++;
                 return options.getDisplayMedia ? options.getDisplayMedia(stream) : Promise.resolve(stream(options.hasAudio));
@@ -115,11 +116,11 @@ function harness(options = {}) {
         recognition, bindings, contexts, streams, requests, timers, errors,
         setOperation(next) { operation = next; },
         get captureCalls() { return captureCalls; },
-        async finishCapture(samples = new Float32Array([1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1])) {
+        async finishCapture(samples = new Float32Array(144000).fill(1).fill(-1,6)) {
             await flush();
             const context = contexts.at(-1);
             if (samples) context.processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
-            assert.equal(timers.size, 1);
+            if (!timers.size) { await flush(); await flush(); return; }
             const [id, callback] = [...timers][0];
             timers.delete(id);
             callback();
@@ -202,7 +203,7 @@ test("sends 8kHz mono signed PCM through V2 and preserves typed canonical identi
     assert.deepEqual(matches.map(match => match.musicItem.id), [7, "7"]);
     assert.deepEqual(h.requests[0], {
         delegate: provider, capability: "recognition.identify",
-        request: { payload: { audioBase64: Buffer.from([255, 127, 0, 128]).toString("base64"), format: "s16le", sampleRate: 8000, channels: 1 } },
+        request: { payload: { audioBase64: Buffer.concat([Buffer.from([255,127]),Buffer.alloc(47998,Buffer.from([0,128]))]).toString("base64"), format: "s16le", sampleRate: 8000, channels: 1 } },
     });
     assert.equal(matches[0].musicItem.platform, provider.id);
     assert.equal(matches[0].musicItem.title, "Full title");
@@ -219,7 +220,7 @@ test("sends 8kHz mono signed PCM through V2 and preserves typed canonical identi
 
 test("cancellation during recognition propagates without invoking another provider", async () => {
     const identify = deferred();
-    const h = harness({ plugins: [provider, { ...provider, id: "test.second", platform: "test.second" }], operation: () => identify.promise });
+    const h = harness({ plugins: [provider, { ...provider, id: "cc.baka.kw", platform: "cc.baka.kw" }], operation: () => identify.promise });
     const pending = h.recognition.recognizeSystemAudio();
     const rejected = assert.rejects(pending, error => error.message === h.recognition.RECOGNIZE_CANCELLED);
     await h.finishCapture();
@@ -230,22 +231,22 @@ test("cancellation during recognition propagates without invoking another provid
     assert.equal(h.errors.length, 0, "cancellation is not a plugin error");
 });
 
-test("all provider failures surface the retained service error instead of no-match", async () => {
+test("the selected service failure never forwards audio to another provider", async () => {
     const serviceError = new Error("Recognition service unavailable");
     const h = harness({
-        plugins: [provider, { ...provider, id: "test.second", platform: "test.second" }],
-        operation: async delegate => { throw delegate.id === provider.id ? new Error("First service failed") : serviceError; },
+        plugins: [provider, { ...provider, id: "cc.baka.kw", platform: "cc.baka.kw" }],
+        operation: async () => { throw serviceError; },
     });
     const rejected = assert.rejects(h.recognition.recognizeSystemAudio(), error => error === serviceError);
     await h.finishCapture();
     await rejected;
-    assert.equal(h.requests.length, 2);
-    assert.equal(h.errors.length, 2);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.errors.length, 1);
 });
 
-test("a valid empty provider result remains no-match despite another provider failure", async () => {
+test("no match does not trigger another source", async () => {
     const h = harness({
-        plugins: [provider, { ...provider, id: "test.second", platform: "test.second" }],
+        plugins: [provider, { ...provider, id: "cc.baka.kw", platform: "cc.baka.kw" }],
         operation: async delegate => {
             if (delegate.id === provider.id) return { candidates: [] };
             throw new Error("Another service failed");
@@ -254,12 +255,12 @@ test("a valid empty provider result remains no-match despite another provider fa
     const pending = h.recognition.recognizeSystemAudio();
     await h.finishCapture();
     assert.deepEqual(await pending, []);
-    assert.equal(h.errors.length, 1);
+    assert.equal(h.errors.length, 0);
 });
 
-test("partial provider failures preserve and hydrate successful recognition matches", async () => {
+test("only the selected source is hydrated", async () => {
     const h = harness({
-        plugins: [provider, { ...provider, id: "test.second", platform: "test.second" }],
+        plugins: [provider, { ...provider, id: "cc.baka.kw", platform: "cc.baka.kw" }],
         operation: async (delegate, capability, request) => {
             if (capability === "recognition.identify") {
                 if (delegate.id !== provider.id) throw new Error("Another service failed");
@@ -274,7 +275,7 @@ test("partial provider failures preserve and hydrate successful recognition matc
     assert.equal(matches.length, 1);
     assert.equal(matches[0].musicItem.id, "track");
     assert.equal(matches[0].hydrated, true);
-    assert.equal(h.errors.length, 1);
+    assert.equal(h.errors.length, 0);
 });
 
 test("malformed recognition responses are failures rather than valid no-match", async () => {
@@ -363,7 +364,7 @@ function modalHarness() {
     const file = path.join(root, "src/renderer/components/Modal/templates/SongRecognition/index.tsx");
     const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const component = source.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name.text === "SongRecognition");
-    const setup = component.body.statements.slice(0, component.body.statements.findIndex(ts.isReturnStatement)).map(statement => statement.getText(source)).join("\n");
+    const setup = component.body.statements.slice(0, component.body.statements.findIndex(statement => statement.getText(source).startsWith("if (popup === undefined)"))).map(statement => statement.getText(source)).join("\n");
     const code = ts.transpileModule(`function render() { ${setup}\nreturn { startRecognition, stopRecognition, playMatch }; }`, {
         compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText;
@@ -386,7 +387,12 @@ function modalHarness() {
         useEffect(effect, dependencies) {
             if (!dependencies.length && !unmount) unmount = effect();
         },
-        PluginManager: { getSortedSupportedPlugin: () => [provider] },
+        recognitionProviders: () => [provider],
+        recognitionSeconds: () => 3,
+        releaseRecognitionStream() {},
+        useRecognitionWindow: () => ({}),
+        window: {},
+        localStorage: { getItem: () => null, setItem() {} },
         recognizeSystemAudio() { const pending = deferred(); recognitions.push(pending); return pending.promise; },
         prepareRecognizeMatchForPlayback() { const pending = deferred(); preparations.push(pending); return pending.promise; },
         cancelRecognizeSystemAudio() {},
@@ -443,4 +449,37 @@ test("modal ignores stale lazy playback hydration after a new recognition starts
     await recognition;
     assert.equal(h.states[0], "failed");
     assert.equal(h.states[3], "song_recognition.no_result");
+});
+
+test("QQ microphone uses exactly six seconds, trimming the last block", async () => {
+    const qq = { ...provider, id: "cc.baka.qq", platform: "cc.baka.qq" };
+    const h = harness({plugins:[provider, qq]});
+    const pending = h.recognition.recognizeSystemAudio({id:qq.id, source:"mic"});
+    await h.finishCapture(new Float32Array(290000).fill(.25));
+    await pending;
+    assert.equal(h.captureCalls,0);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.requests[0].delegate.id,qq.id);
+    assert.equal(Buffer.from(h.requests[0].request.payload.audioBase64,"base64").length,96000);
+});
+test("exclude QQ-K and reject short or silent recordings", async () => {
+    const h=harness({plugins:[provider,{...provider,id:"cc.baka.qq-k"}]});
+    assert.deepEqual(h.recognition.recognitionProviders().map(v=>v.id),[provider.id]);
+    for(const samples of [new Float32Array(120).fill(.3),new Float32Array(144000)]){
+        const fail=assert.rejects(h.recognition.recognizeSystemAudio(),/empty_audio/);
+        await h.finishCapture(samples);
+        await fail;
+    }
+    assert.equal(h.requests.length,0);
+});
+test("loopback retries reuse the same stream until the window releases it",async()=>{
+    const h=harness();
+    for(let i=0;i<2;i++){
+        const pending=h.recognition.recognizeSystemAudio({id:provider.id,source:"system",keepAlive:true});
+        await h.finishCapture();
+        await pending;
+    }
+    assert.equal(h.captureCalls,1);
+    h.recognition.releaseRecognitionStream();
+    assert.ok(h.streams[0].getTracks().every(t=>t.stops===1));
 });

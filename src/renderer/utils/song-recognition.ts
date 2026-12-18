@@ -10,7 +10,14 @@ import {
     getPrefetchedMediaSourceRevision,
 } from "@renderer/core/track-player/plugin-media";
 
-export const RECOGNIZE_MAX_SECONDS = 10;
+const durations = new Map([["cc.baka.qq", 6], ["cc.baka.kg", 3], ["cc.baka.kw", 3], ["cc.baka.wy", 3]]);
+export function recognitionProviders() {
+    return PluginManager.getSortedSupportedPlugin("recognition.identify")
+        .filter(plugin => plugin.kind === "provider" && durations.has(plugin.id));
+}
+export function recognitionSeconds(id: string) {
+    return durations.get(id) ?? 3;
+}
 export const RECOGNIZE_SAMPLE_RATE = 8_000;
 export const RECOGNIZE_CANCELLED = "识别已取消";
 
@@ -21,10 +28,18 @@ export interface RecognizeMatch {
     hydrated?: boolean;
 }
 
-interface CaptureResult {
-    base64: string;
-    sampleRate: number;
-    channels: number;
+interface CaptureOptions {
+    id: string;
+    source: "system" | "mic";
+    devices?: MediaDevices;
+    keepAlive?: boolean;
+    progress?: (seconds: number, level: number) => void;
+}
+
+let loopback: MediaStream | undefined;
+export function releaseRecognitionStream() {
+    loopback?.getTracks().forEach(track => track.stop());
+    loopback = undefined;
 }
 
 let recognitionGeneration = 0;
@@ -65,9 +80,8 @@ function downsampleToPcm(samples: Float32Array, inputRate: number) {
     return new Uint8Array(pcm.buffer);
 }
 
-/** 捕获桌面共享中的系统音频，并转换为酷狗接口要求的 PCM。 */
-function captureSystemAudio(): Promise<CaptureResult> {
-    return new Promise<CaptureResult>((resolve, reject) => {
+function captureAudio(options: CaptureOptions, seconds: number): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
         let stream: MediaStream | undefined;
         let context: AudioContext | undefined;
         let source: MediaStreamAudioSourceNode | undefined;
@@ -75,7 +89,8 @@ function captureSystemAudio(): Promise<CaptureResult> {
         let silence: GainNode | undefined;
         let timer: number | undefined;
         let stopped = false;
-        const chunks: Float32Array[] = [];
+        let samples: Float32Array;
+        let offset = 0;
         const stopTracks = () => stream?.getTracks().forEach((track) => track.stop());
         const finish = (error?: Error) => {
             if (stopped) return;
@@ -85,41 +100,33 @@ function captureSystemAudio(): Promise<CaptureResult> {
             source?.disconnect();
             processor?.disconnect();
             silence?.disconnect();
-            stopTracks();
+            if (stream !== loopback) stopTracks();
             if (context) void context.close().catch(() => undefined);
             if (activeCapture === capture) activeCapture = null;
             if (error) {
                 reject(error);
                 return;
             }
-            const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
-            if (!length || !context) {
+            if (!context || offset < samples.length || !samples.some(value => Math.abs(value) >= 8 / 32768)) {
                 reject(new Error(i18n.t("song_recognition.empty_audio")));
                 return;
             }
-            const samples = new Float32Array(length);
-            let offset = 0;
-            for (const chunk of chunks) {
-                samples.set(chunk, offset);
-                offset += chunk.length;
-            }
-            resolve({
-                base64: toBase64(downsampleToPcm(samples, context.sampleRate)),
-                sampleRate: RECOGNIZE_SAMPLE_RATE,
-                channels: 1,
-            });
+            resolve(downsampleToPcm(samples, context.sampleRate));
         };
         const capture = { stop: () => finish(new Error(RECOGNIZE_CANCELLED)) };
         activeCapture = capture;
         // Capture can be cancelled while the chooser or AudioContext.resume is pending.
         void (async () => {
-            if (!navigator.mediaDevices?.getDisplayMedia) {
-                throw new Error(i18n.t("song_recognition.capture_unavailable"));
-            }
-            stream = await navigator.mediaDevices.getDisplayMedia({
-                video: { width: 2, height: 2, frameRate: 1 },
-                audio: true,
-            });
+            const devices = options.devices ?? navigator.mediaDevices;
+            if (options.source === "mic") releaseRecognitionStream();
+            if (loopback?.getAudioTracks().some(track => track.readyState === "ended")) releaseRecognitionStream();
+            if (!devices) throw new Error(i18n.t("song_recognition.capture_unavailable"));
+            stream = options.source === "mic"
+                ? await devices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false }, video: false })
+                : loopback ?? await devices.getDisplayMedia({
+                    video: { width: 2, height: 2, frameRate: 1 },
+                    audio: true,
+                });
             if (stopped) {
                 stopTracks();
                 return;
@@ -127,23 +134,35 @@ function captureSystemAudio(): Promise<CaptureResult> {
             if (!stream.getAudioTracks().length) {
                 throw new Error(i18n.t("song_recognition.no_audio_track"));
             }
+            if (options.source === "system" && options.keepAlive) {
+                loopback = stream;
+                // Never retain display frames while waiting for another recognition.
+                stream.getVideoTracks?.().forEach(track => track.stop());
+            }
             const AudioContextCtor = window.AudioContext
                 ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
             if (!AudioContextCtor) throw new Error(i18n.t("song_recognition.processing_unavailable"));
             context = new AudioContextCtor();
+            samples = new Float32Array(context.sampleRate * seconds);
             source = context.createMediaStreamSource(stream);
-            processor = context.createScriptProcessor(4096, 2, 1);
+            processor = context.createScriptProcessor(4096, 1, 1);
             silence = context.createGain();
             silence.gain.value = 0;
             processor.onaudioprocess = (event) => {
                 if (stopped) return;
-                chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+                const input = event.inputBuffer.getChannelData(0).subarray(0, samples.length - offset);
+                samples.set(input, offset);
+                offset += input.length;
+                let peak = 0;
+                for (const sample of input) peak = Math.max(peak, Math.abs(sample));
+                options.progress?.(offset / samples.length * seconds, peak);
+                if (offset === samples.length) finish();
             };
             source.connect(processor);
             processor.connect(silence);
             silence.connect(context.destination);
             await context.resume();
-            if (!stopped) timer = window.setTimeout(() => finish(), RECOGNIZE_MAX_SECONDS * 1000);
+            if (!stopped) timer = window.setTimeout(() => finish(), (seconds + 4) * 1000);
         })().catch((error: unknown) => finish(error instanceof Error ? error : new Error(String(error))));
     });
 }
@@ -273,38 +292,33 @@ export async function prepareRecognizeMatchForPlayback(
         : match;
 }
 
-export async function recognizeSystemAudio(): Promise<RecognizeMatch[]> {
+export async function recognizeSystemAudio(options?: CaptureOptions): Promise<RecognizeMatch[]> {
     cancelRecognizeSystemAudio();
     const assertCurrent = createRecognitionGuard();
-    const plugins = PluginManager.getSortedSupportedPlugin("recognition.identify");
-    if (!plugins.length) {
-        throw new Error(i18n.t("song_recognition.no_plugin"));
-    }
-    const capture = await captureSystemAudio();
+    const plugins = recognitionProviders();
+    const plugin = options ? plugins.find(item => item.id === options.id) : plugins[0];
+    if (!plugin) throw new Error(i18n.t("song_recognition.no_plugin"));
+    const seconds = recognitionSeconds(plugin.id);
+    const pcm = await captureAudio(options ?? { id: plugin.id, source: "system" }, seconds);
+    assertCurrent();
+    const payload = plugin.id === "cc.baka.wy"
+        ? { audioFP: await (await import("./recognition-fingerprint")).fingerprint(pcm), duration: seconds }
+        : { audioBase64: toBase64(pcm), format: "s16le", sampleRate: RECOGNIZE_SAMPLE_RATE, channels: 1 };
     assertCurrent();
     const matches: RecognizeMatch[] = [];
-    let completed = false;
-    let lastError: Error | undefined;
-    for (const plugin of plugins) {
+    try {
+        const result = await PluginManager.invoke(plugin, "recognition.identify", { payload });
         assertCurrent();
-        try {
-            const result = await PluginManager.invoke(plugin, "recognition.identify", { payload: { audioBase64: capture.base64, format: "s16le", sampleRate: capture.sampleRate, channels: capture.channels } });
-            assertCurrent();
-            const rows = result?.candidates;
-            if (!Array.isArray(rows)) throw new Error(i18n.t("song_recognition.failed"));
-            completed = true;
-            for (const item of rows) {
-                const match = normalizeMatch(item, plugin);
-                if (match) matches.push(match);
-            }
-        } catch (error) {
-            assertCurrent();
-            lastError = error instanceof Error ? error : new Error(String(error));
-            logger.logError(`[Recognize] ${plugin.platform} failed`, lastError);
+        if (!Array.isArray(result?.candidates)) throw new Error(i18n.t("song_recognition.failed"));
+        for (const item of result.candidates) {
+            const match = normalizeMatch(item, plugin);
+            if (match) matches.push(match);
         }
+    } catch (error) {
+        assertCurrent();
+        logger.logError(`[Recognize] ${plugin.platform} failed`, error instanceof Error ? error : new Error(String(error)));
+        throw error;
     }
-    assertCurrent();
-    if (!completed && lastError) throw lastError;
     const deduped = new Map<string, RecognizeMatch>();
     for (const match of matches) {
         const key = JSON.stringify([match.platform, match.musicItem.id]);

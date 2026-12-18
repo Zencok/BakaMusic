@@ -1,95 +1,111 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createHash } = require("node:crypto");
 
-// The optional sibling supplies the actual distributed provider. Only its HTTP
-// endpoint and unrelated detail/playback handlers are replaced for this UI test.
+// Exercise the packaged host contract locally. No provider credentials, private
+// endpoints or captured audio are sent to a service during this smoke test.
 module.exports = async function prepareRecognitionSmoke(writePlugin, origin) {
-    if (process.platform !== "win32") {
-        return { handle: () => false, run: async () => ({ skipped: "System loopback capture is supported on Windows" }) };
-    }
-    const root = process.env.BAKA_PLUGINS_ROOT || path.resolve(__dirname, "../../baka-plugins");
-    if (!fs.existsSync(path.join(root, "functions/v2-plugin.js"))) {
-        return { handle: () => false, run: async () => ({ skipped: "Set BAKA_PLUGINS_ROOT for KG capture smoke" }) };
-    }
-    const generated = await require(path.join(root, "functions/v2-plugin.js")).handler({
-        httpMethod: "GET", queryStringParameters: { plugin: "kg", source: "oi", key: "0".repeat(32) },
-    });
-    assert.equal(generated.statusCode, 200);
-    const endpoint = "https://gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit";
-    assert.ok(generated.body.includes(endpoint), "Distributed KG must contain the real recognition implementation");
-    const hash = "B".repeat(32);
-    const code = generated.body.replaceAll(endpoint, `${origin}/recognition`) + `
-handlers.entities.get = r => ({...r.entity, artwork:${JSON.stringify(`${origin}/pixel.png`)}, qualities:{"128k":{hash:${JSON.stringify(hash)},size:123456}}});
-handlers.media.resolve = r => ({url:${JSON.stringify(`${origin}/native-audio.wav`)},headers:{"x-bakamusic-smoke":"chromium"},quality:r.quality});
-`;
-    const captures = [];
-    let failure;
+    const fixture = id => `// @baka-provider 2
+module.exports={manifest:{apiVersion:2,id:"cc.baka.${id}",kind:"provider",sourceId:"${id}.v1",name:"Smoke ${id}",author:"BakaMusic",version:"1.0.0",capabilities:["search","entities.get","media.resolve","recognition.identify"],supportedQualities:["128k"]},handlers:{
+search:()=>({items:[],isEnd:true}),
+recognition:{identify:({payload:p})=>{
+    if("${id}"==="wy" ? (!p.audioFP||p.duration!==3||p.audioBase64) :
+      (p.audioBase64.length!==64000||p.format!=="s16le"||p.channels!==1||p.sampleRate!==8000))throw Error("Invalid audio");
+    return {candidates:[{id:"12345",title:"Recognition smoke ${id}",artist:"Fixture",type:"music"}]};
+}},
+entities:{get:r=>({...r.entity,artwork:"${origin}/pixel.png",qualities:{"128k":{size:123456}}})},
+media:{resolve:()=>({url:"${origin}/native-audio.wav",headers:{"x-bakamusic-smoke":"chromium"},quality:"128k"})}
+}};`;
     return {
-        handle(request, response) {
-            if (!request.url?.startsWith("/recognition?")) return false;
-            void (async () => {
-                const chunks = [];
-                for await (const chunk of request) chunks.push(chunk);
-                const pcm = Buffer.concat(chunks);
-                const params = new URL(request.url, origin).searchParams;
-                const signature = params.get("signature");
-                params.delete("signature");
-                const sorted = [...params.keys()].sort().map(key => `${key}=${params.get(key)}`).join("");
-                const salt = "OIlwieks28dk2k092lksi2UIkp";
-                assert.equal(signature, createHash("md5").update(salt + sorted).update(pcm).update(salt).digest("hex"));
-                assert.equal(request.headers["content-type"], "application/octet-stream");
-                assert.ok(pcm.length >= 16_000 && pcm.length <= 176_000, `Unexpected 8kHz PCM length ${pcm.length}`);
-                assert.equal(pcm.length % 2, 0);
-                captures.push(pcm.length);
-                response.writeHead(200, { "Content-Type": "application/json" });
-                response.end(JSON.stringify({ status: 1, error_code: 0, data: [{ hash,
-                    songname: "Recognition smoke track", singername: "Fixture", dist: 0.01,
-                    timelength: 120000, album_audio_id: "12345",
-                    union_cover: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+AvzZAAAAAElFTkSuQmCC" }] }));
-            })().catch(error => {
-                failure = error;
-                response.writeHead(500); response.end("Recognition smoke failed");
-            });
-            return true;
-        },
+        handle: () => false,
         async run(session) {
-            const filename = await writePlugin("cc.baka.kg", code);
-            await session.evaluate(`window["@shared/plugin-manager"].installPluginFromLocal(${JSON.stringify(filename)}, {kind:"v2"})`, "install recognition provider after migration checks");
+            if (process.platform !== "win32") return { skipped: "Windows loopback required" };
+            for (const id of ["kg","wy"]) {
+                const file = await writePlugin("cc.baka." + id,fixture(id));
+                await session.evaluate(`window["@shared/plugin-manager"].installPluginFromLocal(${JSON.stringify(file)}, {kind:"v2"})`, "install recognition fixture");
+            }
             await session.send("Page.bringToFront");
             await session.evaluate(`(() => {
+                localStorage.setItem("recognition.source","uninstalled");
                 const button = [...document.querySelectorAll('.header-button')].find(node => /识曲|識曲|recognition/i.test(node.getAttribute('aria-label') || ''));
-                if (!button) throw Error('Song recognition header action missing');
+                if (!button) throw Error("Missing recognition action");
                 button.click();
-            })()`, "open song recognition");
-            await session.waitForState('({open:!!document.querySelector(".song-recognition-mic")})', { open: true }, "recognition modal");
-            // Trusted CDP gesture exercises Electron's real loopback permission
-            // handler. No audio leaves the local fixture HTTP server.
-            const click = await session.send("Runtime.evaluate", {
-                expression: 'document.querySelector(".song-recognition-mic").click()', userGesture: true,
-                awaitPromise: true, returnByValue: true,
-            });
-            assert.ok(!click.exceptionDetails);
-            await session.waitForState(`(() => {
-                const row = document.querySelector('.song-recognition-results li');
-                const error = document.querySelector('.song-recognition-mic--failed');
-                if (error) throw Error(document.querySelector('.song-recognition-status')?.textContent);
-                return {found:!!row && row.textContent.includes('Recognition smoke track')};
-            })()`, { found: true }, "real loopback PCM to V2 KG results");
-            if (failure) throw failure;
-            assert.equal(captures.length, 1);
-            const screenshotDirectory = process.env.BAKAMUSIC_SMOKE_SCREENSHOT_DIR;
-            if (screenshotDirectory) {
-                fs.mkdirSync(screenshotDirectory, { recursive: true });
-                const screenshot = await session.send("Page.captureScreenshot", { format: "png" });
-                fs.writeFileSync(path.join(screenshotDirectory, "song-recognition.png"), Buffer.from(screenshot.data, "base64"));
+            })()`, "open global recognition");
+            const port = new URL(session.webSocketUrl).port;
+            let target;
+            for (let i=0; i<50 && !target; i++) {
+                await new Promise(resolve => setTimeout(resolve,100));
+                const pages = await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+                target = pages.find(page => page.type==="page" && page.url==="about:blank");
             }
-            await session.evaluate('document.querySelector(".song-recognition-actions button:nth-child(2)").click()', "favorite recognized track");
-            await session.waitForState('({favorite:!!document.querySelector(".song-recognition-actions .is-favorite")})', { favorite: true }, "favorite recognized identity");
-            await session.evaluate('document.querySelector(".song-recognition-actions button:first-child").click()', "play recognized track");
-            await session.waitForState('({closed:!document.querySelector(".modal--song-recognition-container")})', { closed: true }, "recognized track playback");
-            return { realLoopback: true, signedPcmBytes: captures[0], kgRecognition: true, favorite: true, playback: true };
+            assert.ok(target,"Recognition window missing");
+            const child = new session.constructor(target.webSocketDebuggerUrl);
+            await child.connect();
+            try {
+                await child.send("Page.bringToFront");
+                await child.waitForState('document.querySelectorAll(".platforms button").length',2,"two sources");
+                assert.equal(await child.evaluate('document.querySelector(".audio-modes button").getAttribute("aria-pressed")'),"true");
+                assert.equal(await child.evaluate('document.querySelector(".recognize").disabled'),false);
+                await child.evaluate('document.querySelector("header button").click()');
+                await child.waitForState('!!document.querySelector(".recognition-ball")',true,"collapse");
+                await child.waitForState('innerWidth <= 60 && innerHeight <= 60', true, "compact window");
+                await child.evaluate('document.querySelector(".recognition-ball").click()');
+                await child.waitForState('!!document.querySelector(".recognize")',true,"restore");
+                // Verify real permission and loopback track, then substitute a
+                // deterministic local oscillator so silent CI machines can match.
+                await child.evaluate(`(() => {
+                    const devices=navigator.mediaDevices;
+                    const acquire=devices.getDisplayMedia.bind(devices);
+                    window.opens=0;
+                    devices.getDisplayMedia=async constraints=>{
+                        const stream=await acquire(constraints);
+                        window.opens++;
+                        if(!stream.getAudioTracks().length) throw Error("No loopback track");
+                        stream.getTracks().forEach(t=>t.stop());
+                        const ctx=window.fixtureContext=new AudioContext();
+                        const dest=ctx.createMediaStreamDestination();
+                        const osc=ctx.createOscillator();
+                        osc.connect(dest);
+                        osc.start();
+                        await ctx.resume();
+                        window.testStream=dest.stream;
+                        return dest.stream;
+                    };
+                })()`);
+                for (const id of ["kg","wy"]) {
+                    await child.evaluate(`document.querySelector('.platforms button[title="Smoke ${id}"]').click()`);
+                    const click = await child.send("Runtime.evaluate", {
+                        expression: 'document.querySelector(".audio-modes button:last-child").click()', userGesture:true,
+                    });
+                    assert.ok(!click.exceptionDetails);
+                    await child.waitForState(`(() => {
+                        const status=document.querySelector('.status')?.textContent;
+                        const row=document.querySelector('.result-play');
+                        if(!row&&!document.querySelector('.audio-modes button:disabled'))throw Error(status);
+                        return !!row?.textContent.includes("Recognition smoke ${id}");
+                    })()`,true,"recognize "+id);
+                }
+                assert.equal(await child.evaluate("window.opens"),1);
+                await child.waitForState(`(() => {
+                    const results=document.querySelector(".song-recognition-results");
+                    return !results.getAnimations().length && results.getBoundingClientRect().bottom <= innerHeight;
+                })()`, true, "expanded results fit the window");
+                const dir=process.env.BAKAMUSIC_SMOKE_SCREENSHOT_DIR;
+                if(dir){
+                    fs.mkdirSync(dir,{recursive:true});
+                    const image=await child.send("Page.captureScreenshot",{format:"png"});
+                    fs.writeFileSync(path.join(dir,"song-recognition.png"),Buffer.from(image.data,"base64"));
+                }
+                await child.evaluate('document.querySelector(".song-recognition-actions button:nth-child(2)").click()');
+                await child.waitForState('!!document.querySelector(".is-favorite")',true,"favorite result");
+                await child.evaluate('document.querySelector(".result-play").click()');
+                await child.waitForState('!document.querySelector(".result-play")?.disabled',true,"play result");
+                await child.evaluate('document.querySelector(".audio-modes button").click()');
+                await child.waitForState('window.testStream.getAudioTracks()[0].readyState',"ended","release on microphone switch");
+                await child.evaluate('window.fixtureContext.close()');
+                await child.evaluate('setTimeout(()=>window.close(),0)');
+                return { loopbackGrant:true, syntheticAudio:true, kgPcm:true, wyFingerprint:true, favorite:true, playback:true };
+            } finally { child.close(); }
         },
     };
 };

@@ -38,6 +38,12 @@ const developmentCsp = [
 
 let sessionSecurityConfigured = false;
 let displayMediaOwnerId: number | null = null;
+let recognitionWindow: BrowserWindow | undefined;
+
+function isRecognitionDocument(requester: Electron.WebContents | null, isMainFrame: boolean) {
+    return isMainFrame && !!recognitionWindow && !recognitionWindow.isDestroyed()
+        && requester === recognitionWindow.webContents && requester.getURL() === "about:blank";
+}
 
 function setResponseHeader(
     headers: Record<string, string[]>,
@@ -103,7 +109,7 @@ export function setupSessionSecurity() {
 
     const appSession = session.defaultSession;
     appSession.setPermissionCheckHandler((requester, permission, _origin, details) => (
-        permission === "speaker-selection"
+        (permission === "media" && details.mediaType === "audio" && isRecognitionDocument(requester, details.isMainFrame)) || permission === "speaker-selection"
         && requester?.id === displayMediaOwnerId
         && details.isMainFrame
         && typeof details.requestingUrl === "string"
@@ -111,6 +117,12 @@ export function setupSessionSecurity() {
     ));
     appSession.setPermissionRequestHandler((requester, permission, callback, details) => {
         const mediaTypes = "mediaTypes" in details ? details.mediaTypes : undefined;
+        if (isRecognitionDocument(requester, details.isMainFrame)) {
+            callback(permission === "display-capture" || (permission === "media"
+                && Array.isArray(mediaTypes) && (mediaTypes.length === 0
+                    || (mediaTypes.length === 1 && mediaTypes[0] === "audio"))));
+            return;
+        }
         const allowDisplayCapture = (
             permission === "display-capture"
             || (
@@ -155,7 +167,7 @@ export function setupMainWindowDisplayMedia(mainWindow: BrowserWindow) {
         if (
             !frame
             || frame.parent !== null
-            || requester?.id !== ownerId
+            || (requester?.id !== ownerId && !isRecognitionDocument(requester ?? null, true))
             || mainWindow.isDestroyed()
             || !request.userGesture
             || !request.videoRequested
@@ -183,10 +195,45 @@ export function setupMainWindowDisplayMedia(mainWindow: BrowserWindow) {
 }
 
 export function hardenWindow(window: BrowserWindow, entryUrl: string) {
-    window.webContents.setWindowOpenHandler(() => {
+    // Only the trusted main document can host the single, local React portal.
+    window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+        if (window.webContents.id === displayMediaOwnerId && url === "about:blank"
+            && frameName === "baka-recognition" && !recognitionWindow
+            && isSameApplicationDocument(window.webContents.getURL(), entryUrl)) {
+            return {
+                action: "allow",
+                overrideBrowserWindowOptions: {
+                    width: 340, height: 320, frame: false, alwaysOnTop: true,
+                    transparent: true, hasShadow: false, skipTaskbar: true,
+                    maximizable: false, fullscreenable: false, autoHideMenuBar: true,
+                    webPreferences: {
+                        sandbox: true, contextIsolation: true, nodeIntegration: false,
+                        webSecurity: true, webviewTag: false, backgroundThrottling: false,
+                    },
+                },
+            };
+        }
         return { action: "deny" };
     });
 
+    window.webContents.on("did-create-window", (child, details) => {
+        if (details.frameName !== "baka-recognition" || window.webContents.id !== displayMediaOwnerId) return;
+        recognitionWindow = child;
+        child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        // Chromium clamps resizeTo to 100 CSS pixels. Keep the native hit
+        // area as small as the folded button so it cannot block other apps.
+        child.webContents.on("content-bounds-updated", (event, bounds) => {
+            if (bounds.width <= 100 && bounds.height <= 100) {
+                event.preventDefault();
+                child.setContentSize(58, 58);
+            }
+        });
+        child.webContents.on("will-navigate", event => event.preventDefault());
+        child.webContents.on("will-attach-webview", event => event.preventDefault());
+        child.once("closed", () => {
+            if (recognitionWindow === child) recognitionWindow = undefined;
+        });
+    });
     window.webContents.on("will-navigate", (event, url) => {
         if (!isSameApplicationDocument(url, entryUrl)) {
             event.preventDefault();
