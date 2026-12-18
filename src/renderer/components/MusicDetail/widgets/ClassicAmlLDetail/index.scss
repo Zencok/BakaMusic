@@ -422,24 +422,31 @@
 .classic-amll-slider-track {
     flex: 1;
     width: 100%;
-    height: 20px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.15);
-    clip-path: inset(6px 0 round 100px);
+    height: 24px;
     cursor: pointer;
     transform: translateZ(0);
-    transition: clip-path 280ms ease-out;
 
     &:hover,
     &:focus-visible,
     &[data-dragging="true"] {
-        clip-path: inset(0 round 100px);
+        .classic-amll-slider-rail {
+            clip-path: inset(2px 0 round 100px);
+        }
     }
 
     &[aria-disabled="true"] {
         cursor: default;
         opacity: 0.55;
     }
+}
+
+// Clip only the visible rail so the entire track accepts pointer input.
+.classic-amll-slider-rail {
+    height: 100%;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.15);
+    clip-path: inset(8px 0 round 100px);
+    transition: clip-path 280ms ease-out;
 }
 
 .classic-amll-slider-fill {
@@ -816,7 +823,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     .classic-amll-control-thumb,
-    .classic-amll-slider-track,
+    .classic-amll-slider-rail,
     .classic-amll-media-button,
     .classic-amll-media-button > svg,
     .classic-amll-toggle-button,

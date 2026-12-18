@@ -122,10 +122,11 @@ export default function Slider() {
                     }
                 }}
                 onMouseDown={(event) => {
-                    if (!canSeek) {
+                    if (!canSeek || event.button !== 0) {
                         return;
                     }
                     event.preventDefault();
+                    event.currentTarget.focus({ preventScroll: true });
                     isPressedRef.current = true;
                     setSeekPercent(getPercentFromClientX(event.clientX));
                 }}

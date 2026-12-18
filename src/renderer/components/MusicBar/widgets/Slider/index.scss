@@ -15,6 +15,13 @@
     pointer-events: auto;
     touch-action: none;
 
+    // The hairline sits on the upper edge of the dock in both themes.
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -10px 0 0;
+    }
+
     &:hover,
     &:focus-visible,
     .music-bar--slider-container[data-seeking="true"] & {
@@ -81,7 +88,9 @@
 
 // Glass timeline: the seek surface owns the complete top edge while elapsed and
 // total time share one A/B label on the right.
-html[data-ui-style="glass"] .music-bar--slider-container {
+html[data-ui-style="glass"] .music-bar-container .music-bar-shell > .music-bar--slider-container {
+  // The full-width controls grid follows the slider and otherwise receives its clicks.
+  z-index: 2;
   top: 2px;
   bottom: auto;
   height: 22px;
@@ -119,7 +128,7 @@ html[data-ui-style="glass"] .music-bar--slider-container {
     left: 0;
     right: 0;
     width: auto;
-    height: 14px;
+    height: 10px;
 
     &::after {
       content: "";

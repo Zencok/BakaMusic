@@ -206,6 +206,7 @@ function ClassicSlider({
                         return;
                     }
                     event.preventDefault();
+                    event.currentTarget.focus({ preventScroll: true });
                     draggingRef.current = true;
                     event.currentTarget.setPointerCapture(event.pointerId);
                     updateFromPointer(event);
@@ -225,7 +226,9 @@ function ClassicSlider({
                     }
                 }}
             >
-                <div className="classic-amll-slider-fill" style={{ transform: `scaleX(${percent})` }}></div>
+                <div className="classic-amll-slider-rail">
+                    <div className="classic-amll-slider-fill" style={{ transform: `scaleX(${percent})` }} />
+                </div>
             </div>
             {afterIcon}
         </div>
