@@ -7,11 +7,40 @@ const { once } = require("node:events");
 const { PluginManager, app, downloads, downloadOptions, taskRoot, provider, providerId, load } = require("./v2-registry.test.cjs");
 const digest = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
+async function testBatchUpdate() {
+    const directory = "src/renderer/pages/main-page/views/plugin-manager-view";
+    const { updateSelectedPlugins } = load(`${directory}/batch-update.ts`, {
+        "./import-format": load(`${directory}/import-format.ts`),
+        "@/common/concurrency-util": load("src/common/concurrency-util.ts"),
+    });
+    const plugins = Array.from({ length: 9 }, (_, i) => ({
+        id: String(i), name: String(i), srcUrl: ` https://plugins.example/${i} `,
+    }));
+    const calls = [];
+    const gate = Promise.withResolvers();
+    const pending = updateSelectedPlugins([...plugins, plugins[0], { id: "local" }], async (url, options) => {
+        calls.push([url, options.expectedId]);
+        if (options.expectedId === "1") throw new Error("early");
+        await gate.promise;
+        if (options.expectedId === "0") throw new Error("late");
+    });
+    assert.equal(calls.length, 6);
+    await new Promise(setImmediate);
+    assert.equal(calls.length, 7);
+    gate.resolve();
+    assert.deepEqual(await pending, {
+        succeeded: 7, skipped: 1,
+        failures: [{ plugin: "0", error: "late" }, { plugin: "1", error: "early" }],
+    });
+    assert.deepEqual(calls, plugins.map((plugin) => [plugin.srcUrl.trim(), plugin.id]));
+}
+
 async function main() {
     const manager = new PluginManager();
     const script = provider();
     const hash = digest(script);
     try {
+        await testBatchUpdate();
         await manager.setup({ mainWindow: { isDestroyed: () => false, webContents: { send() {
             return undefined;
         } } } });

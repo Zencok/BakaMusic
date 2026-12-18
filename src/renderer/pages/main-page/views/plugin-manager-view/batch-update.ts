@@ -1,12 +1,16 @@
+import { mapWithConcurrency } from "@/common/concurrency-util";
 import { getPluginUpdateOptions } from "./import-format";
 
-/** Update one package at a time so registry writes cannot race each other. */
+// Overlap downloads while the main process serializes registry mutations.
+const UPDATE_CONCURRENCY = 6;
+
 export async function updateSelectedPlugins(
     plugins: IPlugin.Manifest[],
     install: (url: string, options: IPlugin.ImportOptions) => Promise<unknown>,
 ) {
     const result = { succeeded: 0, skipped: 0, failures: [] as { plugin: string; error: string }[] };
     const seen = new Set<string>();
+    const updates: { plugin: IPlugin.Manifest; url: string }[] = [];
     for (const plugin of plugins) {
         if (seen.has(plugin.id)) continue;
         seen.add(plugin.id);
@@ -15,13 +19,18 @@ export async function updateSelectedPlugins(
             result.skipped += 1;
             continue;
         }
+        updates.push({ plugin, url });
+    }
+    const outcomes = await mapWithConcurrency(updates, UPDATE_CONCURRENCY, async ({ plugin, url }) => {
         try {
             await install(url, getPluginUpdateOptions(plugin));
-            result.succeeded += 1;
+            return null;
         } catch (error) {
-            result.failures.push({ plugin: plugin.name, error: error instanceof Error ? error.message : String(error) });
+            return { plugin: plugin.name, error: error instanceof Error ? error.message : String(error) };
         }
-    }
+    });
+    result.failures = outcomes.filter((failure) => failure !== null);
+    result.succeeded = updates.length - result.failures.length;
     return result;
 }
 
