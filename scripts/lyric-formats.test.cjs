@@ -443,4 +443,44 @@ function parse(raw, format) {
     assert.equal(romanizationByText.get("さようなら"), "sayounara");
 }
 
+// 同时间戳成对出现的 AI 罗马音导出（拉丁行在前、原文在后）：两行一组时
+// 也必须把东亚原文选为主歌词，而不是让拉丁罗马音行当主行、原文被错误
+// 归到 translation —— 否则罗马音开关怎么切都只剩罗马音行。
+{
+    const lrc = [
+        "[ti:16号爱人]",
+        "[00:15.628]<00:15.628>fu <00:15.848>fu <00:16.088>gin <00:16.458>ci",
+        "[00:15.628]<00:15.628>苦<00:15.848>苦<00:16.088>坚<00:16.458>持",
+        "[00:19.208]<00:19.208>wai <00:19.508>ho <00:20.018>ba",
+        "[00:19.208]<00:19.208>为<00:19.508>何<00:20.018>不",
+        "",
+    ].join("\r\n");
+    const parser = new LyricParser(lrc, { musicItem: { artist: "容祖儿", title: "16号爱人", id: "t", platform: "t" } });
+    const items = parser.getLyricItems().filter((item) => item.lrc.trim());
+
+    assert.equal(items.length, 2, "两个时间戳各折叠为一行");
+    assert.ok(/苦/.test(items[0].lrc), "主行应为原文");
+    assert.ok(!/[a-z]{2}/.test(items[0].lrc.replace(/<[^>]*>/g, "")), "主行不应含拉丁词");
+    assert.ok(/fu/.test(items[0].romanization ?? ""), "拉丁行应作为 romanization 附着");
+    assert.equal(items[0].translation, undefined, "原文不应被错误归到 translation");
+    assert.ok(/为/.test(items[1].lrc));
+    assert.ok(/wai/.test(items[1].romanization ?? ""));
+    assert.equal(parser.hasRomanization, true);
+    assert.equal(parser.hasTranslation, false);
+}
+
+// 成对分组中的英文歌词（本身就是拉丁文）：不满足罗马音特征时不得翻转，
+// 主行保持第一行，避免把正常英文歌歌词当罗马音丢进 romanization。
+{
+    const lrc = [
+        "[00:01.000]I really want to stay at your house",
+        "[00:05.000]Maybe then you could understand me",
+        "",
+    ].join("\r\n");
+    const items = parse(lrc, "lrc");
+    assert.equal(items.length, 2);
+    assert.equal(items[0].lrc, "I really want to stay at your house");
+    assert.equal(items[0].romanization, undefined);
+}
+
 console.log("lyric-formats: all assertions passed");
