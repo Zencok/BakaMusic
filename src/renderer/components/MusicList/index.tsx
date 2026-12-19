@@ -1,4 +1,4 @@
-import { getMediaPrimaryKey, getInternalData, isSameMedia, isV2Media } from "@/common/media-util";
+import { getMediaPrimaryKey, getInternalData, isSameMedia } from "@/common/media-util";
 import getSourceName from "@renderer/utils/get-source-name";
 import "./index.scss";
 import albumImg from "@/renderer/utils/default-album-cover";
@@ -16,6 +16,7 @@ import {
     formatMusicSharePayload,
     formatMusicSongIdTitle,
     getNavigableArtists,
+    musicMenuProvider,
     type IMusicArtistEntry,
 } from "@/common/music-identity";
 import { appNavigate } from "@renderer/utils/app-navigate";
@@ -148,10 +149,10 @@ async function copyWithToast(text: string) {
 function formatArtistEntryLabel(entry: IMusicArtistEntry, unknownLabel: string): string {
     const name = entry.name || unknownLabel;
     const parts: string[] = [];
-    if (entry.artistId) {
+    if (entry.artistId !== null) {
         parts.push(`id: ${entry.artistId}`);
     }
-    if (entry.artistMid && entry.artistMid !== entry.artistId) {
+    if (entry.artistMid && entry.artistMid !== String(entry.artistId)) {
         parts.push(`mid: ${entry.artistMid}`);
     }
     return parts.length ? `${name} (${parts.join(", ")})` : name;
@@ -183,7 +184,10 @@ function navigateToAlbumPage(albumItem: IAlbum.IAlbumItem) {
     }
 }
 
-function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuItem {
+function buildArtistContextMenuItem(
+    musicItem: IMusic.IMusicItem,
+    provider: ReturnType<typeof musicMenuProvider>,
+): IContextMenuItem {
     const unknownArtist = i18n.t("media.unknown_artist");
     const title = `${i18n.t("media.media_type_artist")}: ${
         formatMusicArtistTitle(musicItem, unknownArtist)
@@ -191,7 +195,7 @@ function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuI
     const local = isLocalMusic(musicItem);
     const navigable = local ? [] : getNavigableArtists(musicItem);
     const copyArtist = () => {
-        void copyWithToast(buildMusicArtistCopyPayload(musicItem));
+        void copyWithToast(buildMusicArtistCopyPayload(musicItem, provider));
     };
 
     // Local / no artist id → left/right both copy.
@@ -218,19 +222,12 @@ function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuI
                     navigateToArtistPage(artistItem);
                 },
                 onContextMenu() {
-                    if (isV2Media(musicItem)) {
-                        void copyWithToast(buildMusicArtistCopyPayload({
-                            ...musicItem,
-                            artists: [{ id: entry.artistId }],
-                        }));
-                        return;
-                    }
                     void copyWithToast(
                         JSON.stringify({
-                            platform: musicItem.platform,
+                            ...provider,
                             name: entry.name || "",
-                            ...(entry.artistId ? { artistId: entry.artistId } : {}),
-                            ...(entry.artistMid && entry.artistMid !== entry.artistId
+                            ...(entry.artistId !== null ? { artistId: String(entry.artistId) } : {}),
+                            ...(entry.artistMid && entry.artistMid !== String(entry.artistId)
                                 ? { artistMid: entry.artistMid }
                                 : {}),
                         }),
@@ -251,13 +248,16 @@ function buildArtistContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuI
     };
 }
 
-function buildAlbumContextMenuItem(musicItem: IMusic.IMusicItem): IContextMenuItem {
+function buildAlbumContextMenuItem(
+    musicItem: IMusic.IMusicItem,
+    provider: ReturnType<typeof musicMenuProvider>,
+): IContextMenuItem {
     const title = `${i18n.t("media.media_type_album")}: ${
         formatMusicAlbumTitle(musicItem, i18n.t("media.unknown_album"))
     }`;
     const albumItem = !isLocalMusic(musicItem) ? buildAlbumItemFromMusic(musicItem) : null;
     const copyAlbum = () => {
-        void copyWithToast(buildMusicAlbumCopyPayload(musicItem));
+        void copyWithToast(buildMusicAlbumCopyPayload(musicItem, provider));
     };
 
     // No navigable album → left/right both copy.
@@ -296,16 +296,19 @@ export function showMusicContextMenu(
         && selectedMusicItems.every(isLocalMusic);
     if (!isArray) {
         const musicItem = musicItems;
+        const provider = musicMenuProvider(musicItem, PluginManager.getPluginByPlatform(musicItem.platform)?.name);
+        const copySong = () => {
+            void copyWithToast(buildMusicSongCopyPayload(musicItem, provider));
+        };
         menuItems.push(
             {
-                title: formatMusicSongIdTitle(musicItem),
+                title: formatMusicSongIdTitle(musicItem, provider.providerName),
                 icon: "identification",
-                onClick() {
-                    void copyWithToast(buildMusicSongCopyPayload(musicItem));
-                },
+                onClick: copySong,
+                onContextMenu: copySong,
             },
-            buildArtistContextMenuItem(musicItem),
-            buildAlbumContextMenuItem(musicItem),
+            buildArtistContextMenuItem(musicItem, provider),
+            buildAlbumContextMenuItem(musicItem, provider),
             {
                 title: i18n.t("music_list_context_menu.share_music"),
                 icon: "share",

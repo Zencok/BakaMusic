@@ -125,4 +125,32 @@ assert.deepEqual(
     ["A", "B"],
 );
 
+const identity = require("../src/common/music-identity.ts");
+const song = {
+    platform: "org.example.music", id: 42, songmid: "track-mid", title: "Song",
+    singerList: [{ name: "A", id: 0, mid: "a", extra: "ref" }, { name: "B", singerId: "01" }],
+    album: "Record", albumid: 32, albummid: "record-mid",
+};
+const provider = identity.musicMenuProvider(song, " Example ");
+assert.equal(identity.formatMusicSongIdTitle(song, provider.providerName), "ID: Example (id: 42, mid: track-mid)");
+assert.deepEqual(JSON.parse(identity.buildMusicSongCopyPayload(song, provider)), {
+    providerId: song.platform, providerName: "Example", id: "42", name: "Song", mid: "track-mid",
+});
+assert.equal(identity.formatMusicArtistTitle(song, "?"), "A, B (id: 0, mid: a)");
+const children = identity.getNavigableArtists(song);
+assert.deepEqual(children.map(({ artistItem }) => artistItem.id), [0, "01"]);
+assert.equal(children[0].artistItem.extra, "ref");
+assert.equal(children[0].artistItem.singerMID, "a");
+assert.deepEqual(JSON.parse(identity.buildMusicArtistCopyPayload(song, provider)), {
+    ...provider, artists: [{ name: "A", artistId: "0", artistMid: "a" }, { name: "B", artistId: "01" }],
+});
+assert.equal(identity.buildMusicArtistCopyPayload({ ...song, singerList: ["A"] }, provider), "A");
+assert.equal(identity.formatMusicAlbumTitle(song, "?"), "Record (id: 32, mid: record-mid)");
+assert.equal(identity.buildAlbumItemFromMusic(song).id, 32);
+assert.equal(identity.buildAlbumItemFromMusic(song).albumMID, "record-mid");
+assert.deepEqual(JSON.parse(identity.buildMusicAlbumCopyPayload(song, provider)), {
+    ...provider, album: "Record", albumId: "32", albumMid: "record-mid",
+});
+assert.equal(identity.buildMusicAlbumCopyPayload({ platform: song.platform, album: "Title" }, provider), "Title");
+
 console.log("Music quality metadata tests passed.");

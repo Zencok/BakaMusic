@@ -57,7 +57,7 @@ const _defaultAppConfig: IAppConfig =  {
     "normal.uiFontSize": DEFAULT_UI_FONT_SIZE,
     "normal.uiStyle": "glass",
     "normal.detailAutoHideMusicBar": false,
-    "normal.classicAmllPlaybackDetail": false,
+    "normal.classicAmllPlaybackDetail": true,
     "private.lyricWindowSize": {
         width: 940,
         height: 180,

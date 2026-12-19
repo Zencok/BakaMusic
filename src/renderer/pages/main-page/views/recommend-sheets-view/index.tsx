@@ -1,4 +1,4 @@
-import Condition from "@/renderer/components/Condition";
+import DailyPicks from "./DailyPicks";
 import NoPlugin from "@/renderer/components/NoPlugin";
 import { Tab } from "@headlessui/react";
 import { useNavigate } from "react-router-dom";
@@ -16,6 +16,7 @@ export default function RecommendSheetsView() {
         "all",
         "provider",
     );
+    const daily = useSortedSupportedPlugins(["discovery.daily"], "all", "provider");
     const navigate = useNavigate();
     const { t } = useTranslation();
     const pageScrollRef = usePageScrollPosition<HTMLDivElement>();
@@ -26,18 +27,25 @@ export default function RecommendSheetsView() {
             id="page-container"
             className="page-container recommend-sheets-view--container"
         >
-            <Condition
-                condition={availablePlugins.length}
-                falsy={
-                    <NoPlugin
-                        supportMethod={t("discovery_pages.recommend_title")}
-                        height={"100%"}
-                    ></NoPlugin>
-                }
-            >
+
+            {(availablePlugins.length || daily.length) ? (
+                <div className="discovery-page-heading">
+                    <span className="discovery-page-eyebrow">
+                        {t("discovery_pages.recommend_eyebrow")}
+                    </span>
+                    <h1>{t("discovery_pages.recommend_title")}</h1>
+                    {!!availablePlugins.length && <p>{t("discovery_pages.recommend_subtitle")}</p>}
+                </div>
+            ) : null}
+            <DailyPicks plugins={daily} curated={!!availablePlugins.length} />
+            {!availablePlugins.length && !daily.length && (
+                <NoPlugin supportMethod={t("discovery_pages.recommend_title")} height="100%" />
+            )}
+            {!!availablePlugins.length && (
                 <Tab.Group
                     defaultIndex={history.state?.usr?.pluginIndex}
                     onChange={(index) => {
+                        if (!availablePlugins[index]) return;
                         const usr = history.state?.usr ?? {};
 
                         navigate("", {
@@ -52,13 +60,6 @@ export default function RecommendSheetsView() {
                     }}
                 >
                     <header className="discovery-page-header">
-                        <div className="discovery-page-heading">
-                            <span className="discovery-page-eyebrow">
-                                {t("discovery_pages.recommend_eyebrow")}
-                            </span>
-                            <h1>{t("discovery_pages.recommend_title")}</h1>
-                            <p>{t("discovery_pages.recommend_subtitle")}</p>
-                        </div>
                         <DiscoverySourceSwitcher
                             label={t("discovery_pages.source")}
                             plugins={availablePlugins}
@@ -72,7 +73,7 @@ export default function RecommendSheetsView() {
                         ))}
                     </Tab.Panels>
                 </Tab.Group>
-            </Condition>
+            )}
         </div>
     );
 }

@@ -49,8 +49,10 @@ fn seek_matches_linear_through_peaks_and_eos() {
 }
 
 #[test]
-fn only_sixteen_channels_and_valid_eos() {
+fn supported_channel_counts_and_valid_eos() {
     let mut head = DATA[..64].to_vec();
+    assert!(matches_header(&head));
+    head[39] = 12;
     assert!(matches_header(&head));
     head[39] = 2;
     assert!(!matches_header(&head));
@@ -104,4 +106,33 @@ fn retained_ranges_reuse_initial_headers_and_recover_after_cancel() {
     session.store(true, Ordering::Release);
     assert!(decoder.bind_range(Default::default()));
     assert!(decoder.seek_secs(0.0).is_err());
+}
+
+// Three seconds of 300 Hz at 8 kHz, amplitude 0.01 * (channel + 1).
+#[test]
+fn native_twelve_channels_preserve_packet_order_and_seek() {
+    let data = include_bytes!("fixtures/vorbis12.ogg");
+    let source = AudioSource::Memory(Cursor::new(data.to_vec()));
+    let mut decoder = open_decoder(source, "pro.mgg", &DecoderRuntimeConfig::default()).unwrap();
+    assert_eq!(decoder.channels(), 12);
+    assert_eq!(decoder.channel_mask(), Some(0x2d63f));
+    let mut raw = OggStreamReader::new(Cursor::new(data)).unwrap();
+    let mut pcm = Vec::new();
+    let mut out = Vec::new();
+    while let Some(packet) = raw.read_dec_packet_generic::<Vec<Vec<f32>>>().unwrap() {
+        for i in 0..packet[0].len() {
+            pcm.extend(packet.iter().map(|channel| channel[i]));
+        }
+    }
+    pcm.truncate(24000 * 12);
+    assert_eq!(pcm.len(), 24000 * 12);
+    for frame in [0, 17000, 23999, 800, 24000] {
+        decoder.seek_secs(frame as f64 / 8000.0).unwrap();
+        let mut pos = frame * 12;
+        while decoder.next_frame(&mut out).unwrap() {
+            assert!(out == pcm[pos..pos + out.len()], "PCM mismatch at {pos}");
+            pos += out.len();
+        }
+        assert_eq!(pos, pcm.len());
+    }
 }

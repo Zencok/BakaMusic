@@ -1,5 +1,5 @@
 import Store from "@/common/store";
-import SvgAsset, { SvgAssetIconNames } from "@/renderer/components/SvgAsset";
+import SvgAsset from "@/renderer/components/SvgAsset";
 import {
     getQualityAbbr,
     isMasterQuality,
@@ -7,7 +7,7 @@ import {
     type IMusicQualityChoice,
 } from "@/renderer/utils/music-quality";
 import { CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import SpatialQualityIcon from "./SpatialQualityIcon";
+import QualityIcon from "./QualityIcon";
 import "./index.scss";
 import { useTranslation } from "react-i18next";
 
@@ -58,30 +58,6 @@ function normalizeAnchorRect(anchor?: HTMLElement | DOMRect | IAnchorRect | null
         width: rect.width,
         height: rect.height,
     };
-}
-
-function getQualityIconName(quality: IMusic.IQualityKey): SvgAssetIconNames {
-    if (isMasterQuality(quality)) {
-        return "sparkles";
-    }
-
-    switch (quality) {
-        case "96k":
-        case "128k":
-            return "lq";
-        case "192k":
-            return "mq";
-        case "320k":
-            return "hq";
-        case "flac":
-        case "flac24bit":
-        case "hires":
-            return "sq";
-        case "vinyl":
-            return "cd";
-        default:
-            return "headphone";
-    }
 }
 
 export function showQualitySelectPopover(payload: IShowQualitySelectPopoverPayload) {
@@ -274,11 +250,7 @@ export default function QualitySelectPopover() {
                                         }}
                                     >
                                         <div className="quality-select-popover-option-icon">
-                                            {isSpatialAudioQuality(choice.value) ? (
-                                                <SpatialQualityIcon quality={choice.value} />
-                                            ) : (
-                                                <SvgAsset iconName={getQualityIconName(choice.value)} />
-                                            )}
+                                            <QualityIcon quality={choice.value} />
                                         </div>
                                         <div className="quality-select-popover-option-main">
                                             <span className="quality-select-popover-option-title">

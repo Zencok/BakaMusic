@@ -1,0 +1,147 @@
+.daily-picks {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 260ms ease, opacity 160ms ease;
+
+  > div { overflow: hidden; min-height: 0; }
+  &[data-empty="true"] { grid-template-rows: 0fr; opacity: 0; }
+
+  @starting-style {
+    &[data-expand="true"] { grid-template-rows: 0fr; opacity: 0; }
+  }
+
+  h2 {
+    display: flex;
+    gap: 0.7rem;
+    align-items: baseline;
+    margin: 1.6rem 0 0;
+    font-size: 1.2rem;
+    color: var(--appTextPrimary);
+
+    small { color: var(--appTextSecondary); font-size: 0.8rem; font-weight: 500; }
+  }
+
+  .daily-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--appTextSecondary);
+    cursor: pointer;
+
+    input { margin: 0; cursor: pointer; accent-color: var(--primaryColor); }
+    &:hover { color: var(--appTextPrimary); }
+  }
+
+  .daily-grid {
+    &:empty { display: none; }
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px 0 3px;
+
+    &:has(> :only-child) { grid-template-columns: min(100%, 360px); }
+    &:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 360px)); }
+    @container (min-width: 750px) {
+      &:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 360px)); }
+    }
+    @container (width < 750px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @container (max-width: 443px) {
+      &, &:has(> :nth-child(2):last-child) { grid-template-columns: 1fr; }
+    }
+  }
+
+  .daily-card {
+    --accent: var(--discovery-cool);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    min-height: 80px;
+    border-radius: 16px;
+    background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 16%, transparent),
+      color-mix(in srgb, var(--textColor) 4%, transparent));
+    box-shadow: inset 0 0 0 1px var(--discovery-line);
+    transition: box-shadow 180ms ease;
+
+    &:nth-child(even) { --accent: var(--discovery-warm); }
+    &:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+    &[data-enter="true"] { animation: daily-enter 220ms ease-out backwards; }
+    &[data-leaving="true"] { animation: daily-leave 160ms ease-in forwards; }
+
+    button {
+      border: 0;
+      background: transparent;
+      color: var(--appTextPrimary);
+      cursor: pointer;
+      &:disabled { cursor: progress; }
+      &:focus-visible { outline: 2px solid var(--primaryColor); outline-offset: -3px; }
+    }
+
+    .daily-open {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+      align-self: stretch;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 4px 10px 8px;
+      text-align: left;
+      border-radius: inherit;
+    }
+
+    .daily-cover {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 48px;
+      aspect-ratio: 1;
+      overflow: hidden;
+      border-radius: 11px;
+      background: color-mix(in srgb, var(--accent) 22%, transparent);
+      font-size: 1.5rem;
+      font-weight: 800;
+      img { width: 100%; height: 100%; object-fit: cover; }
+    }
+
+    .daily-copy {
+      display: grid;
+      min-width: 0;
+      gap: 5px;
+      small, strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      small { font-size: min(0.78rem, 12px); color: var(--appTextSecondary); }
+      strong { font-size: min(0.94rem, 14px); }
+    }
+
+    .daily-play {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      margin-right: 7px;
+      padding: 0;
+      border-radius: 50%;
+      background: color-mix(in srgb, var(--accent) 23%, transparent);
+      &:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+    }
+  }
+
+  ~ * .discovery-source-switcher { margin-top: 0.25rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    &, .daily-card[data-enter] { animation: none; transition: none; }
+  }
+}
+
+@keyframes daily-enter {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+@keyframes daily-leave {
+  to { opacity: 0; transform: translateY(-6px); }
+}
+
+.daily-picks[data-empty="true"] + .no-plugin-container { visibility: hidden; }

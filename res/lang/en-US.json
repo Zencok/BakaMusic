@@ -476,6 +476,15 @@
         "statistics": "Listening Stats"
     },
     "discovery_pages": {
+        "daily_hide_disconnected": "Hide disconnected sources",
+        "daily_title": "Daily picks",
+        "daily_curated": "Curated playlists",
+        "daily_loading": "Loading…",
+        "daily_connect": "Connect",
+        "daily_login": "Reconnect",
+        "daily_updating": "Updating…",
+        "daily_error": "Unavailable · Retry",
+        "daily_play_error": "Playback failed · Retry",
         "recommend_eyebrow": "CURATED FOR YOU",
         "recommend_title": "Recommended Playlists",
         "recommend_subtitle": "Pick a playlist for this moment, shaped by mood, setting, and what is moving now.",

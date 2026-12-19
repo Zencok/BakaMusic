@@ -476,6 +476,15 @@
         "statistics": "听歌统计"
     },
     "discovery_pages": {
+        "daily_hide_disconnected": "隐藏未连接",
+        "daily_title": "每日推荐",
+        "daily_curated": "精选歌单",
+        "daily_loading": "正在加载…",
+        "daily_connect": "去连接",
+        "daily_login": "重新连接",
+        "daily_updating": "更新中…",
+        "daily_error": "暂时不可用 · 重试",
+        "daily_play_error": "播放失败 · 重试",
         "recommend_eyebrow": "CURATED FOR YOU",
         "recommend_title": "推荐歌单",
         "recommend_subtitle": "从情绪、场景与正在流行的声音中，挑一张适合此刻的歌单。",

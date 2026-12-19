@@ -6,9 +6,21 @@ import { requirePluginEntityRef, type PluginEntityRef } from "./plugin-entity-re
  * Field names vary by platform plugin (QQ / Netease / Kugou / Kuwo / Migu…).
  */
 
-function entityId(value: unknown): string | number | null {
-    return typeof value === "number" && Number.isFinite(value) ? value
-        : typeof value === "string" && value.length ? value : null;
+// Menu copies expose public metadata. Internal V2 references retain typed IDs.
+export function musicMenuProvider(item: IMusic.IMusicItemPartial, name?: string) {
+    const providerId = String(item.platform ?? "");
+    const providerName = nonEmpty(name);
+    return providerName && providerName !== providerId ? { providerId, providerName } : { providerId };
+}
+
+type MenuProvider = ReturnType<typeof musicMenuProvider>;
+
+function pickId(...values: unknown[]) {
+    for (const value of values) {
+        if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+        if (typeof value === "string" && value.trim()) return value;
+    }
+    return null;
 }
 
 function buildV2CopyPayload(providerId: unknown, kind: PluginEntityRef["kind"], ids: unknown[]): string {
@@ -55,7 +67,6 @@ export interface IMusicSongIds {
 
 export function getMusicSongIds(musicItem: IMusic.IMusicItemPartial): IMusicSongIds {
     const item = musicItem as Record<string, unknown>;
-    if (isV2Media(musicItem)) return { id: entityId(item.id), songmid: null, mid: null, hash: null, copyrightId: null };
     return {
         id: pickFirst(item.id, item.songid, item.songId),
         songmid: pickFirst(item.songmid, item.songMid),
@@ -70,8 +81,8 @@ export function getMusicSongIds(musicItem: IMusic.IMusicItemPartial): IMusicSong
     };
 }
 
-export function formatMusicSongIdTitle(musicItem: IMusic.IMusicItemPartial): string {
-    const platform = nonEmpty(musicItem.platform) ?? "unknown";
+export function formatMusicSongIdTitle(musicItem: IMusic.IMusicItemPartial, providerName?: string): string {
+    const platform = nonEmpty(providerName) ?? nonEmpty(musicItem.platform) ?? "unknown";
     const ids = getMusicSongIds(musicItem);
     const mid = ids.songmid || ids.mid;
     const pairText = formatIdPairs([
@@ -86,13 +97,13 @@ export function formatMusicSongIdTitle(musicItem: IMusic.IMusicItemPartial): str
     return `ID: ${platform}`;
 }
 
-export function buildMusicSongCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
-    if (isV2Media(musicItem)) {
+export function buildMusicSongCopyPayload(musicItem: IMusic.IMusicItemPartial, provider?: MenuProvider): string {
+    if (!provider && isV2Media(musicItem)) {
         return buildV2CopyPayload(musicItem.platform, "music", [musicItem.id]);
     }
     const ids = getMusicSongIds(musicItem);
-    const payload: Record<string, string | number> = {
-        platform: String(musicItem.platform ?? ""),
+    const payload: Record<string, string | number | undefined> = {
+        ...(provider ?? { platform: String(musicItem.platform ?? "") }),
     };
     const name = nonEmpty(musicItem.title);
     if (name) {
@@ -119,6 +130,7 @@ export interface IMusicArtistEntry {
     artistId: string | number | null;
     artistMid: string | null;
     avatar: string | null;
+    reference?: Record<string, unknown>;
 }
 
 export interface IMusicArtistIds {
@@ -176,11 +188,12 @@ function normalizeSingerEntry(raw: unknown): IMusicArtistEntry | null {
     const name = pickFirst(
         entry.name,
         entry.singerName,
+        entry.title,
         entry.artist,
         entry.author_name,
         entry.authorName,
     );
-    const artistId = pickFirst(
+    const artistId = pickId(
         entry.id,
         entry.singerid,
         entry.singerId,
@@ -203,6 +216,7 @@ function normalizeSingerEntry(raw: unknown): IMusicArtistEntry | null {
         entry.artistmid,
     );
     const avatar = pickFirst(
+        entry.artwork,
         entry.avatar,
         entry.img,
         entry.picUrl,
@@ -214,10 +228,10 @@ function normalizeSingerEntry(raw: unknown): IMusicArtistEntry | null {
         entry.cover,
         entry.headPic,
     );
-    if (!name && !artistId && !artistMid) {
+    if (!name && artistId === null && !artistMid) {
         return null;
     }
-    return { name, artistId, artistMid, avatar };
+    return { name, artistId, artistMid, avatar, reference: entry };
 }
 
 function collectSingerList(item: Record<string, unknown>): unknown[] {
@@ -259,7 +273,7 @@ function looksLikeMultiArtistJoined(text: string | number | null | undefined): b
 }
 
 function splitMultiArtistField(text: string | number | null): string[] {
-    if (!text) {
+    if (text === null) {
         return [];
     }
     return String(text)
@@ -299,12 +313,6 @@ function expandJoinedArtistEntries(entries: IMusicArtistEntry[]): IMusicArtistEn
 /** All artists on a track (singerList / ar / top-level fields). */
 export function getMusicArtists(musicItem: IMusic.IMusicItemPartial): IMusicArtistEntry[] {
     const item = musicItem as Record<string, unknown>;
-    if (isV2Media(musicItem)) {
-        const artists = Array.isArray(item.artists) ? item.artists : [{ id: item.artistId, name: item.artist, avatar: item.artistAvatar }];
-        return artists.filter((artist): artist is Record<string, unknown> => Boolean(artist && typeof artist === "object")).map((artist) => ({
-            name: nonEmpty(artist.name ?? artist.title), artistId: entityId(artist.id), artistMid: null, avatar: nonEmpty(artist.avatar ?? artist.artwork),
-        })).filter((artist) => artist.name !== null || artist.artistId !== null);
-    }
     const fromList = collectSingerList(item)
         .map(normalizeSingerEntry)
         .filter((entry): entry is IMusicArtistEntry => entry != null);
@@ -312,9 +320,9 @@ export function getMusicArtists(musicItem: IMusic.IMusicItemPartial): IMusicArti
     if (fromList.length > 0) {
         // When plugins only fill id/mid on the first singer, still keep every name.
         // If top-level has a single id and list entries lack ids entirely, attach to first.
-        const anyListId = fromList.some((entry) => entry.artistId ?? entry.artistMid);
+        const anyListId = fromList.some((entry) => entry.artistId !== null || entry.artistMid !== null);
         if (!anyListId) {
-            const topId = pickFirst(
+            const topId = pickId(
                 item.artistId,
                 item.artistid,
                 item.artist_id,
@@ -331,7 +339,7 @@ export function getMusicArtists(musicItem: IMusic.IMusicItemPartial): IMusicArti
                 item.singermid,
                 item.singer_mid,
             );
-            if (topId || topMid) {
+            if (topId !== null || topMid) {
                 fromList[0] = {
                     ...fromList[0],
                     artistId: fromList[0].artistId || topId,
@@ -344,7 +352,7 @@ export function getMusicArtists(musicItem: IMusic.IMusicItemPartial): IMusicArti
 
     // Fallback: scalar artist / artistId — also split Kuwo-style joined fields.
     const artistName = pickFirst(musicItem.artist);
-    const artistId = pickFirst(
+    const artistId = pickId(
         item.artistId,
         item.artistid,
         item.artist_id,
@@ -361,11 +369,11 @@ export function getMusicArtists(musicItem: IMusic.IMusicItemPartial): IMusicArti
         item.singermid,
         item.singer_mid,
     );
-    if (!artistName && !artistId && !artistMid) {
+    if (!artistName && artistId === null && !artistMid) {
         return [];
     }
     return expandJoinedArtistEntries([
-        { name: artistName, artistId, artistMid, avatar: null },
+        { name: artistName, artistId, artistMid, avatar: pickFirst(item.artistArtwork, item.artistAvatar, item.artistPic, item.singerPic) },
     ]);
 }
 
@@ -405,7 +413,7 @@ export function formatMusicArtistTitle(
         ["id", first?.artistId ?? null],
         [
             "mid",
-            first?.artistMid && first.artistMid !== first.artistId
+            first?.artistMid && first.artistMid !== String(first.artistId)
                 ? first.artistMid
                 : null,
         ],
@@ -423,16 +431,16 @@ function artistEntryToCopyRow(entry: IMusicArtistEntry): Record<string, string |
         row.name = entry.name;
     }
     if (entry.artistId !== null) {
-        row.artistId = entry.artistId;
+        row.artistId = String(entry.artistId);
     }
-    if (entry.artistMid && entry.artistMid !== entry.artistId) {
+    if (entry.artistMid && entry.artistMid !== String(entry.artistId)) {
         row.artistMid = entry.artistMid;
     }
     return row;
 }
 
-export function buildMusicArtistCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
-    if (isV2Media(musicItem)) {
+export function buildMusicArtistCopyPayload(musicItem: IMusic.IMusicItemPartial, provider?: MenuProvider): string {
+    if (!provider && isV2Media(musicItem)) {
         const item = musicItem as Record<string, unknown>;
         const artists = Array.isArray(item.artists) ? item.artists : [{ id: item.artistId }];
         const ids = artists
@@ -451,7 +459,7 @@ export function buildMusicArtistCopyPayload(musicItem: IMusic.IMusicItemPartial)
         .filter((name): name is string => !!name)
         .join(", ");
     const joinedName = pickFirst(musicItem.artist, joinedFromList) ?? "";
-    const hasAnyId = artists.some((entry) => entry.artistId ?? entry.artistMid);
+    const hasAnyId = artists.some((entry) => entry.artistId !== null || entry.artistMid !== null);
 
     // No ids → plain name string.
     if (!hasAnyId) {
@@ -460,7 +468,7 @@ export function buildMusicArtistCopyPayload(musicItem: IMusic.IMusicItemPartial)
 
     // Clean shape: platform + artists[{name, artistId, artistMid}]
     return JSON.stringify({
-        platform: String(musicItem.platform ?? ""),
+        ...(provider ?? { platform: String(musicItem.platform ?? "") }),
         artists: artists.map(artistEntryToCopyRow),
     });
 }
@@ -475,10 +483,13 @@ export function buildArtistItemFromEntry(
     if (!platform || id === null || id === "") {
         return null;
     }
-    if (isV2Media(musicItem)) return { id, name: entry.name ?? "", platform, avatar: entry.avatar ?? "" };
     const mid = entry.artistMid || (isQqSingerMid(entry.artistId) ? String(entry.artistId) : null);
-    const artistItem: IArtist.IArtistItem = {
-        id: String(id),
+    const artistItem: IArtist.IArtistItem & { providerId: string; kind: "artist"; type: "artist" } = {
+        ...entry.reference,
+        providerId: platform,
+        kind: "artist",
+        type: "artist",
+        id: isV2Media(musicItem) ? id : String(id),
         name: entry.name || "",
         platform,
         avatar: resolveArtistAvatar(platform, entry) || "",
@@ -512,21 +523,21 @@ export function buildAlbumItemFromMusic(
     const platform = nonEmpty(musicItem.platform);
     const { albumId, albumMid, albumName } = getMusicAlbumIds(musicItem);
     const id = albumId ?? albumMid;
-    if (isV2Media(musicItem)) {
-        if (!platform || id === null || id === "") return null;
-        const nested = musicItem.album && typeof musicItem.album === "object" ? musicItem.album as Record<string, unknown> : {};
-        return { ...nested, id, platform, title: albumName ?? "", description: nonEmpty(nested.description) ?? "", artwork: nonEmpty(nested.artwork) ?? musicItem.artwork };
-    }
     if (!platform || id === null || id === "") {
         return null;
     }
+    const nested = musicItem.album && typeof musicItem.album === "object"
+        ? musicItem.album as Record<string, unknown> : {};
     const albumItem: IAlbum.IAlbumItem = {
-        id: String(id),
+        ...nested,
+        providerId: platform,
+        kind: "album",
+        id: isV2Media(musicItem) ? id : String(id),
         platform,
         title: albumName || "",
-        description: "",
+        description: nonEmpty(nested.description) ?? "",
         artist: nonEmpty(musicItem.artist) || undefined,
-        artwork: nonEmpty(musicItem.artwork) || undefined,
+        artwork: pickFirst(nested.artwork, musicItem.artwork) || undefined,
     };
     if (albumMid) {
         (albumItem as IAlbum.IAlbumItem & { albumMID?: string }).albumMID = albumMid;
@@ -550,12 +561,8 @@ export function getMusicAlbumIds(musicItem: IMusic.IMusicItemPartial): IMusicAlb
         ? item.album as Record<string, unknown>
         : null;
 
-    if (isV2Media(musicItem)) return {
-        albumId: entityId(albumObj?.id ?? item.albumId), albumMid: null,
-        albumName: pickFirst(typeof item.album === "string" ? item.album : null, albumObj?.title, albumObj?.name),
-    };
     return {
-        albumId: pickFirst(
+        albumId: pickId(
             item.albumid,
             item.albumId,
             item.album_id,
@@ -584,13 +591,13 @@ export function formatMusicAlbumTitle(
     const name = albumName || unknownLabel;
     const pairText = formatIdPairs([
         ["id", albumId],
-        ["mid", albumMid && albumMid !== albumId ? albumMid : null],
+        ["mid", albumMid && albumMid !== String(albumId) ? albumMid : null],
     ]);
     return pairText ? `${name} (${pairText})` : name;
 }
 
-export function buildMusicAlbumCopyPayload(musicItem: IMusic.IMusicItemPartial): string {
-    if (isV2Media(musicItem)) {
+export function buildMusicAlbumCopyPayload(musicItem: IMusic.IMusicItemPartial, provider?: MenuProvider): string {
+    if (!provider && isV2Media(musicItem)) {
         const item = musicItem as Record<string, unknown>;
         const album = item.album && typeof item.album === "object" ? item.album as Record<string, unknown> : null;
         const id = album?.id ?? item.albumId;
@@ -600,14 +607,14 @@ export function buildMusicAlbumCopyPayload(musicItem: IMusic.IMusicItemPartial):
     if (albumId === null && !albumMid) {
         return albumName || "";
     }
-    const payload: Record<string, string | number> = {
-        platform: String(musicItem.platform ?? ""),
+    const payload: Record<string, string | number | undefined> = {
+        ...(provider ?? { platform: String(musicItem.platform ?? "") }),
     };
     if (albumName) {
         payload.album = albumName;
     }
     if (albumId !== null) {
-        payload.albumId = albumId;
+        payload.albumId = String(albumId);
     }
     if (albumMid) {
         payload.albumMid = albumMid;

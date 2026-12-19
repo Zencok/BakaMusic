@@ -10,11 +10,10 @@ import {
     useCurrentPanelType,
 } from "@/renderer/components/Panel";
 import { showQualitySelectPopover } from "@/renderer/components/QualitySelectPopover";
-import SpatialQualityIcon from "@/renderer/components/QualitySelectPopover/SpatialQualityIcon";
+import QualityIcon from "@/renderer/components/QualitySelectPopover/QualityIcon";
 import { setFallbackAlbum } from "@/renderer/utils/img-on-error";
 import {
     getQualityDisplayText,
-    isSpatialAudioQuality,
     resolveMusicQualityChoices,
 } from "@/renderer/utils/music-quality";
 import { showModal } from "@renderer/components/Modal";
@@ -44,7 +43,6 @@ import { toast } from "react-toastify";
 import Lyric from "../Lyric";
 import ClassicAmlLBackground from "./background";
 import {
-    ClassicLosslessIcon,
     ClassicLyricsIcon,
     ClassicNextIcon,
     ClassicPauseIcon,
@@ -464,14 +462,6 @@ function ClassicMusicInfo({ album, artist, title }: Pick<
 }
 
 /** 上游用无损波形图标标记这些音质档位 */
-const losslessQualityKeys = new Set<IMusic.IQualityKey>([
-    "flac",
-    "flac24bit",
-    "hires",
-    "vinyl",
-    "master",
-]);
-
 const atmosBadgeLabels: Partial<Record<IMusic.IQualityKey, string>> = {
     atmos: "Atmos",
     atmos_plus: "Atmos Plus",
@@ -483,14 +473,12 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
     const quality = useQuality();
     const { t } = useTranslation();
     const [isResolving, setIsResolving] = useState(false);
-    const spatial = quality && isSpatialAudioQuality(quality);
-    const lossless = quality ? losslessQualityKeys.has(quality) : false;
 
     return (
         <button
             type="button"
             className="classic-amll-quality-tag"
-            data-icon={lossless ? "lossless" : spatial ? "spatial" : "none"}
+            data-icon={quality ? "quality" : "none"}
             title={quality
                 ? getQualityDisplayText(quality, t)
                 : t("music_bar.choose_music_quality")}
@@ -548,10 +536,8 @@ function ClassicQualityTag({ qualityLabel }: { qualityLabel: string }) {
                 }
             }}
         >
-            {spatial ? (
-                <SpatialQualityIcon quality={quality} className="classic-amll-quality-tag-icon" />
-            ) : lossless ? (
-                <ClassicLosslessIcon className="classic-amll-quality-tag-icon"></ClassicLosslessIcon>
+            {quality ? (
+                <QualityIcon quality={quality} className="classic-amll-quality-tag-icon" />
             ) : null}
             <span className="classic-amll-quality-tag-text">
                 {quality ? atmosBadgeLabels[quality] ?? qualityLabel : qualityLabel}

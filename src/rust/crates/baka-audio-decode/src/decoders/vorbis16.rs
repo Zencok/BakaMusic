@@ -1,4 +1,4 @@
-//! Only nonstandard 16-channel Vorbis takes this path. Ordinary Vorbis stays
+//! Native 7.1.4 and 16-channel Vorbis use Lewton. Other Vorbis stays
 //! with Symphonia. The output layout and limiter match the mobile PCM renderer.
 use super::{AudioDecoder, surround, symphonia_dec::SharedSource};
 use crate::{PlaybackError, Result, source::AudioSource};
@@ -19,7 +19,8 @@ pub(super) fn matches_header(head: &[u8]) -> bool {
     // Vorbis I requires the 30-byte identification packet alone on its BOS page.
     head.starts_with(b"OggS\0\x02")
         && head.get(26..28) == Some(&[1, 30])
-        && head.get(28..40) == Some(b"\x01vorbis\0\0\0\0\x10")
+        && head.get(28..39) == Some(b"\x01vorbis\0\0\0\0")
+        && matches!(head.get(39), Some(12 | 16))
 }
 
 fn error(e: impl std::fmt::Display) -> PlaybackError {
@@ -55,6 +56,7 @@ pub(super) struct Vorbis16 {
     remaining: Arc<AtomicUsize>,
     stream: OggStreamReader<Input>,
     serial: u32,
+    input_channels: usize,
     rate: u32,
     total: u64,
     position: u64,
@@ -89,8 +91,9 @@ impl Vorbis16 {
         let stream = Self::start(&source, &remaining)?;
         let rate = stream.ident_hdr.audio_sample_rate;
         let serial = stream.stream_serial();
-        if stream.ident_hdr.audio_channels != 16 || !(1..=384000).contains(&rate) {
-            return Err(error("Invalid 16-channel Vorbis format"));
+        let input_channels = usize::from(stream.ident_hdr.audio_channels);
+        if !matches!(input_channels, 12 | 16) || !(1..=384000).contains(&rate) {
+            return Err(error("Invalid multichannel Vorbis format"));
         }
         let total = final_granule(&tail, serial)?;
         Ok(Self {
@@ -98,6 +101,7 @@ impl Vorbis16 {
             remaining,
             stream,
             serial,
+            input_channels,
             rate,
             total,
             position: 0,
@@ -115,6 +119,9 @@ impl Vorbis16 {
     }
 
     fn history_start(&self) -> u64 {
+        if self.input_channels == surround::SPEAKERS.len() {
+            return self.position;
+        }
         self.position
             .saturating_sub(u64::from(self.rate).div_ceil(10))
     }
@@ -240,7 +247,7 @@ impl AudioDecoder for Vorbis16 {
                 Ok(None) => return Err(error("Truncated Vorbis stream")),
             };
             if self.stream.stream_serial() != self.serial
-                || packet.len() != 16
+                || packet.len() != self.input_channels
                 || packet.iter().any(|c| c.len() != packet[0].len())
             {
                 return Err(error("Changed Vorbis stream"));
@@ -270,6 +277,19 @@ impl AudioDecoder for Vorbis16 {
             // finite history, so start it at the first required sample.
             let skip = self.history_start().saturating_sub(start).min(n);
             for i in skip as usize..n as usize {
+                if self.input_channels == surround::SPEAKERS.len() {
+                    // Native 7.1.4 already uses output order. No fold or gain history.
+                    let frame = std::array::from_fn(|ch| {
+                        let sample = packet[ch][i];
+                        if sample.is_finite() {
+                            f64::from(sample)
+                        } else {
+                            0.0
+                        }
+                    });
+                    self.emit(start + i as u64, frame, out)?;
+                    continue;
+                }
                 if let Some((index, frame)) =
                     self.renderer.push(std::array::from_fn(|ch| packet[ch][i]))
                 {
