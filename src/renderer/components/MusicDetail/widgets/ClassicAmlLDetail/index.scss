@@ -320,6 +320,13 @@
     overflow: hidden;
     mask-image: linear-gradient(to right, #000 95%, transparent);
 
+    // Leave room for descenders without increasing the spacing between lines.
+    padding-bottom: 0.15em;
+
+    &:not(:last-child) {
+        margin-bottom: -0.15em;
+    }
+
     > div {
         width: max-content;
     }
