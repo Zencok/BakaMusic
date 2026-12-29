@@ -152,6 +152,14 @@ html[data-ui-style="glass"] {
       border-radius: var(--liquidGlassRadius);
     }
 
+    .music-bar-hover-zone {
+      // Match the dock footprint so the side gutters keep passing clicks through.
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
+      width: min(1040px, calc(100% - 32px));
+    }
+
     .music-bar-overlay {
       display: none;
     }
@@ -168,6 +176,15 @@ html[data-ui-style="glass"] {
       backdrop-filter: blur(28px) saturate(145%);
       isolation: isolate;
       overflow: visible;
+    }
+
+    // Detail stage: the lyric column and timeline repaint while playing. Live
+    // backdrop sampling over that repaint left small flickering highlights in
+    // the dock, so fall back to a static tinted surface here.
+    &[data-detail-open="true"] .music-bar-shell {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background: color-mix(in srgb, var(--musicBarSurface) 78%, transparent);
     }
 
     .music-bar-controls {
@@ -193,7 +210,11 @@ html[data-ui-style="glass"] {
       --musicBarExtraGroupHeight: 36px;
     }
 
-    &[data-liquid-glass-svg="true"] .music-bar-shell {
+    // The SVG displacement graph has to be re-rasterized for every backdrop
+    // repaint. On the detail page the lyric column repaints each frame, which
+    // made the dock flicker between filtered and raw frames. Keep the cheap
+    // plain blur there; the main pages still get the full liquid lens.
+    &[data-liquid-glass-svg="true"]:not([data-detail-open="true"]) .music-bar-shell {
       // A restrained displacement keeps the single suspended plane liquid
       // without adding internal glass layers.
       -webkit-backdrop-filter:
@@ -395,21 +416,21 @@ html[data-ui-style="glass"] {
 }
 
 .music-bar-hover-zone {
-  display: none;
+  // Always mounted while auto-hide is active: hiding the band as soon as the
+  // dock reveals would strand a stationary pointer, dispatch mouseleave, and
+  // start a reveal/hide loop. Stay under the dock so the dock itself still
+  // receives its own clicks.
+  display: block;
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   // Reach the dock before the pointer touches the screen edge.
   height: 52px;
-  z-index: 60;
+  z-index: 0;
   pointer-events: auto;
   cursor: default;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    color-mix(in srgb, #0a0c12 22%, transparent) 100%
-  );
+  background: transparent;
 }
 
 .music-bar-container[data-auto-hide="true"] {
@@ -450,7 +471,6 @@ html[data-ui-style="glass"] {
     }
 
     .music-bar-hover-zone {
-      display: block;
       // Hit target only — never leave a frosted / transparent band
       background: transparent !important;
       backdrop-filter: none !important;
@@ -467,10 +487,6 @@ html[data-ui-style="glass"] {
       visibility: visible;
       transform: translate3d(0, 0, 0);
       pointer-events: auto;
-    }
-
-    .music-bar-hover-zone {
-      display: none;
     }
   }
 }
