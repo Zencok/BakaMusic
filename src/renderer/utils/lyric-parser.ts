@@ -2393,6 +2393,50 @@ function looksLikeRomanizationText(text: string) {
     return ROMANIZATION_HINT_REG.test(text);
 }
 
+// Parallel romanization exports (AI jyutping/romaji pairs) mix syllabaries the
+// strict pinyin tables do not cover (jyutping finals like "coi", "yung", "goi").
+// For same-timestamp pairs we only need to reject actual english lyric lines,
+// so accept any all-syllabic text: no english stop-word mass, every token a
+// short syllable, and at least half of them valid pinyin or jyutping syllables.
+const JYUTPING_FINALS = new Set([
+    "aa", "aai", "aau", "aam", "aan", "aang", "aap", "aat", "aak", "a",
+    "ai", "au", "am", "an", "ang", "ap", "at", "ak",
+    "e", "ei", "eu", "em", "en", "eng", "ep", "et", "ek",
+    "oe", "oeng", "oet", "oek", "eo", "eoi", "eon", "eot", "eok",
+    "oi", "ou", "on", "ong", "ot", "ok", "o",
+    "i", "iu", "im", "in", "ing", "ip", "it", "ik",
+    "u", "ui", "un", "ung", "ut", "uk",
+    "yu", "yun", "yut", "m", "ng",
+]);
+const JYUTPING_INITIAL_REG = /^(?:[bpmfdtnlgkhjwzcs]|ng)?/;
+
+function isJyutpingSyllable(word: string) {
+    const match = word.match(JYUTPING_INITIAL_REG);
+    const rest = word.slice(match?.[0].length ?? 0);
+    return !!rest && JYUTPING_FINALS.has(rest);
+}
+
+function looksLikeParallelRomanizationText(text: string) {
+    const words = getLatinWords(text);
+    if (words.length < 2) {
+        return false;
+    }
+
+    const englishWords = words.filter((word) => COMMON_ENGLISH_WORDS.has(word)).length;
+    if (englishWords >= Math.max(1, Math.ceil(words.length * 0.35))) {
+        return false;
+    }
+
+    if (words.some((word) => word.length > 6)) {
+        return false;
+    }
+
+    const syllableWords = words.filter(
+        (word) => isPinyinSyllable(word) || isJyutpingSyllable(word),
+    ).length;
+    return syllableWords / words.length >= 0.5;
+}
+
 function chooseParallelMainIndex(group: IParsedLrcItem[]) {
     if (
         group.length >= 3
@@ -2414,6 +2458,22 @@ function chooseParallelMainIndex(group: IParsedLrcItem[]) {
         group.length >= 3
         && looksLikeRomanizationText(group[0].lrc)
         && hasEastAsianScript(getTextScriptStats(group[1].lrc))
+    ) {
+        return 1;
+    }
+
+    // Parallel pairs (2 lines) produced by AI romanization exporters emit the
+    // romanization row first at the same timestamp, and BOTH rows carry a
+    // word timeline that spans the same span. Pure lyric+translation pairs
+    // (the translation row has no word timeline) must not be flipped, so the
+    // structural evidence below is required in addition to the script checks.
+    if (
+        group.length === 2
+        && isMostlyLatin(getTextScriptStats(group[0].lrc))
+        && hasEastAsianScript(getTextScriptStats(group[1].lrc))
+        && looksLikeParallelRomanizationText(group[0].lrc)
+        && (group[0].words?.length ?? 0) > 1
+        && (group[1].words?.length ?? 0) > 1
     ) {
         return 1;
     }
